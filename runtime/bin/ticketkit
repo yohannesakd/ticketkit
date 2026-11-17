@@ -1,0 +1,1202 @@
+#!/usr/bin/env node
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+import Table from 'cli-table3';
+import pc from 'picocolors';
+import {
+  RuntimeError,
+  canonicalRole,
+  managerRoot,
+  normalizeError,
+  readTail,
+  randomId,
+  stateDirFromEnv,
+} from '../src/common.mjs';
+import { daemonRequest } from '../src/client.mjs';
+import { runDaemon } from '../src/daemon.mjs';
+import { RuntimeLogger, redactArgs, runtimeLogPath } from '../src/logger.mjs';
+import { installService } from '../src/service.mjs';
+import {
+  DEFAULT_RUN_TIMEOUT_MS,
+  DeploymentStore,
+  createGh,
+  createGit,
+  describeDeployments,
+  findDeployTicket,
+  normalizeRoles,
+  planDeployment,
+  runDeployment,
+  runUndeploy,
+} from '../src/remote-deploy.mjs';
+
+const cliPath = fileURLToPath(import.meta.url);
+const COMMAND_NAME = 'ticketkit';
+const DEFAULT_LOG_BYTES = 16 * 1024;
+const VERBOSE_LOG_BYTES = 128 * 1024;
+const MAX_LOG_BYTES = 1024 * 1024;
+const START_DIAGNOSTIC_BYTES = 4 * 1024;
+const SHOW_DIAGNOSTIC_BYTES = 2 * 1024;
+const READ_ONLY_COMMANDS = new Set(['status', 'show', 'doctor', 'logs', 'archived', 'ui', 'deployments']);
+const USAGE_ERROR_CODES = new Set([
+  'unknown-command',
+  'unknown-option',
+  'unexpected-argument',
+  'missing-option-value',
+  'invalid-option',
+  'invalid-bytes',
+  'invalid-port',
+  'invalid-timeout',
+  'invalid-role',
+  'invalid-service-command',
+  'ticket-required',
+  'ticket-not-found',
+  'ticket-ambiguous',
+]);
+const colors = pc.createColors(Boolean(process.stdout.isTTY && pc.isColorSupported));
+
+// Commands such as `aceticket logs ... | head` are normal shell usage. Once
+// the reader closes the pipe, treat EPIPE as a clean exit instead of emitting
+// an unhandled exception and making a successful read look broken.
+process.stdout.on('error', (error) => {
+  if (error?.code === 'EPIPE') process.exit(0);
+});
+
+function usage() {
+  return `Acelab local ticket runtime
+
+Usage:
+  ${COMMAND_NAME} start TICKET [--json] [--frontend-port N] [--api-port N] [--timeout SECONDS]
+  ${COMMAND_NAME} adopt TICKET [--yes] [--json] [--timeout SECONDS]
+  ${COMMAND_NAME} status [TICKET] [--json]
+  ${COMMAND_NAME} show TICKET [--json]
+  ${COMMAND_NAME} ui [--json]
+  ${COMMAND_NAME} logs TICKET [api|frontend|fe] [--follow]
+  ${COMMAND_NAME} logs runtime [--follow]
+  ${COMMAND_NAME} stop TICKET [api|frontend]
+  ${COMMAND_NAME} restart TICKET [api|frontend] [--timeout SECONDS] [--rebuild] [--json]
+  ${COMMAND_NAME} sync-staging TICKET [--yes] [--json]
+  ${COMMAND_NAME} deploy TICKET [--only api|frontend] [--db-name NAME] [--api-url URL]
+                   [--link-email-urls] [--allow-unpushed] [--timeout MINUTES] [--yes] [--json]
+  ${COMMAND_NAME} deployments [TICKET] [--no-live] [--json]
+  ${COMMAND_NAME} undeploy TICKET [--only api|frontend] [--yes] [--json]
+  ${COMMAND_NAME} prune [TICKET] [--yes]
+  ${COMMAND_NAME} archive TICKET [--yes] [--json]
+  ${COMMAND_NAME} archived [TICKET] [--json]
+  ${COMMAND_NAME} restore TICKET [--json]
+  ${COMMAND_NAME} remove TICKET [--yes] [--json]
+  ${COMMAND_NAME} doctor TICKET [--json]
+  ${COMMAND_NAME} db start|stop [--yes] [--json]
+  ${COMMAND_NAME} install [--no-load]
+  ${COMMAND_NAME} install-service [--no-load]
+
+Options:
+  --json       Return machine-readable JSON.
+  --verbose    Keep full diagnostic fields; JSON is pretty-printed.
+  --bytes N    Return up to N log bytes (logs only, maximum 1048576).
+
+Remote deploys run the repositories' GitHub Actions workflows through gh: the API with
+"Deploy Feature Branch", then the frontend with "Deploy Custom" against the API URL.
+
+Environment:
+  ACELAB_RUNTIME_STATE_DIR  Override the per-user runtime state directory.
+  ACETICKET_GH_CONFIG_DIR   gh configuration for deploys (default ~/.config/gh-acelab).
+`;
+}
+
+function takeFlag(args, name) {
+  const index = args.indexOf(name);
+  if (index < 0) return null;
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith('--')) throw new RuntimeError('missing-option-value', `${name} requires a value`);
+  args.splice(index, 2);
+  return value;
+}
+
+function takeBoolean(args, name) {
+  const index = args.indexOf(name);
+  if (index < 0) return false;
+  args.splice(index, 1);
+  return true;
+}
+
+function requiredArgument(value, label) {
+  if (value?.startsWith('-')) throw new RuntimeError('unknown-option', `Unknown option ${value}`, { argument: value });
+  if (!value) throw new RuntimeError('ticket-required', `${label} is required`);
+  return value;
+}
+
+function assertNoRemaining(command, args) {
+  if (!args.length) return;
+  const argument = args[0];
+  const code = argument.startsWith('-') ? 'unknown-option' : 'unexpected-argument';
+  throw new RuntimeError(code, `${code === 'unknown-option' ? 'Unknown option' : 'Unexpected argument'} ${argument}`, { command, argument });
+}
+
+function parseOptions(argv) {
+  const args = [...argv];
+  const json = takeBoolean(args, '--json');
+  const verbose = takeBoolean(args, '--verbose');
+  const bytesValue = takeFlag(args, '--bytes');
+  if (bytesValue !== null && (!/^\d+$/.test(bytesValue) || Number(bytesValue) < 1 || Number(bytesValue) > MAX_LOG_BYTES)) {
+    throw new RuntimeError('invalid-bytes', `--bytes must be an integer from 1 to ${MAX_LOG_BYTES}`);
+  }
+  const stateDir = takeFlag(args, '--state-dir') || stateDirFromEnv();
+  const repoRoot = takeFlag(args, '--repo-root') || process.env.ACELAB_RUNTIME_REPO_ROOT || managerRoot();
+  return { args, json, verbose, logBytes: bytesValue === null ? null : Number(bytesValue), stateDir: path.resolve(stateDir), repoRoot: path.resolve(repoRoot) };
+}
+
+function stateDirForLogging(argv) {
+  const index = argv.indexOf('--state-dir');
+  const candidate = index >= 0 ? argv[index + 1] : null;
+  return candidate && !candidate.startsWith('--') ? path.resolve(candidate) : stateDirFromEnv();
+}
+
+function printJson(value, { pretty = false } = {}) {
+  process.stdout.write(`${JSON.stringify(value, null, pretty ? 2 : 0)}\n`);
+}
+
+function compactProbe(probe) {
+  if (!probe) return null;
+  return {
+    ok: probe.ok,
+    ...(probe.status !== undefined ? { status: probe.status } : {}),
+    ...(probe.detail ? { detail: probe.detail } : {}),
+    ...(probe.failureKind ? { failureKind: probe.failureKind } : {}),
+    ...(probe.console ? { console: probe.console } : {}),
+    ...(probe.owners?.length ? { ownerPids: probe.owners.map((owner) => typeof owner === 'number' ? owner : owner?.pid).filter(Number.isInteger) } : {}),
+    ...(probe.url ? { url: probe.url } : {}),
+  };
+}
+
+function compactProcess(process) {
+  if (!process) return null;
+  return { pid: process.pid };
+}
+
+function compactFailure(failure, { includeLog = false } = {}) {
+  if (!failure) return null;
+  return {
+    ...(failure.kind ? { kind: failure.kind } : {}),
+    ...(failure.message ? { message: failure.message } : {}),
+    ...(failure.at ? { at: failure.at } : {}),
+    ...(includeLog && failure.log ? { log: failure.log } : {}),
+  };
+}
+
+function compactUnmanaged(item, { includeCwd = false } = {}) {
+  if (!item) return item;
+  return {
+    role: item.role,
+    pid: item.pid,
+    ...(item.port ? { port: item.port } : {}),
+    ...(includeCwd && item.groupId ? { groupId: item.groupId } : {}),
+    ...(includeCwd && item.addresses?.length ? { addresses: item.addresses } : {}),
+    ...(includeCwd && item.cwd ? { cwd: item.cwd } : {}),
+  };
+}
+
+function compactRole(role, { includeLog = false, includeHistory = true } = {}) {
+  const compact = {
+    state: role?.state || null,
+    desired: role?.desired || null,
+    next: role?.next || null,
+  };
+  const keepHistory = includeHistory || !['ready', 'stopped', 'unavailable'].includes(compact.state);
+  if (role?.maxRetries !== undefined && keepHistory) compact.maxRetries = role.maxRetries;
+  if (role?.observedUrl) compact.observedUrl = role.observedUrl;
+  if (role?.process && role.process.alive !== false) compact.process = compactProcess(role.process);
+  if (keepHistory && role?.orphaned) compact.orphaned = role.orphaned;
+  if (keepHistory && role?.probe && !role.probe.ok) compact.probe = compactProbe(role.probe);
+  if (keepHistory && role?.retryCount) compact.retryCount = role.retryCount;
+  if (keepHistory && role?.nextRetryAt) compact.nextRetryAt = role.nextRetryAt;
+  if (keepHistory && role?.lastFailure) compact.lastFailure = compactFailure(role.lastFailure, { includeLog });
+  if (includeLog && role?.log && role.log !== role.lastFailure?.log) compact.log = role.log;
+  return compact;
+}
+
+function ticketReady(ticket) {
+  if (!ticket?.roles) return false;
+  return ['api', 'frontend'].every((name) =>
+    ['ready', 'unavailable'].includes(ticket.roles[name]?.state),
+  );
+}
+
+function compactTicket(ticket, { includePaths = false, includeLogs = false, includeHistory = true, includeTitle = false } = {}) {
+  if (!ticket) return ticket;
+  const ports = ticket.ports || { api: null, frontend: null };
+  const urls = ticket.urls || { api: null, frontend: null };
+  const hasEndpoint = Object.values(ports).some(Boolean) || Object.values(urls).some(Boolean);
+  const compact = {
+    id: ticket.id,
+    ready: ticketReady(ticket),
+    ...(includeTitle && ticket.title ? { title: ticket.title } : {}),
+    ...(ticket.archived ? { archived: true, archivedAt: ticket.archivedAt || null } : {}),
+    ...(ticket.removed ? { removed: true, dismissed: Boolean(ticket.dismissed) } : {}),
+    ...(hasEndpoint ? { ports, urls } : {}),
+    roles: {
+      api: compactRole(ticket.roles?.api, { includeLog: includeLogs, includeHistory }),
+      frontend: compactRole(ticket.roles?.frontend, { includeLog: includeLogs, includeHistory }),
+    },
+  };
+  if (ticket.factory) compact.factory = ticket.factory;
+  if (ticket.observation) compact.observation = ticket.observation;
+  if (ticket.unmanaged?.length) compact.unmanaged = ticket.unmanaged.map((item) => compactUnmanaged(item, { includeCwd: includePaths }));
+  if (includePaths) {
+    compact.root = ticket.root || null;
+    compact.worktrees = ticket.worktrees || { frontend: null, backend: null };
+  }
+  return compact;
+}
+
+function compactDatabases(databases) {
+  if (!databases) return null;
+  const compact = { ok: databases.ok };
+  for (const name of ['postgres', 'mongo']) {
+    const database = databases[name];
+    if (database) compact[name] = {
+      reachable: database.reachable,
+    };
+  }
+  return compact;
+}
+
+function compactCheck(check) {
+  return {
+    name: check.name,
+    ...(check.ok !== undefined ? { ok: check.ok } : {}),
+    ...(check.available !== undefined ? { available: check.available } : {}),
+    ...(check.skipped ? { skipped: true } : {}),
+    ...(check.role ? { role: check.role } : {}),
+    ...(check.state ? { state: check.state } : {}),
+    ...(check.desired ? { desired: check.desired } : {}),
+    ...(check.failureKind ? { failureKind: check.failureKind } : {}),
+    ...(check.path ? { path: check.path } : {}),
+    ...(check.detail ? { detail: check.detail } : {}),
+  };
+}
+
+function compactDoctor(value) {
+  const failed = (value.checks || []).filter((check) => !check.skipped && (check.ok === false || check.available === false));
+  const ports = Object.fromEntries(Object.entries(value.ports || {}).map(([role, item]) => [role, {
+    port: item.port,
+    assigned: item.assigned,
+    inUse: Boolean(item.owners?.length),
+    ...(item.owners?.length ? { ownerPids: item.owners } : {}),
+  }]));
+  return {
+    schemaVersion: value.schemaVersion || '1',
+    ...(value.generatedAt ? { generatedAt: value.generatedAt } : {}),
+    ...(value.observation ? { observation: value.observation } : {}),
+    ticket: value.ticket,
+    ok: value.ok,
+    ...(value.roles ? { roles: value.roles } : {}),
+    checks: { total: (value.checks || []).length, failed: failed.map(compactCheck) },
+    ports,
+    ...(value.unmanaged?.length ? { unmanaged: value.unmanaged.map((item) => compactUnmanaged(item)) } : {}),
+  };
+}
+
+function compactSyncStaging(value, { includePaths = false } = {}) {
+  const sync = value?.sync || value || {};
+  return {
+    schemaVersion: sync.schemaVersion || '1',
+    ticket: sync.ticket || null,
+    remote: sync.remote || null,
+    baseRef: sync.baseRef || null,
+    status: sync.status || null,
+    roles: (sync.roles || []).map((role) => ({
+      role: role.role,
+      branch: role.branch,
+      status: role.status,
+      ...(includePaths && role.root ? { root: role.root } : {}),
+      ...(role.fetchedCommit ? { fetchedCommit: role.fetchedCommit } : {}),
+      ...(role.commit ? { commit: role.commit } : {}),
+      ...(role.files?.length ? { files: role.files.slice(0, 50) } : {}),
+      ...(role.conflictFiles?.length ? { conflictFiles: role.conflictFiles.slice(0, 50) } : {}),
+      ...(role.error ? {
+        error: {
+          code: role.error.code,
+          message: role.error.message,
+          ...(role.error.output ? { output: String(role.error.output).slice(0, 2_000) } : {}),
+        },
+      } : {}),
+    })),
+  };
+}
+
+function compactService(value) {
+  return {
+    installed: value.installed ?? false,
+    loaded: value.loaded ?? false,
+    path: value.path || null,
+    label: value.label || null,
+    ...(value.reused !== undefined ? { reused: value.reused } : {}),
+    ...(value.detail ? { detail: value.detail } : {}),
+  };
+}
+
+function compactResponse(command, value) {
+  if (!value || typeof value !== 'object') return value;
+  if (command === 'status') {
+    return {
+      schemaVersion: value.schemaVersion || '1',
+      ...(value.generatedAt ? { generatedAt: value.generatedAt } : {}),
+      ...(value.observation ? { observation: value.observation } : {}),
+      databases: compactDatabases(value.databases),
+      tickets: (value.tickets || []).map((ticket) => compactTicket(ticket, { includeHistory: false })),
+    };
+  }
+  if (command === 'show') {
+    return {
+      schemaVersion: value.schemaVersion || '1',
+      ...(value.generatedAt ? { generatedAt: value.generatedAt } : {}),
+      ticket: compactTicket(value.ticket, { includePaths: true, includeLogs: true, includeHistory: true }),
+    };
+  }
+  if (command === 'archived') {
+    return {
+      schemaVersion: value.schemaVersion || '1',
+      ...(value.generatedAt ? { generatedAt: value.generatedAt } : {}),
+      tickets: (value.tickets || []).map((ticket) => compactTicket(ticket, { includeTitle: true, includeHistory: false })),
+    };
+  }
+  if (command === 'ui') {
+    return {
+      schemaVersion: '1',
+      url: value.url || null,
+      port: value.port || null,
+      managerReady: Boolean(value.managerReady),
+    };
+  }
+  if (command === 'doctor') return compactDoctor(value);
+  if (command === 'db') return { schemaVersion: value.schemaVersion || '1', command: value.command, settled: value.settled, databases: compactDatabases(value.databases) };
+  if (command === 'sync-staging') return compactSyncStaging(value);
+  if (command === 'prune') return {
+    schemaVersion: value.schemaVersion || '1',
+    dryRun: Boolean(value.dryRun),
+    candidates: value.candidates || [],
+    removed: value.removed || [],
+  };
+  if (command === 'logs') return value;
+  if (['install', 'install-service', 'service'].includes(command)) return compactService(value);
+  if (value.id && value.roles) {
+    return {
+      ...compactTicket(value),
+      ...(value.databases ? { databases: compactDatabases(value.databases) } : {}),
+    };
+  }
+  return value;
+}
+
+function compactErrorDetails(details) {
+  if (!details || typeof details !== 'object') return details;
+  const compact = { ...details };
+  if (compact.ticket?.roles) compact.ticket = compactTicket(compact.ticket, { includeLogs: true });
+  if (Array.isArray(compact.processes)) compact.processes = compact.processes.map((item) => compactUnmanaged(item, { includeCwd: true }));
+  for (const key of ['expected', 'current']) {
+    if (Array.isArray(compact[key])) compact[key] = compact[key].map((item) => compactUnmanaged(item, { includeCwd: true }));
+  }
+  if (Array.isArray(compact.owners)) compact.owners = compact.owners.map((owner) => ({
+    pid: owner.pid,
+    ...(owner.process ? { process: compactProcess(owner.process) } : {}),
+  }));
+  if (compact.item?.role && compact.item?.pid) compact.item = compactUnmanaged(compact.item, { includeCwd: true });
+  if (compact.probe) compact.probe = compactProbe(compact.probe);
+  if (compact.dependencies) compact.dependencies = compactDatabases(compact.dependencies);
+  if (compact.sync) compact.sync = compactSyncStaging(compact.sync);
+  return compact;
+}
+
+async function startupDiagnostic(details, maxBytes = START_DIAGNOSTIC_BYTES) {
+  const ticket = details?.ticket;
+  const roles = ticket?.roles;
+  if (!roles) return null;
+
+  const roleName = details.role && roles[details.role]
+    ? details.role
+    : ['api', 'frontend'].find((name) => roles[name]?.lastFailure);
+  if (!roleName) return null;
+
+  const role = roles[roleName];
+  const failure = role.lastFailure;
+  const log = failure?.log || role.log;
+  if (!log) return null;
+
+  const diagnostic = {
+    role: roleName,
+    ...(failure?.kind ? { kind: failure.kind } : {}),
+    ...(failure?.message ? { message: failure.message } : {}),
+    log,
+  };
+
+  try {
+    const tail = await readTail(log, maxBytes);
+    diagnostic.excerpt = tail.content;
+    if (tail.truncated) diagnostic.truncated = true;
+  } catch (error) {
+    diagnostic.excerpt = '';
+    diagnostic.readError = error.code || error.message;
+  }
+
+  return diagnostic;
+}
+
+function completeLogTail(snapshot, maxBytes) {
+  const contentBytes = Buffer.byteLength(snapshot.content || '', 'utf8');
+  if (!snapshot.truncated && contentBytes <= maxBytes) return snapshot;
+
+  // A byte tail can begin or end in the middle of a JSONL record. Keep only
+  // complete records when they fit; never let one oversized record defeat the
+  // caller's context budget.
+  const raw = snapshot.content || '';
+  const firstComplete = raw.indexOf('\n');
+  const lastComplete = raw.lastIndexOf('\n');
+  if (firstComplete < 0 || lastComplete <= firstComplete) {
+    return { ...snapshot, content: '' };
+  }
+
+  const lines = raw.slice(firstComplete + 1, lastComplete + 1).split(/(?<=\n)/);
+  const selected = [];
+  let selectedBytes = 0;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index];
+    const lineBytes = Buffer.byteLength(line, 'utf8');
+    if (lineBytes > maxBytes && selected.length === 0) {
+      const lineBuffer = Buffer.from(line, 'utf8');
+      let start = Math.max(0, lineBuffer.length - maxBytes);
+      while (start < lineBuffer.length && (lineBuffer[start] & 0xc0) === 0x80) start += 1;
+      return {
+        ...snapshot,
+        content: lineBuffer.subarray(start).toString('utf8'),
+      };
+    }
+    if (selectedBytes + lineBytes > maxBytes) break;
+    selected.unshift(line);
+    selectedBytes += lineBytes;
+  }
+  return { ...snapshot, content: selected.join('') };
+}
+
+function portFromAddress(address) {
+  const match = String(address || '').match(/:(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
+function displayEndpoint(ticket, role) {
+  const external = ticket.unmanaged?.find((item) => item.role === role);
+  if (external) {
+    if (ticket.roles?.[role]?.observedUrl) return ticket.roles[role].observedUrl.replace(/^https?:\/\//, '');
+    const port = external.port || [...new Set((external.addresses || []).map(portFromAddress).filter(Boolean))]
+      .find((value) => role !== 'frontend' || (value >= 3000 && value < 4000));
+    return port ? `localhost:${port}` : (external.addresses || []).join(', ') || '—';
+  }
+  return ticket.urls?.[role]?.replace(/^https?:\/\//, '') || '—';
+}
+
+function stateLabel(state) {
+  switch (state) {
+    case 'ready': return colors.green('● ready');
+    case 'starting': return colors.yellow('◌ starting');
+    case 'unhealthy': return colors.yellow('◌ unhealthy');
+    case 'retrying': return colors.yellow('↻ retrying');
+    case 'dependency-unavailable': return colors.yellow('! dependency');
+    case 'unmanaged': return colors.magenta('⚠ unmanaged');
+    case 'conflict': return colors.red('✕ conflict');
+    case 'orphaned': return colors.red('✕ orphaned');
+    case 'failed': return colors.red('✕ failed');
+    case 'stopping': return colors.dim('◌ stopping');
+    case 'unavailable': return colors.dim('— unavailable');
+    case 'stopped': return colors.dim('○ stopped');
+    case 'stale': return colors.red('✕ stale');
+    case 'archived': return colors.dim('□ archived');
+    default: return colors.dim(`? ${state || 'unknown'}`);
+  }
+}
+
+function printHuman(command, value) {
+  if (command === 'deploy') {
+    process.stdout.write(`${value.ticket} deployed\n`);
+    for (const [role, entry] of Object.entries(value.roles)) {
+      process.stdout.write(`  ${role.padEnd(8)} ${entry.url}  ${deploymentCheckLabel(entry.check)}  ${colors.dim(entry.runUrl)}\n`);
+    }
+    if (value.roles.frontend?.check?.pairedApi === false) process.stdout.write(`  ${colors.yellow('!')} the frontend page does not reference the API URL\n`);
+    return;
+  }
+  if (command === 'undeploy') {
+    for (const [role, entry] of Object.entries(value.roles)) {
+      process.stdout.write(`${value.ticket} ${role}: ${entry.status}${entry.message ? ` — ${entry.message}` : ''}\n`);
+    }
+    return;
+  }
+  if (command === 'deployments') {
+    const rows = [];
+    for (const ticket of value.tickets) {
+      for (const [role, entry] of Object.entries(ticket.roles)) {
+        const push = entry.latestPushRun;
+        rows.push([
+          ticket.ticket,
+          role,
+          entry.status,
+          entry.status === 'removed' ? colors.dim(entry.url || '—') : (entry.url || '—'),
+          entry.live ? deploymentCheckLabel(entry.live) : '—',
+          `${entry.commit ? entry.commit.slice(0, 9) : '—'} ${colors.dim(entry.finishedAt || entry.startedAt || '')}`,
+          push ? `${push.conclusion || push.status} ${push.headSha.slice(0, 9)}` : '—',
+        ]);
+      }
+    }
+    if (!rows.length) { process.stdout.write(`No deployments recorded. Deploy with \`${COMMAND_NAME} deploy TICKET\`.\n`); return; }
+    const table = new Table({
+      head: ['TICKET', 'ROLE', 'STATUS', 'URL', 'LIVE', 'DEPLOYED', 'LAST PUSH REBUILD'].map((head) => colors.bold(head)),
+      style: { head: [], border: [] },
+      wordWrap: true,
+    });
+    for (const row of rows) table.push(row);
+    process.stdout.write(`${table.toString()}\n`);
+    return;
+  }
+  if (command === 'ui') {
+    if (value.url) {
+      process.stdout.write(`Acelab ticket dashboard: ${value.url}\n`);
+      process.stdout.write('The dashboard is served by the existing runtime daemon on loopback.\n');
+    } else {
+      process.stdout.write(`${COMMAND_NAME}: dashboard unavailable; inspect runtime logs.\n`);
+    }
+    return;
+  }
+  if (command === 'archived') {
+    const rows = (value.tickets || []).map((ticket) => [
+      ticket.id,
+      ticket.title && ticket.title !== ticket.id ? ticket.title : '—',
+      ticket.archivedAt || '—',
+    ]);
+    if (!rows.length) {
+      process.stdout.write('No archived ticket records.\n');
+      return;
+    }
+    const table = new Table({
+      head: [colors.bold('TICKET'), colors.bold('TITLE'), colors.bold('ARCHIVED')],
+      style: { head: [], border: [] },
+      wordWrap: true,
+    });
+    for (const row of rows) table.push(row);
+    process.stdout.write(`${table.toString()}\n`);
+    process.stdout.write(`Restore with \`${COMMAND_NAME} restore TICKET\`; remove the runtime record with \`${COMMAND_NAME} remove TICKET --yes\`.\n`);
+    return;
+  }
+  if (command === 'db') {
+    const word = (reachable) => (reachable ? 'reachable' : 'not reachable');
+    const { databases = {} } = value;
+    process.stdout.write(`Databases ${value.command === 'start' ? 'started' : 'stopped'}${value.settled ? '' : ' (still settling)'}.\n`);
+    process.stdout.write(`  Postgres: ${word(databases.postgres?.reachable)}; Mongo: ${word(databases.mongo?.reachable)}\n`);
+    return;
+  }
+  if (['archive', 'restore', 'remove'].includes(command)) {
+    const ticket = value.ticket || value;
+    const verb = command === 'archive' ? 'Archived' : command === 'restore' ? 'Restored' : 'Removed';
+    process.stdout.write(`${verb} ${ticket.id || 'ticket'} runtime record.\n`);
+    if (ticket.root) process.stdout.write(`  worktree: ${ticket.root}\n`);
+    if (command === 'archive') process.stdout.write(`  view later with \`${COMMAND_NAME} archived\`; restore with \`${COMMAND_NAME} restore ${ticket.id}\`.\n`);
+    if (command === 'remove') process.stdout.write('  Worktrees and log files were left untouched.\n');
+    return;
+  }
+  if (command === 'sync-staging') {
+    const sync = value.sync || value;
+    const roles = sync.roles || [];
+    const merged = roles.filter((role) => role.status === 'merged').map((role) => role.role);
+    const current = roles.filter((role) => role.status === 'up-to-date').map((role) => role.role);
+    process.stdout.write(`${sync.ticket}: ${sync.remote}/${sync.baseRef} ${sync.status === 'up-to-date' ? colors.dim('already up to date') : colors.green('merged cleanly')}\n`);
+    if (merged.length) process.stdout.write(`  merged: ${merged.join(', ')}\n`);
+    if (current.length) process.stdout.write(`  unchanged: ${current.join(', ')}\n`);
+    return;
+  }
+  if (command === 'status') {
+    const rows = (value.tickets || []).map((ticket) => [
+      ticket.id,
+      displayEndpoint(ticket, 'frontend'),
+      displayEndpoint(ticket, 'api'),
+      `${stateLabel(ticket.roles.frontend.state)} / ${stateLabel(ticket.roles.api.state)}`,
+      [ticket.roles.frontend.next, ticket.roles.api.next].filter((next) => next && next !== 'none').join(' / ') || '—',
+    ]);
+    if (!rows.length) { process.stdout.write('No ticket workspaces discovered.\n'); return; }
+    const table = new Table({
+      head: [colors.bold('TICKET'), colors.bold('FRONTEND'), colors.bold('API'), colors.bold('FE / API STATUS'), colors.bold('NEXT')],
+      style: { head: [], border: [] },
+      wordWrap: true,
+    });
+    for (const row of rows) table.push(row);
+    process.stdout.write(`${table.toString()}\n`);
+    const db = value.databases;
+    if (db) process.stdout.write(`\nShared databases: ${db.ok ? colors.green('● reachable') : colors.red('✕ unavailable')} (Postgres :55432, Mongo :27018; acelab_dev)\n`);
+    if (value.runtimeLog) process.stdout.write(`Runtime events: ${value.runtimeLog}\n`);
+    if (value.observation?.state === 'indeterminate') process.stdout.write(`${colors.yellow('!')} Process/listener inspection is temporarily unavailable; existing managed state was preserved.\n`);
+    if (value.tickets.some((ticket) => ticket.unmanaged?.length)) process.stdout.write(`${colors.yellow('!')} Unmanaged services are observed, never adopted automatically; review with \`${COMMAND_NAME} show TICKET\` and use \`${COMMAND_NAME} adopt TICKET\` only with explicit authorization.\n`);
+    return;
+  }
+  if (command === 'logs') {
+    process.stdout.write(value.content || '');
+    if (value.content && !value.content.endsWith('\n')) process.stdout.write('\n');
+    if (value.truncated) process.stdout.write(`${colors.dim('… output truncated; use --verbose or --bytes N for more')}\n`);
+    return;
+  }
+  if (command === 'doctor') {
+    process.stdout.write(`${value.ticket}: ${value.ok ? colors.green('ok') : colors.red('needs attention')}\n`);
+    for (const check of value.checks || []) {
+      const result = check.skipped ? colors.dim('skip') : check.ok === false || check.available === false ? colors.red('FAIL') : colors.green('ok');
+      process.stdout.write(`  ${result} ${check.name}${check.detail ? ` (${check.detail})` : ''}\n`);
+    }
+    return;
+  }
+  if (command === 'prune') {
+    const candidates = value.candidates || [];
+    const removed = value.removed || [];
+    if (!candidates.length) {
+      process.stdout.write('No stale runtime records found.\n');
+      return;
+    }
+    process.stdout.write(`${removed.length ? `Pruned ${removed.length}` : `Found ${candidates.length}`} stale runtime record${candidates.length === 1 ? '' : 's'}:\n`);
+    for (const item of candidates) process.stdout.write(`  ${item.id}${item.root ? ` (${item.root})` : ''}\n`);
+    if (!removed.length) process.stdout.write(`Re-run with \`${COMMAND_NAME} prune --yes\` after reviewing the list.\n`);
+    return;
+  }
+  const ticket = value.ticket || value;
+  if (ticket?.id) {
+    process.stdout.write(`${colors.bold(ticket.id)}\n`);
+    process.stdout.write(`  workspace: ${ticket.root}\n`);
+    if (value.runtimeLog) process.stdout.write(`  runtime log: ${value.runtimeLog}\n`);
+    if (ticket.observation?.state === 'indeterminate') process.stdout.write(`  ${colors.yellow('inspection')}: temporarily unavailable; managed state was preserved\n`);
+    for (const item of ticket.unmanaged || []) process.stdout.write(`  ${colors.yellow('unmanaged')} ${item.role}: PID ${item.pid}, ${item.addresses.join(', ')}\n`);
+    if (ticket.urls) process.stdout.write(`  api: ${ticket.urls.api || '-'}  frontend: ${ticket.urls.frontend || '-'}\n`);
+    for (const role of ['api', 'frontend']) {
+      const item = ticket.roles?.[role];
+      if (item) {
+        const endpoint = item.observedUrl || ticket.urls?.[role];
+        process.stdout.write(`  ${role}: ${stateLabel(item.state)} (desired ${item.desired}, next ${item.next || 'inspect'})${endpoint ? ` ${endpoint}` : ''}${item.log ? ` log=${item.log}` : ''}\n`);
+        if (item.lastFailure) process.stdout.write(`    last failure: ${item.lastFailure.message} (${item.lastFailure.at})\n`);
+      }
+    }
+    return;
+  }
+  process.stdout.write(`${JSON.stringify(value)}\n`);
+}
+
+async function confirmAdoption({ stateDir, repoRoot, ticket, json, requestId }) {
+  if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Adoption requires an interactive confirmation or --yes; use ${COMMAND_NAME} adopt ${ticket} --yes for an explicitly authorized non-interactive handoff`);
+  }
+  const preview = await daemonRequest({ stateDir, repoRoot, cliPath, command: 'show', ticket, requestId });
+  const unmanaged = preview.ticket?.unmanaged || [];
+  if (!unmanaged.length) throw new RuntimeError('no-unmanaged-services', `Ticket ${ticket} has no externally started services to adopt`);
+  process.stdout.write(`External services for ${preview.ticket.id}:\n`);
+  for (const item of unmanaged) {
+    const expectedFrontendPort = preview.ticket.roles?.api?.state === 'ready'
+      ? Number(preview.ticket.ports?.frontend || 3000)
+      : null;
+    const destination = item.role === 'frontend' && expectedFrontendPort && Number(item.port) !== expectedFrontendPort
+      ? ` → :${expectedFrontendPort}`
+      : '';
+    const port = item.port ? `:${item.port}${destination}` : item.addresses.join(', ');
+    const group = item.groupId ? ` PGID ${item.groupId}` : '';
+    process.stdout.write(`  ${item.role} PID ${item.pid}${group} ${port}\n    ${item.cwd}\n`);
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question('Stop these exact process groups and manage this ticket? [y/N] ');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('adoption-cancelled', 'Adoption cancelled');
+  } finally {
+    prompt.close();
+  }
+  return unmanaged;
+}
+
+async function confirmPrune(preview) {
+  const candidates = preview.candidates || [];
+  if (!candidates.length) return;
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Pruning removes stale runtime records only; re-run ${COMMAND_NAME} prune --yes after reviewing the candidates`);
+  }
+  process.stdout.write('Stale runtime records (their worktree roots are missing):\n');
+  for (const item of candidates) process.stdout.write(`  ${item.id}${item.root ? ` (${item.root})` : ''}\n`);
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question('Remove these runtime records and release their ports? [y/N] ');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('prune-cancelled', 'Prune cancelled');
+  } finally {
+    prompt.close();
+  }
+}
+
+async function confirmDatabaseStop() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question('Stop the shared Postgres and Mongo? Every ticket API loses its database. [y/N] ');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('db-stop-cancelled', 'Database stop cancelled');
+  } finally {
+    prompt.close();
+  }
+}
+
+async function confirmRecordAction(command, ticket) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `${command} changes the runtime record; re-run ${COMMAND_NAME} ${command} ${ticket} --yes after reviewing it`);
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question(`${command === 'archive' ? 'Archive' : 'Remove'} ${ticket} runtime record? [y/N] `);
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError(`${command}-cancelled`, `${command} cancelled`);
+  } finally {
+    prompt.close();
+  }
+}
+
+async function confirmStagingSync(ticket) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Syncing staging merges remote changes; re-run ${COMMAND_NAME} sync-staging ${ticket} --yes after reviewing the ticket worktrees`);
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question(`Fetch origin/staging and merge it into the declared branches for ${ticket}? [y/N] `);
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('sync-staging-cancelled', 'Staging sync cancelled');
+  } finally {
+    prompt.close();
+  }
+}
+
+async function followLogs({ stateDir, repoRoot, ticket = null, role = null, runtime = false, json, maxBytes, requestId = null }) {
+  let offset = 0;
+  let running = true;
+  const stop = () => { running = false; };
+  process.once('SIGINT', stop);
+  const onStdoutError = (error) => { if (error?.code === 'EPIPE') stop(); };
+  const onStdoutClose = () => stop();
+  process.stdout.once('error', onStdoutError);
+  process.stdout.once('close', onStdoutClose);
+  try {
+    while (running) {
+      const value = runtime
+        ? { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(stateDir), ...completeLogTail(await readTail(runtimeLogPath(stateDir), maxBytes), maxBytes) }
+        : await daemonRequest({ stateDir, repoRoot, cliPath, command: 'logs', ticket, role, runtime, maxBytes, requestId });
+      if (value.bytes < offset) offset = 0;
+      const content = Buffer.from(value.content, 'utf8');
+      const fresh = content.subarray(Math.max(0, offset - Math.max(0, value.bytes - content.length))).toString('utf8');
+      if (json && fresh) {
+        printJson({ ...value, content: fresh });
+      } else if (!json && fresh) {
+        process.stdout.write(fresh);
+        if (!fresh.endsWith('\n')) process.stdout.write('\n');
+      }
+      offset = value.bytes;
+      if (running) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } finally {
+    process.stdout.removeListener('error', onStdoutError);
+    process.stdout.removeListener('close', onStdoutClose);
+    process.removeListener('SIGINT', stop);
+  }
+}
+
+async function lifecycleRequest(request, { json, command, ticket }) {
+  if (json || !process.stderr.isTTY) return daemonRequest(request);
+  const verb = command === 'adopt' ? 'Adopting' : command === 'restart' ? 'Restarting' : 'Starting';
+  process.stderr.write(`${COMMAND_NAME}: ${verb} ${ticket}; waiting for service readiness...\n`);
+  try {
+    const result = await daemonRequest(request);
+    process.stderr.write(`${COMMAND_NAME}: requested services for ${ticket} are ready.\n`);
+    return result;
+  } catch (error) {
+    process.stderr.write(`${COMMAND_NAME}: ${ticket} did not become ready.\n`);
+    throw error;
+  }
+}
+
+async function confirmDeploy(plan) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Deploying publishes ${plan.ticket} to Cloud Run; re-run ${COMMAND_NAME} deploy ${plan.ticket} --yes after reviewing the plan`);
+  }
+  process.stdout.write(`Deploy ${plan.ticket}:\n`);
+  for (const target of plan.targets) {
+    process.stdout.write(`  ${target.role.padEnd(8)} ${target.repository} ${target.branch} @ ${target.commit.slice(0, 9)} → ${target.service}\n`);
+  }
+  if (plan.apiUrl && !plan.targets.some((target) => target.role === 'api')) process.stdout.write(`  frontend API: ${plan.apiUrl}\n`);
+  if (plan.linkEmailUrls) process.stdout.write('  email links: the API gets the frontend URL\n');
+  for (const warning of plan.warnings) process.stdout.write(`  ${colors.yellow('!')} ${warning}\n`);
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question('Dispatch the deploy workflows? [y/N] ');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('deploy-cancelled', 'Deploy cancelled');
+  } finally {
+    prompt.close();
+  }
+}
+
+async function confirmUndeploy(ticket, roles) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new RuntimeError('confirmation-required', `Undeploy deletes Cloud Run services; re-run ${COMMAND_NAME} undeploy ${ticket} --yes after reviewing ${COMMAND_NAME} deployments ${ticket}`);
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question(`Delete the ${roles.join(' and ')} deployment of ${ticket}? [y/N] `);
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('undeploy-cancelled', 'Undeploy cancelled');
+  } finally {
+    prompt.close();
+  }
+}
+
+// Human progress goes to stderr so stdout keeps only the result; every stage is also logged.
+function deployProgress({ json, logger, requestId, ticket }) {
+  return (event) => {
+    void logger.info(`ticket.deploy.${event.stage}`, { requestId, ticket, role: event.role, runId: event.runId || null, url: event.url || null });
+    if (json) return;
+    const role = colors.bold(event.role.padEnd(8));
+    if (event.stage === 'dispatching') process.stderr.write(`${role} dispatching ${event.workflow}\n`);
+    if (event.stage === 'dispatched') process.stderr.write(`${role} run ${event.runUrl}\n`);
+    if (event.stage === 'running') process.stderr.write(`${role} ${colors.dim(event.jobs.map((job) => `${job.name}: ${job.conclusion || job.status}`).join(' · '))}\n`);
+    if (event.stage === 'checking') process.stderr.write(`${role} checking ${event.url}\n`);
+    if (event.stage === 'relinking') process.stderr.write(`${role} redeploying with email links to ${event.url}\n`);
+    if (event.stage === 'deployed') process.stderr.write(`${role} ${event.check?.ok ? colors.green('deployed') : colors.yellow('deployed, check failed')} ${event.url}\n`);
+  };
+}
+
+function deploymentCheckLabel(check) {
+  if (!check) return '—';
+  if (check.ok) return colors.green(`● ${check.status}`);
+  return colors.red(`✕ ${check.status || check.detail || 'failed'}`);
+}
+
+let activeInvocation = null;
+
+async function main(argv = process.argv.slice(2)) {
+  const parsed = parseOptions(argv);
+  const [command, ...rest] = parsed.args;
+  const logger = new RuntimeLogger(parsed.stateDir, { component: 'cli' });
+  const requestId = randomId('cli');
+  const startedAt = Date.now();
+  const readOnly = READ_ONLY_COMMANDS.has(command);
+  activeInvocation = { logger, requestId, command };
+  if (!readOnly) {
+    await logger.info('cli.command.started', {
+      requestId,
+      command: command || 'help',
+      args: redactArgs(argv),
+      stateDir: parsed.stateDir,
+      repoRoot: parsed.repoRoot,
+    });
+  }
+  const run = async () => {
+    if (!command || command === 'help' || command === '--help' || command === '-h') {
+      assertNoRemaining(command || 'help', rest);
+      process.stdout.write(usage());
+      return;
+    }
+    if (parsed.logBytes !== null && command !== 'logs') throw new RuntimeError('invalid-option', '--bytes is only supported for logs');
+    if (command === 'daemon') {
+      assertNoRemaining(command, rest);
+      await runDaemon({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot });
+      return;
+    }
+    if (command === 'install' || command === 'install-service' || command === 'service') {
+      const subcommand = command === 'service' ? rest.shift() : 'install';
+      if (subcommand !== 'install') throw new RuntimeError('invalid-service-command', 'Only `install-service` or `service install` is supported');
+      const noLoad = takeBoolean(rest, '--no-load');
+      assertNoRemaining(command, rest);
+      let executable = null;
+      if (command === 'install') {
+        const directory = path.join(process.env.HOME, '.local', 'bin');
+        executable = path.join(directory, COMMAND_NAME);
+        await fs.mkdir(directory, {recursive:true});
+        const canonicalTarget = await fs.realpath(cliPath);
+        const ensureLink = async (file, allowedTargets) => {
+          try {
+            const current = await fs.realpath(file);
+            if (!allowedTargets.includes(current)) throw new RuntimeError('install-conflict', `An unrelated command already exists at ${file}`);
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            await fs.symlink(cliPath, file);
+          }
+        };
+        await ensureLink(executable, [canonicalTarget]);
+      }
+      const service = await installService({ cliPath, stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, load: !noLoad, requestId });
+      if (executable) service.executable = executable;
+      if (!noLoad && !service.loaded) process.exitCode = 1;
+      parsed.json ? printJson(parsed.verbose ? service : compactService(service), { pretty: parsed.verbose }) : process.stdout.write(`${service.installed ? 'Wrote' : 'Skipped'} launchd service${service.path ? `: ${service.path}` : ''}${service.loaded ? ' and loaded it' : ''}.\n`);
+      return;
+    }
+
+    let value;
+    switch (command) {
+    case 'start': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const frontendPort = takeFlag(rest, '--frontend-port');
+      const apiPort = takeFlag(rest, '--api-port');
+      const timeout = takeFlag(rest, '--timeout');
+      assertNoRemaining(command, rest);
+      if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
+      for (const port of [frontendPort, apiPort]) if (port !== null && (!Number.isInteger(Number(port)) || Number(port)<1 || Number(port)>65535)) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
+      value = await lifecycleRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
+      break;
+    }
+    case 'adopt': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const yes = takeBoolean(rest, '--yes');
+      const timeout = takeFlag(rest, '--timeout');
+      assertNoRemaining(command, rest);
+      if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
+      const expectedProcesses = yes
+        ? undefined
+        : await confirmAdoption({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, ticket, json: parsed.json, requestId });
+      value = await lifecycleRequest({
+        stateDir: parsed.stateDir,
+        repoRoot: parsed.repoRoot,
+        cliPath,
+        command,
+        ticket,
+        confirmed: true,
+        expectedProcesses,
+        timeoutMs: timeout === null ? null : Number(timeout) * 1000,
+        requestId,
+      }, { json: parsed.json, command, ticket });
+      break;
+    }
+    case 'status': {
+      const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
+      assertNoRemaining(command, rest);
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      break;
+    }
+    case 'show': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      assertNoRemaining(command, rest);
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      break;
+    }
+    case 'ui': {
+      assertNoRemaining(command, rest);
+      const ping = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command: 'ping', requestId });
+      value = {
+        schemaVersion: '1',
+        url: ping.ui?.url || null,
+        port: ping.ui?.port || null,
+        managerReady: Boolean(ping.ready),
+      };
+      if (!value.url) process.exitCode = 1;
+      break;
+    }
+    case 'stop':
+    case 'restart': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const role = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
+      const timeout = command === 'restart' ? takeFlag(rest, '--timeout') : null;
+      const rebuild = command === 'restart' ? takeBoolean(rest, '--rebuild') : false;
+      assertNoRemaining(command, rest);
+      if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
+      value = command === 'restart'
+        ? await lifecycleRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, rebuild, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket })
+        : await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, timeoutMs: null, requestId });
+      break;
+    }
+    case 'sync-staging': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      if (!yes) {
+        if (parsed.json) {
+          throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} sync-staging ${ticket} --yes after reviewing the declared worktree branches`);
+        }
+        await confirmStagingSync(ticket);
+      }
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: true, requestId });
+      break;
+    }
+    case 'prune': {
+      const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      const request = { stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: false, requestId };
+      const preview = await daemonRequest(request);
+      if (!yes) {
+        if (parsed.json) {
+          value = preview;
+          break;
+        }
+        await confirmPrune(preview);
+      }
+      value = await daemonRequest({ ...request, confirmed: yes || !parsed.json });
+      break;
+    }
+    case 'archive':
+    case 'remove': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      if (!yes) {
+        if (parsed.json) {
+          throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} ${command} ${ticket} --yes after reviewing the runtime record`);
+        }
+        await confirmRecordAction(command, ticket);
+      }
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: true, requestId });
+      break;
+    }
+    case 'db': {
+      const action = requiredArgument(rest.shift(), 'Database command');
+      if (!['start', 'stop'].includes(action)) throw new RuntimeError('invalid-database-command', 'Use db start or db stop');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      if (action === 'stop' && !yes) {
+        if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
+        await confirmDatabaseStop();
+      }
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command: 'databases', action, confirmed: action === 'stop', requestId });
+      break;
+    }
+    case 'archived': {
+      const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
+      assertNoRemaining(command, rest);
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      break;
+    }
+    case 'restore': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      assertNoRemaining(command, rest);
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      break;
+    }
+      case 'logs': {
+        const target = requiredArgument(rest.shift(), 'Log target');
+        const follow = takeBoolean(rest, '--follow');
+        const maxBytes = parsed.logBytes ?? (parsed.verbose ? VERBOSE_LOG_BYTES : DEFAULT_LOG_BYTES);
+        if (target === 'runtime') {
+          assertNoRemaining(command, rest);
+          if (follow) return followLogs({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, runtime: true, json: parsed.json, maxBytes, requestId });
+          value = { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(parsed.stateDir), ...completeLogTail(await readTail(runtimeLogPath(parsed.stateDir), maxBytes), maxBytes) };
+          break;
+        }
+        const ticket = target;
+        const role = canonicalRole(rest[0] && !rest[0].startsWith('-') ? rest.shift() : 'api');
+        assertNoRemaining(command, rest);
+        if (follow) return followLogs({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, ticket, role, json: parsed.json, maxBytes, requestId });
+        value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, maxBytes, requestId });
+        break;
+      }
+    case 'doctor': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      assertNoRemaining(command, rest);
+      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      break;
+    }
+    case 'deploy': {
+      const input = requiredArgument(rest.shift(), 'Ticket');
+      const only = takeFlag(rest, '--only');
+      const dbName = takeFlag(rest, '--db-name');
+      const apiUrl = takeFlag(rest, '--api-url');
+      const timeout = takeFlag(rest, '--timeout');
+      const linkEmailUrls = takeBoolean(rest, '--link-email-urls');
+      const allowUnpushed = takeBoolean(rest, '--allow-unpushed');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of minutes');
+      const ticket = await findDeployTicket(parsed.repoRoot, input);
+      const store = new DeploymentStore(parsed.stateDir);
+      const gh = createGh();
+      const plan = await planDeployment({ ticket, roles: normalizeRoles(only), git: createGit(), gh, store, apiUrl, dbName, linkEmailUrls, allowUnpushed });
+      if (!yes) {
+        if (parsed.json) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} deploy ${ticket.id} --yes after reviewing the plan`, { plan });
+        await confirmDeploy(plan);
+      }
+      value = await runDeployment({
+        plan,
+        ticketId: ticket.id,
+        gh,
+        store,
+        timeoutMs: timeout === null ? DEFAULT_RUN_TIMEOUT_MS : Number(timeout) * 60_000,
+        onProgress: deployProgress({ json: parsed.json, logger: activeInvocation.logger, requestId, ticket: ticket.id }),
+      });
+      break;
+    }
+    case 'deployments': {
+      const input = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
+      const live = !takeBoolean(rest, '--no-live');
+      assertNoRemaining(command, rest);
+      const ticketId = input ? (await findDeployTicket(parsed.repoRoot, input)).id : null;
+      value = await describeDeployments({ store: new DeploymentStore(parsed.stateDir), ticketId, gh: live ? createGh() : null, live });
+      break;
+    }
+    case 'undeploy': {
+      const input = requiredArgument(rest.shift(), 'Ticket');
+      const only = takeFlag(rest, '--only');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      const ticket = await findDeployTicket(parsed.repoRoot, input);
+      const roles = normalizeRoles(only);
+      if (!yes) {
+        if (parsed.json) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} undeploy ${ticket.id} --yes after reviewing ${COMMAND_NAME} deployments ${ticket.id}`);
+        await confirmUndeploy(ticket.id, roles);
+      }
+      value = await runUndeploy({
+        ticketId: ticket.id,
+        roles,
+        gh: createGh(),
+        store: new DeploymentStore(parsed.stateDir),
+        onProgress: deployProgress({ json: parsed.json, logger: activeInvocation.logger, requestId, ticket: ticket.id }),
+      });
+      break;
+    }
+    default:
+      throw new RuntimeError('unknown-command', `Unknown command ${command}`);
+    }
+    if (command === 'doctor' && !value.ok) process.exitCode = 1;
+    if (parsed.json) {
+      const output = parsed.verbose ? value : compactResponse(command, value);
+      if (command === 'show' && !parsed.verbose) {
+        const diagnostic = await startupDiagnostic(value, SHOW_DIAGNOSTIC_BYTES);
+        if (diagnostic) output.diagnostic = diagnostic;
+      }
+      printJson(output, { pretty: parsed.verbose });
+    }
+    else printHuman(command, value);
+  };
+  try {
+    const result = await run();
+    if (!readOnly) await logger.info('cli.command.succeeded', { requestId, command: command || 'help', durationMs: Date.now() - startedAt, exitCode: process.exitCode || 0 });
+    return result;
+  } catch (error) {
+    await logger.error('cli.command.failed', error, { requestId, command: command || 'help', durationMs: Date.now() - startedAt });
+    throw error;
+  }
+}
+
+try {
+  await main();
+} catch (error) {
+  const normalized = normalizeError(error);
+  if (!activeInvocation) {
+    const logger = new RuntimeLogger(stateDirForLogging(process.argv.slice(2)), { component: 'cli' });
+    await logger.error('cli.command.failed', normalized, { command: process.argv[2] || 'help', args: redactArgs(process.argv.slice(2)), parseFailure: true });
+  }
+  const json = process.argv.includes('--json');
+  if (json) {
+    const verbose = process.argv.includes('--verbose');
+    const command = activeInvocation?.command || process.argv[2];
+    let details = verbose ? normalized.details : compactErrorDetails(normalized.details);
+    if (['start', 'adopt', 'restart'].includes(command)) {
+      const diagnostic = await startupDiagnostic(normalized.details);
+      if (diagnostic) details = { ...(details || {}), diagnostic };
+    }
+    printJson({
+      schemaVersion: '1',
+      error: {
+        code: normalized.code,
+        message: normalized.message,
+        ...(details === undefined ? {} : { details }),
+      },
+    }, { pretty: verbose });
+  }
+  else process.stderr.write(`${COMMAND_NAME}: ${normalized.message}${normalized.code ? ` [${normalized.code}]` : ''}\n`);
+  process.exitCode = USAGE_ERROR_CODES.has(normalized.code) ? 2 : (normalized.exitCode || 1);
+}

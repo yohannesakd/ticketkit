@@ -1,0 +1,504 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Manager-only bootstrap. The manager/agent prepares the JSON manifest; this
+# script creates the ticket folder, its local-only Git repository, worktrees,
+# copied local files, docs, and ready-to-run dependencies.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
+TEMPLATES_DIR="${ACELAB_WORKTREES_TEMPLATES:-$COORDINATOR_ROOT/templates}"
+PREPARE_SCRIPT="$SCRIPT_DIR/prepare-ticket-workspace.sh"
+TICKET_SESSION_SCRIPT="$SCRIPT_DIR/ticket-session"
+DRY_RUN=0
+
+usage() {
+  cat <<'EOF'
+Usage: init-ticket-workspace.sh [--dry-run] <manifest.json>
+
+The manifest is prepared by the manager/agent. This command performs workspace
+setup and dependency preparation. It does not start a worker session,
+application process, browser, test suite, database, or QA process.
+EOF
+}
+
+die() {
+  echo "init-ticket-workspace: $*" >&2
+  exit 1
+}
+
+source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+
+run() {
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf '+ '
+    printf '%q ' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+  shift
+fi
+
+MANIFEST="${1:-}"
+[[ -n "$MANIFEST" ]] || { usage >&2; exit 2; }
+[[ -f "$MANIFEST" ]] || die "manifest not found: $MANIFEST"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+command -v git >/dev/null 2>&1 || die "git is required"
+command -v rsync >/dev/null 2>&1 || die "rsync is required"
+command -v uuidgen >/dev/null 2>&1 || die "uuidgen is required"
+[[ -f "$PREPARE_SCRIPT" ]] || die "missing dependency preparation script: $PREPARE_SCRIPT"
+[[ -x "$TICKET_SESSION_SCRIPT" ]] || die "missing ticket session helper: $TICKET_SESSION_SCRIPT"
+
+jq -e '
+  (.ticket_id | type == "string" and length > 0)
+  and (.title | type == "string" and length > 0)
+  and (.folder_name | type == "string" and length > 0)
+  and (.base_ref // "staging" | type == "string" and length > 0)
+  and (.repos | type == "array" and length > 0)
+  and all(.repos[];
+    (.name | type == "string" and length > 0)
+    and (.source | type == "string" and length > 0)
+    and (.branch | type == "string" and startswith("yohannes/") and length > 10)
+    and ((.copy // []) | type == "array")
+  )
+' "$MANIFEST" >/dev/null || die "invalid manifest; branches must use the yohannes/ prefix; see templates/ticket-bootstrap.json"
+validate_repository_targets "$MANIFEST"
+jq -e '
+  (if has("workflow") then .workflow else {} end)
+  | type == "object"
+    and (keys - ["planning", "delivery", "updates"] | length == 0)
+    and ((has("planning") | not) or .planning == "user" or .planning == "agent")
+    and ((has("delivery") | not) or .delivery == "continuous" or .delivery == "checkpoints")
+    and ((has("updates") | not) or .updates == "progress" or .updates == "milestones")
+' "$MANIFEST" >/dev/null || die "invalid workflow; use planning=user|agent, delivery=continuous|checkpoints, updates=progress|milestones"
+jq -e '([.repos[].name] | index("frontend") == null or index("backend") != null)' "$MANIFEST" >/dev/null ||
+  die "a frontend workspace requires a declared backend worktree"
+
+ticket_id="$(jq -r '.ticket_id' "$MANIFEST")"
+title="$(jq -r '.title' "$MANIFEST")"
+description="$(jq -r '.description // empty' "$MANIFEST")"
+linear_url="$(jq -r '.linear_url // empty' "$MANIFEST")"
+discussion_prompt="$(jq -r '.discussion_prompt // "We are working on this ticket. Here are the details. Let\u0027s plan it out."' "$MANIFEST")"
+folder_name="$(jq -r '.folder_name' "$MANIFEST")"
+planning="$(jq -r '.workflow.planning // "user"' "$MANIFEST")"
+delivery="$(jq -r '.workflow.delivery // "continuous"' "$MANIFEST")"
+updates="$(jq -r '.workflow.updates // "progress"' "$MANIFEST")"
+base_ref="$(jq -r '.base_ref // "staging"' "$MANIFEST")"
+remote="$(jq -r '.remote // "origin"' "$MANIFEST")"
+worker_harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$MANIFEST")"
+worker_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$MANIFEST")"
+worker_model="$(jq -r '.worker.launch_profile.model // .worker.model // empty' "$MANIFEST")"
+worker_effort="$(jq -r '.worker.launch_profile.effort // .worker.effort // empty' "$MANIFEST")"
+worker_permission_mode="$(jq -r '.worker.launch_profile.permission_mode // .worker.permission_mode // empty' "$MANIFEST")"
+worker_sessions_json="$(jq -c '.worker.sessions // []' "$MANIFEST")"
+
+if [[ "$worker_surface" == "t3" && -z "$worker_model" ]]; then
+  die "worker.launch_profile.model must be a T3 model ID when surface is t3"
+fi
+case "$worker_harness" in
+  claude)
+    [[ -n "$worker_model" ]] || worker_model="opus"
+    [[ -n "$worker_effort" ]] || worker_effort="max"
+    ;;
+  codex)
+    [[ -n "$worker_model" ]] || worker_model="gpt-6-luna"
+    [[ -n "$worker_effort" ]] || worker_effort="max"
+    ;;
+  *) die "worker.launch_profile.harness must be claude or codex: $worker_harness" ;;
+esac
+case "$worker_surface" in
+  native|t3) ;;
+  *) die "worker.launch_profile.surface must be native or t3: $worker_surface" ;;
+esac
+max_tracked_file_bytes="$(jq -r '.ticket_repo.max_tracked_file_bytes // 10485760' "$MANIFEST")"
+max_tracked_total_bytes="$(jq -r '.ticket_repo.max_tracked_total_bytes // 52428800' "$MANIFEST")"
+max_archive_bytes="$(jq -r '.ticket_repo.max_archive_bytes // 104857600' "$MANIFEST")"
+
+[[ "$max_tracked_file_bytes" =~ ^[1-9][0-9]*$ ]] || die "ticket_repo.max_tracked_file_bytes must be a positive integer"
+[[ "$max_tracked_total_bytes" =~ ^[1-9][0-9]*$ ]] || die "ticket_repo.max_tracked_total_bytes must be a positive integer"
+[[ "$max_archive_bytes" =~ ^[1-9][0-9]*$ ]] || die "ticket_repo.max_archive_bytes must be a positive integer"
+
+case "$folder_name" in
+  /*|*/*|*..*) die "folder_name must be a single child directory name: $folder_name" ;;
+esac
+
+ticket_root="$COORDINATOR_ROOT/$folder_name"
+[[ ! -L "$ticket_root" ]] || die "ticket root must not be a symbolic link: $ticket_root"
+workspace_state="$ticket_root/.ticket-workspace.json"
+bootstrap_state="$ticket_root/.ticket-bootstrap-in-progress.json"
+
+if [[ -e "$ticket_root" && ! -f "$workspace_state" && ! -f "$bootstrap_state" ]]; then
+  unexpected_entry="$(find "$ticket_root" -mindepth 1 \
+    ! -path "$ticket_root/docs" \
+    ! -path "$ticket_root/docs/decisions" \
+    ! -path "$ticket_root/docs/evidence" \
+    ! -path "$ticket_root/AGENTS.md" \
+    ! -path "$ticket_root/CLAUDE.md" \
+    -print -quit)"
+  [[ -z "$unexpected_entry" ]] || die "target already exists without .ticket-workspace.json: $ticket_root"
+fi
+
+echo "Preparing $ticket_id in $ticket_root"
+
+base_branch="$base_ref"
+if [[ "$base_branch" == "$remote/"* ]]; then
+  base_branch="${base_branch#"$remote/"}"
+fi
+[[ -n "$base_branch" ]] || die "base_ref must name a remote branch"
+git check-ref-format --branch "$base_branch" >/dev/null 2>&1 || die "base_ref is not a valid branch name: $base_ref"
+start_point="$remote/$base_branch"
+managed_resume=0
+resume_state=""
+if [[ -f "$workspace_state" ]]; then
+  managed_resume=1
+  resume_state="$workspace_state"
+elif [[ -f "$bootstrap_state" ]]; then
+  managed_resume=1
+  resume_state="$bootstrap_state"
+fi
+
+ticket_lifecycle_id="$(jq -r '.ticket_lifecycle_id // empty' "$MANIFEST")"
+generation_id="$(jq -r '.generation_id // empty' "$MANIFEST")"
+if [[ -f "$workspace_state" ]]; then
+  [[ -n "$ticket_lifecycle_id" ]] || ticket_lifecycle_id="$(jq -r '.ticket_lifecycle_id // empty' "$workspace_state")"
+  [[ -n "$generation_id" ]] || generation_id="$(jq -r '.generation_id // empty' "$workspace_state")"
+fi
+[[ -n "$ticket_lifecycle_id" ]] || ticket_lifecycle_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+[[ -n "$generation_id" ]] || generation_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+
+if [[ -f "$workspace_state" ]]; then
+  repos_json="$(jq -c '.repos' "$MANIFEST")"
+  jq -e \
+    --arg ticket_id "$ticket_id" \
+    --arg title "$title" \
+    --arg folder "$ticket_root" \
+    --arg base_ref "$base_ref" \
+    --arg remote "$remote" \
+    --argjson repos "$repos_json" \
+    '.ticket_id == $ticket_id
+      and .title == $title
+      and .folder == $folder
+      and .base_ref == $base_ref
+      and ((.remote // "origin") == $remote)
+      and .repos == $repos' \
+    "$workspace_state" >/dev/null || die "manifest does not match the managed workspace state: $workspace_state"
+elif [[ -f "$bootstrap_state" ]]; then
+  cmp -s <(jq -S . "$MANIFEST") <(jq -S . "$bootstrap_state") || \
+    die "manifest does not match the interrupted bootstrap state: $bootstrap_state"
+fi
+
+for template in discussion.md domain-glossary.md qa-plan.md; do
+  [[ -f "$TEMPLATES_DIR/$template" ]] || die "missing workspace template: $TEMPLATES_DIR/$template"
+done
+
+# Resolve every source and copy path before creating any worktree so a bad
+# manifest fails before it leaves a partial workspace behind.
+repo_count="$(jq '.repos | length' "$MANIFEST")"
+for ((i = 0; i < repo_count; i++)); do
+  repo_name="$(jq -r ".repos[$i].name" "$MANIFEST")"
+  source="$(jq -r ".repos[$i].source" "$MANIFEST")"
+  branch="$(jq -r ".repos[$i].branch" "$MANIFEST")"
+  target_name="$(jq -r ".repos[$i].target // .repos[$i].name" "$MANIFEST")"
+  [[ -d "$source/.git" || -f "$source/.git" ]] || die "source checkout is not a Git worktree: $source"
+  git check-ref-format --branch "$branch" >/dev/null || die "invalid worktree branch: $branch"
+  if [[ -e "$ticket_root/$target_name" || -L "$ticket_root/$target_name" ]]; then
+    verify_ticket_worktree "$source" "$ticket_root/$target_name" "$branch"
+  fi
+  if [[ "$managed_resume" != "1" ]] && git -C "$source" show-ref --verify --quiet "refs/heads/$branch"; then
+    die "local branch already exists outside this managed ticket: $branch"
+  fi
+  if [[ "$repo_name" == "frontend" ]] && ! jq -e ".repos[$i].copy // [] | index(\".env\") != null" "$MANIFEST" >/dev/null; then
+    die "frontend manifest must include .env in its copy list: $MANIFEST"
+  fi
+  if [[ "$repo_name" == "frontend" ]] && ! git -C "$source" check-ignore -q .env; then
+    die "frontend source checkout must ignore .env before it can be copied: $source"
+  fi
+  copy_count="$(jq ".repos[$i].copy // [] | length" "$MANIFEST")"
+  for ((j = 0; j < copy_count; j++)); do
+    relative="$(jq -r ".repos[$i].copy[$j]" "$MANIFEST")"
+    [[ "$relative" != /* && "$relative" != *..* ]] || die "copy path escapes source checkout: $relative"
+    [[ -e "$source/$relative" ]] || die "copy source does not exist: $source/$relative"
+  done
+  run git -C "$source" fetch --no-tags "$remote" "+refs/heads/$base_branch:refs/remotes/$remote/$base_branch"
+  if [[ "$DRY_RUN" != "1" ]]; then
+    git -C "$source" rev-parse --verify "$start_point^{commit}" >/dev/null || die "fetched base is not a commit: $start_point"
+  fi
+done
+
+run mkdir -p "$ticket_root/docs/decisions" "$ticket_root/docs/evidence"
+
+if [[ "$DRY_RUN" == "1" && -z "$resume_state" ]]; then
+  echo "+ record recoverable bootstrap state in $bootstrap_state"
+elif [[ "$DRY_RUN" != "1" && -z "$resume_state" ]]; then
+  jq '.' "$MANIFEST" > "$bootstrap_state"
+  resume_state="$bootstrap_state"
+fi
+
+worktree_rows=()
+worktree_targets=()
+
+for ((i = 0; i < repo_count; i++)); do
+  repo_name="$(jq -r ".repos[$i].name" "$MANIFEST")"
+  source="$(jq -r ".repos[$i].source" "$MANIFEST")"
+  branch="$(jq -r ".repos[$i].branch" "$MANIFEST")"
+  target_name="$(jq -r ".repos[$i].target // .repos[$i].name" "$MANIFEST")"
+  target="$ticket_root/$target_name"
+
+  if [[ -e "$target" ]]; then
+    [[ -e "$target/.git" ]] || die "target exists but is not a Git worktree: $target"
+  else
+    if git -C "$source" show-ref --verify --quiet "refs/heads/$branch"; then
+      die "recorded worktree target is missing but its local branch exists; refusing to adopt it automatically: $branch"
+    fi
+    run git -C "$source" worktree add -b "$branch" "$target" "$start_point"
+    if [[ "$DRY_RUN" != "1" ]]; then
+      target_commit="$(git -C "$target" rev-parse HEAD)"
+      base_commit="$(git -C "$source" rev-parse "$start_point^{commit}")"
+      [[ "$target_commit" == "$base_commit" ]] || die "new worktree did not start at latest $start_point: $target"
+    fi
+  fi
+
+  if [[ "$repo_name" == "frontend" && "$DRY_RUN" != "1" ]] && ! git -C "$target" check-ignore -q .env; then
+    die "frontend worktree must ignore .env before it can be copied: $target"
+  fi
+
+  copy_count="$(jq ".repos[$i].copy // [] | length" "$MANIFEST")"
+  for ((j = 0; j < copy_count; j++)); do
+    relative="$(jq -r ".repos[$i].copy[$j]" "$MANIFEST")"
+    source_file="$source/$relative"
+    target_file="$target/$relative"
+    if [[ "$managed_resume" == "1" && -e "$target_file" ]]; then
+      continue
+    fi
+    run mkdir -p "$(dirname "$target_file")"
+    run rsync -a "$source_file" "$target_file"
+  done
+
+  worktree_rows+=("$repo_name|$target|$branch")
+  worktree_targets+=("$target_name")
+done
+
+ticket_gitignore="$ticket_root/.gitignore"
+if [[ "$DRY_RUN" == "1" ]]; then
+  echo "+ reconcile ticket-root ignore rules in $ticket_gitignore"
+else
+  touch "$ticket_gitignore"
+
+  ensure_ignore_rule() {
+    local rule="$1"
+    grep -Fqx -- "$rule" "$ticket_gitignore" || printf '%s\n' "$rule" >> "$ticket_gitignore"
+  }
+
+  ensure_ignore_rule '# Ticket-local runtime files'
+  ensure_ignore_rule '/.local/'
+  ensure_ignore_rule '/.DS_Store'
+  ensure_ignore_rule '*.log'
+  ensure_ignore_rule '*.tmp'
+  ensure_ignore_rule '# Child application repositories are tracked separately'
+
+  # Manifest worktrees are always separate repositories. Also protect direct
+  # child repositories that predate the manifest or were added by hand.
+  for target_name in "${worktree_targets[@]}"; do
+    ensure_ignore_rule "/$target_name/"
+  done
+  for candidate in "$ticket_root"/*; do
+    [[ -e "$candidate/.git" ]] || continue
+    candidate_name="${candidate#"$ticket_root/"}"
+    ensure_ignore_rule "/$candidate_name/"
+  done
+fi
+
+if [[ ! -f "$ticket_root/ticket.md" ]]; then
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "+ create $ticket_root/ticket.md"
+  else
+    {
+      printf '# %s\n\n' "$title"
+      printf -- '- Ticket: `%s`\n' "$ticket_id"
+      printf -- '- Linear: %s\n' "${linear_url:-not provided}"
+      printf -- '- Folder: `%s`\n' "$ticket_root"
+      printf -- '- Base ref: `%s`\n' "$base_ref"
+      printf -- '- Ticket repository: local-only Git repository with no remote\n'
+      printf -- '- Docs: `%s/docs`\n\n' "$ticket_root"
+      printf '## Workflow\n\n'
+      printf -- '- Planning: `%s`\n- Delivery: `%s`\n- Updates: `%s`\n\n' "$planning" "$delivery" "$updates"
+      printf 'These are the current involvement settings. Follow the shared worker guidance for their meaning. Record user-requested changes here; bootstrap inputs and launch prompts are historical. Current progress belongs in `docs/discussion.md`; verified worker sessions belong in `.ticket-workspace.json`.\n\n'
+      printf '## Description\n\n%s\n\n' "${description:-Pending discussion prompt.}"
+      printf '## Worktrees\n\n'
+      for row in "${worktree_rows[@]}"; do
+        IFS='|' read -r name path branch <<< "$row"
+        printf -- '- %s: `%s` (`%s`)\n' "$name" "$path" "$branch"
+      done
+    } > "$ticket_root/ticket.md"
+  fi
+fi
+
+for template in discussion.md domain-glossary.md qa-plan.md; do
+  destination="$ticket_root/docs/$template"
+  if [[ ! -f "$destination" ]]; then
+    run cp "$TEMPLATES_DIR/$template" "$destination"
+  fi
+done
+
+if [[ "$DRY_RUN" != "1" && ! -f "$workspace_state" ]]; then
+  jq -n \
+    --arg ticket_id "$ticket_id" \
+    --arg title "$title" \
+    --arg folder "$ticket_root" \
+    --arg ticket_lifecycle_id "$ticket_lifecycle_id" \
+    --arg generation_id "$generation_id" \
+    --arg base_ref "$base_ref" \
+    --arg remote "$remote" \
+    --arg worker_harness "$worker_harness" \
+    --arg worker_surface "$worker_surface" \
+    --arg worker_model "$worker_model" \
+    --arg worker_effort "$worker_effort" \
+    --arg worker_permission_mode "$worker_permission_mode" \
+    --argjson worker_sessions "$worker_sessions_json" \
+    --argjson max_tracked_file_bytes "$max_tracked_file_bytes" \
+    --argjson max_tracked_total_bytes "$max_tracked_total_bytes" \
+    --argjson max_archive_bytes "$max_archive_bytes" \
+    --argjson repos "$(jq '.repos' "$MANIFEST")" \
+    '{schema_version:2,ticket_id:$ticket_id,ticket_lifecycle_id:$ticket_lifecycle_id,generation_id:$generation_id,title:$title,folder:$folder,base_ref:$base_ref,remote:$remote,ticket_repo:{local_only:true,max_tracked_file_bytes:$max_tracked_file_bytes,max_tracked_total_bytes:$max_tracked_total_bytes,max_archive_bytes:$max_archive_bytes},worker:{launch_profile:({harness:$worker_harness,surface:$worker_surface,model:$worker_model,effort:$worker_effort} + (if $worker_permission_mode == "" then {} else {permission_mode:$worker_permission_mode} end)),sessions:$worker_sessions},repos:$repos}' \
+    > "$workspace_state"
+
+  rm -f "$bootstrap_state"
+fi
+
+if [[ "$DRY_RUN" != "1" ]]; then
+  "$TICKET_SESSION_SCRIPT" migrate "$ticket_root" --apply >/dev/null
+
+  # Keep the input with the ticket so archiving does not depend on its original location.
+  if [[ ! -f "$ticket_root/bootstrap-manifest.json" ]]; then
+    jq '.' "$MANIFEST" > "$ticket_root/bootstrap-manifest.json"
+  fi
+
+  # Upgrade managed roots created before ticket-root Git repositories existed.
+  workspace_state_tmp="$(mktemp "$ticket_root/.ticket-workspace.json.tmp.XXXXXX")"
+  jq \
+    --argjson max_tracked_file_bytes "$max_tracked_file_bytes" \
+    --argjson max_tracked_total_bytes "$max_tracked_total_bytes" \
+    --argjson max_archive_bytes "$max_archive_bytes" \
+    --arg worker_harness "$worker_harness" \
+    --arg worker_surface "$worker_surface" \
+    --arg worker_model "$worker_model" \
+    --arg worker_effort "$worker_effort" \
+    --arg worker_permission_mode "$worker_permission_mode" \
+    '.ticket_repo = {
+      local_only: true,
+      max_tracked_file_bytes: $max_tracked_file_bytes,
+      max_tracked_total_bytes: $max_tracked_total_bytes,
+      max_archive_bytes: $max_archive_bytes
+    }
+    | .worker.launch_profile = ({harness: $worker_harness, surface: $worker_surface, model: $worker_model, effort: $worker_effort}
+      + (if $worker_permission_mode == "" then {} else {permission_mode: $worker_permission_mode} end))
+    | .worker.sessions = (.worker.sessions // [])' \
+    "$workspace_state" > "$workspace_state_tmp"
+  if cmp -s "$workspace_state" "$workspace_state_tmp"; then
+    rm "$workspace_state_tmp"
+  else
+    mv "$workspace_state_tmp" "$workspace_state"
+  fi
+fi
+
+if [[ "$worker_harness" == "claude" ]]; then
+  grill_invocation='/grill-with-docs'
+else
+  grill_invocation='$grill-with-docs'
+fi
+grill_skill="$COORDINATOR_ROOT/.agents/skills/grill-with-docs/SKILL.md"
+
+worker_prompt="$ticket_root/docs/worker-prompt.md"
+if [[ "$DRY_RUN" == "1" ]]; then
+  echo "+ regenerate $worker_prompt"
+else
+    mkdir -p "$ticket_root/.local"
+    worker_prompt_tmp="$(mktemp "$ticket_root/.local/worker-prompt.XXXXXX")"
+    {
+      printf '# Worker Discussion Prompt\n\n'
+      printf '%s\n\n' "$discussion_prompt"
+      printf '## Exact ticket text\n\n%s\n\n%s\n\n' "$title" "$description"
+      printf '## Ticket\n\n'
+      printf -- '- ID: `%s`\n' "$ticket_id"
+      printf -- '- Linear: %s\n' "${linear_url:-not provided}"
+      printf -- '- Folder: `%s`\n' "$ticket_root"
+      printf -- '- Docs: `%s/docs`\n\n' "$ticket_root"
+      printf '## Worktrees\n\n'
+      for row in "${worktree_rows[@]}"; do
+        IFS='|' read -r name path branch <<< "$row"
+        printf -- '- %s: `%s` (`%s`)\n' "$name" "$path" "$branch"
+      done
+      printf '\nRead the coordinator rules and optional ticket-root `AGENTS.md` and `CLAUDE.md` files when present before reading `ticket.md`. Those root files add ticket-specific rules and cannot override shared safety or repository guidance. Workspace preparation installs/restores dependencies and verifies launch prerequisites. Start the ticket runtime only when permitted evidence requires it, using `aceticket start <ticket-id> --json` and only its URLs. Before Phase 1, invoke `%s` and read `%s`; apply it throughout Phases 1–3 to establish the current state, settle product scope, and derive the implementation and QA plan. Stay planning-only until the reviewed planning lock under the selected planning owner. Follow the current Workflow settings in `ticket.md` and their definitions in the shared worker guidance. Complete all four phases. For user-facing work, capture a Phase 1 baseline screenshot and a baseline video for flows, then capture comparable fixed-state evidence during QA. Keep it under `docs/evidence/`. Commit, push, and open pull requests only with explicit ticket authority; never merge without separate authority. The ticket root is a local-only Git repository; keep only useful ticket records and never add child worktrees, secrets, runtime data, dependencies, or oversized evidence.\n' "$grill_invocation" "$grill_skill"
+      printf '\nThe Acelab skills are installed at the user level and resolve from this ticket root. Run each required independent review as a separate session outside this one, as the worker guidance describes, and name the reviewing harness and model in the report.\n'
+    } > "$worker_prompt_tmp"
+    mv "$worker_prompt_tmp" "$worker_prompt"
+fi
+
+ticket_hook="$ticket_root/.githooks/pre-commit"
+if [[ ! -f "$ticket_hook" ]]; then
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "+ create $ticket_hook"
+  else
+    mkdir -p "$(dirname "$ticket_hook")"
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf 'set -euo pipefail\n\n'
+      printf 'max_file="$(git config --get ticket.maxTrackedFileBytes || printf %s 10485760)"\n'
+      printf 'max_total="$(git config --get ticket.maxTrackedTotalBytes || printf %s 52428800)"\n'
+      printf 'total=0\n'
+      printf 'failed=0\n\n'
+      printf 'while IFS= read -r -d "" path; do\n'
+      printf '  size="$(git cat-file -s ":$path")"\n'
+      printf '  total=$((total + size))\n'
+      printf '  if (( size > max_file )); then\n'
+      printf '    printf "ticket repo: staged file exceeds %%s bytes: %%s (%%s bytes)\\n" "$max_file" "$path" "$size" >&2\n'
+      printf '    failed=1\n'
+      printf '  fi\n'
+      printf 'done < <(git ls-files -z)\n\n'
+      printf 'if (( total > max_total )); then\n'
+      printf '  printf "ticket repo: tracked content exceeds %%s bytes (%%s bytes)\\n" "$max_total" "$total" >&2\n'
+      printf '  failed=1\n'
+      printf 'fi\n\n'
+      printf 'exit "$failed"\n'
+    } > "$ticket_hook"
+    chmod +x "$ticket_hook"
+  fi
+fi
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  if [[ ! -d "$ticket_root/.git" ]]; then
+    echo "+ initialize local-only Git repository in $ticket_root"
+    echo "+ commit initial ticket workspace"
+  fi
+  echo "+ prepare frontend and backend dependencies and verify launch prerequisites"
+else
+  if [[ ! -d "$ticket_root/.git" ]]; then
+    git init -b main "$ticket_root" >/dev/null
+    git -C "$ticket_root" add -A
+    git -C "$ticket_root" commit -m "Initialize $ticket_id ticket workspace" >/dev/null
+  fi
+
+  git -C "$ticket_root" config core.hooksPath .githooks
+  git -C "$ticket_root" config ticket.maxTrackedFileBytes "$max_tracked_file_bytes"
+  git -C "$ticket_root" config ticket.maxTrackedTotalBytes "$max_tracked_total_bytes"
+
+  if [[ -n "$(git -C "$ticket_root" remote)" ]]; then
+    die "ticket root repository must remain local-only and have no remotes: $ticket_root"
+  fi
+  "$PREPARE_SCRIPT" "$ticket_root"
+fi
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  echo "Dry run complete. No files or worktrees were changed."
+else
+  echo "Workspace ready: $ticket_root"
+  echo "Ticket repository initialized and committed locally with no remote."
+  echo "Next step: the manager creates the worker thread using $worker_prompt."
+  echo "No thread, application process, browser, tests, database, or QA checks were started by this script."
+fi

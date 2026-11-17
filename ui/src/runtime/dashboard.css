@@ -1,0 +1,75 @@
+.runtime-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+.runtime-body {
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+.runtime-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.runtime-pane {
+  height: 100%;
+}
+.runtime-body [data-slot="resizable-handle"] {
+  -webkit-app-region: no-drag;
+  touch-action: none;
+  cursor: col-resize;
+}
+.runtime-body [data-slot="resizable-handle"][aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+.runtime-list {
+  flex: 1;
+}
+/* Hidden labels are absolutely positioned. Without a positioned scroller they escape it and make the page scroll. */
+.runtime-list,
+.runtime-pane {
+  position: relative;
+}
+.runtime-row + .runtime-row {
+  margin-top: 2px;
+}
+.runtime-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) max-content;
+  grid-template-areas: "mark id side" ". title title";
+  align-items: center;
+  gap: 2px 8px;
+}
+.runtime-row-mark {
+  grid-area: mark;
+}
+.runtime-row-id {
+  grid-area: id;
+}
+.runtime-row-title {
+  grid-area: title;
+}
+.runtime-row-side {
+  grid-area: side;
+}
+/* The desktop window has no title bar. The header moves it; its controls stay clickable. */
+.runtime-desktop .runtime-header {
+  padding-left: 80px;
+  -webkit-app-region: drag;
+}
+.runtime-desktop .runtime-header :is(button, input, a) {
+  -webkit-app-region: no-drag;
+}
+@media (max-width: 619px) {
+  .runtime-row {
+    grid-template-columns: 14px max-content minmax(0, 1fr) max-content;
+    grid-template-areas: "mark id title side";
+    padding-block: 4px;
+  }
+  .runtime-row-id {
+    max-width: 120px;
+  }
+}

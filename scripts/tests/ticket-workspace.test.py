@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Exercise workspace commands with local Git repositories and stub dependencies."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+TOOLING = Path(__file__).resolve().parents[2]
+SCRIPTS = TOOLING / "scripts"
+
+
+class WorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="aceticket-workspace-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.coordinator = self.root / "workspaces"
+        self.coordinator.mkdir()
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.npm_log = self.root / "npm.log"
+        self.env = dict(os.environ, ACELAB_WORKTREES_ROOT=str(self.coordinator),
+                        ACELAB_WORKTREES_TEMPLATES=str(TOOLING / "templates"),
+                        PATH=f"{self.bin}:{os.environ['PATH']}",
+                        GIT_AUTHOR_NAME="Workspace test", GIT_COMMITTER_NAME="Workspace test",
+                        GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test",
+                        FIXTURE_NPM_LOG=str(self.npm_log))
+        self.stub("npm", '''if [[ "$1" == "--version" ]]; then echo 1.0.0; exit; fi
+[[ "$1" == "ci" ]] || exit 1
+echo install >> "$FIXTURE_NPM_LOG"
+mkdir -p node_modules/.bin
+printf '#!/bin/sh\\nexit 0\\n' > node_modules/.bin/nuxt
+chmod +x node_modules/.bin/nuxt''')
+        self.stub("dotnet", '''case "$1" in
+  restore) ;;
+  build) mkdir -p ApiSite/bin/Debug/net9.0; touch ApiSite/bin/Debug/net9.0/ApiSite.dll ;;
+  *) exit 1 ;;
+esac''')
+        self.stub("lsof", '''case "${FIXTURE_LSOF:-clear}" in
+  fail) exit 1 ;;
+  active) printf 'p123\\nn%s\\n' "$FIXTURE_CWD" ;;
+  clear) printf 'p1\\nn/\\n' ;;
+esac''')
+        self.git(self.source, "init", "-b", "staging")
+        (self.source / ".gitignore").write_text(".env\nnode_modules/\nbin/\nobj/\n")
+        (self.source / "package.json").write_text('{"name":"fixture"}\n')
+        (self.source / "package-lock.json").write_text('{"lockfileVersion":3}\n')
+        (self.source / "ApiSite").mkdir()
+        (self.source / "ApiSite/ApiSite.csproj").write_text("<Project />\n")
+        self.git(self.source, "add", ".")
+        self.git(self.source, "commit", "-m", "fixture base")
+        self.git(self.source, "remote", "add", "upstream", str(self.source))
+        (self.source / ".env").write_text("FIXTURE_ONLY=1\n")
+        self.manifest = dict(ticket_id="TEST-1", title="Workspace fixture", folder_name="TEST-1",
+                             base_ref="staging", remote="upstream",
+                             repos=[dict(name="frontend", source=str(self.source), target="frontend",
+                                         branch="yohannes/test-fe", copy=[".env"]),
+                                    dict(name="backend", source=str(self.source), target="backend",
+                                         branch="yohannes/test-be", copy=[])])
+        self.input = self.root / "input.json"
+        self.ticket = self.coordinator / "TEST-1"
+        self.write_manifest()
+
+    def stub(self, name, body):
+        file = self.bin / name
+        file.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body + "\n")
+        file.chmod(0o755)
+
+    def command(self, args, *, env=None, success=True, cwd=None):
+        result = subprocess.run([str(arg) for arg in args], env=env or self.env, cwd=cwd or self.root,
+                                text=True, capture_output=True, timeout=60)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def git(self, root, *args):
+        return self.command(["git", "-C", root, *args]).stdout.strip()
+
+    def script(self, name, *args, **kwargs):
+        return self.command([SCRIPTS / name, *args], **kwargs)
+
+    def write_manifest(self):
+        self.input.write_text(json.dumps(self.manifest))
+
+    def bootstrap(self):
+        self.script("init-ticket-workspace.sh", self.input)
+
+    def test_invalid_targets_fail_before_provisioning(self):
+        for target in ["../outside", "backend"]:
+            with self.subTest(target=target):
+                self.manifest["repos"][0]["target"] = target
+                self.write_manifest()
+                result = self.script("init-ticket-workspace.sh", self.input, success=False)
+                self.assertIn("unique direct-child targets", result.stderr)
+                self.assertFalse(self.ticket.exists())
+        self.manifest["repos"][0]["target"] = "frontend"
+        self.manifest["repos"] = self.manifest["repos"][:1]
+        self.write_manifest()
+        result = self.script("init-ticket-workspace.sh", self.input, success=False)
+        self.assertIn("requires a declared backend", result.stderr)
+
+    def test_bootstrap_prepare_archive_restore(self):
+        self.bootstrap()
+        ticket_record = self.ticket / "ticket.md"
+        self.assertIn("- Planning: `user`", ticket_record.read_text())
+        self.assertIn("- Delivery: `continuous`", ticket_record.read_text())
+        self.assertIn("- Updates: `progress`", ticket_record.read_text())
+        # A later user choice belongs to the ticket, not the original bootstrap input.
+        ticket_record.write_text(ticket_record.read_text().replace("- Planning: `user`", "- Planning: `agent`"))
+        self.assertEqual(json.loads((self.ticket / "bootstrap-manifest.json").read_text()), self.manifest)
+        self.assertEqual(self.npm_log.read_text().splitlines(), ["install"])
+        frontend = self.ticket / "frontend"
+        (frontend / "feature.txt").write_text("application-only change\n")
+        self.git(frontend, "add", "feature.txt")
+        self.git(frontend, "commit", "-m", "application change")
+        self.script("prepare-ticket-workspace.sh", self.ticket)
+        self.assertEqual(self.npm_log.read_text().splitlines(), ["install"])
+        (frontend / "package-lock.json").write_text('{"lockfileVersion":3,"version":"2"}\n')
+        self.script("prepare-ticket-workspace.sh", self.ticket)
+        self.assertEqual(self.npm_log.read_text().splitlines(), ["install", "install"])
+        self.git(frontend, "add", "package-lock.json")
+        self.git(frontend, "commit", "-m", "dependency change")
+
+        self.script("archive-ticket-workspace.sh", "--dry-run", self.ticket)
+        self.script("archive-ticket-workspace.sh", self.ticket)
+        archive, = (self.coordinator / "archive").iterdir()
+        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), self.manifest)
+        self.git(self.ticket, "bundle", "verify", str(archive / "ticket-history.bundle"))
+        self.assertTrue(frontend.exists(), "snapshot archive must preserve live worktrees")
+
+        # Restore into another fixture coordinator without deleting the live fixture.
+        restored_root = self.root / "restored"
+        archived_copy = restored_root / "archive" / archive.name
+        shutil.copytree(archive, archived_copy)
+        env = dict(self.env, ACELAB_WORKTREES_ROOT=str(restored_root))
+        self.script("restore-ticket-workspace.sh", archived_copy, env=env)
+        restored = restored_root / "TEST-1"
+        state = json.loads((restored / ".ticket-workspace.json").read_text())
+        restored_manifest = json.loads((restored / "bootstrap-manifest.json").read_text())
+        self.assertEqual(restored_manifest["repos"], state["repos"])
+        self.assertNotEqual(state["repos"][0]["branch"], self.manifest["repos"][0]["branch"])
+        self.assertEqual(self.git(restored / "frontend", "rev-parse", "HEAD"),
+                         self.git(self.source, "rev-parse", "staging"))
+        self.assertEqual(json.loads((restored / "restore-manifest.json").read_text())["base_ref"], "upstream/staging")
+        self.assertIn("- Planning: `agent`", (restored / "ticket.md").read_text())
+
+    def test_workflow_choices_survive_bootstrap_resume(self):
+        self.manifest["workflow"] = dict(planning="agent", delivery="checkpoints", updates="milestones")
+        self.write_manifest()
+        self.bootstrap()
+        ticket_record = self.ticket / "ticket.md"
+        record = ticket_record.read_text()
+        for expected in ["- Planning: `agent`", "- Delivery: `checkpoints`", "- Updates: `milestones`"]:
+            self.assertIn(expected, record)
+        changed = record.replace("- Planning: `agent`", "- Planning: `user`")
+        ticket_record.write_text(changed)
+        self.bootstrap()
+        self.assertEqual(ticket_record.read_text(), changed)
+
+    def test_invalid_workflow_fails_before_provisioning(self):
+        for workflow in [dict(planning="autonomous"), dict(delivery="automatic"),
+                         dict(updates="silent"), dict(mode="delegated"), None]:
+            with self.subTest(workflow=workflow):
+                self.manifest["workflow"] = workflow
+                self.write_manifest()
+                result = self.script("init-ticket-workspace.sh", self.input, success=False)
+                self.assertIn("invalid workflow", result.stderr)
+                self.assertFalse(self.ticket.exists())
+
+    def test_archive_preflight_blocks_missing_input_processes_and_large_records(self):
+        self.bootstrap()
+        saved = self.ticket / "bootstrap-manifest.json"
+        saved.rename(self.ticket / "saved-manifest.json")
+        result = self.script("archive-ticket-workspace.sh", "--dry-run", self.ticket, success=False)
+        self.assertIn("bootstrap manifest is missing", result.stderr)
+        (self.ticket / "saved-manifest.json").rename(saved)
+        for mode, message in [("fail", "could not inspect"), ("active", "ticket-owned processes")]:
+            with self.subTest(mode=mode):
+                env = dict(self.env, FIXTURE_LSOF=mode, FIXTURE_CWD=str(self.ticket / "frontend"))
+                result = self.script("archive-ticket-workspace.sh", "--dry-run", self.ticket, env=env, success=False)
+                self.assertIn(message, result.stderr)
+        state_file = self.ticket / ".ticket-workspace.json"
+        state = json.loads(state_file.read_text())
+        state["ticket_repo"]["max_tracked_file_bytes"] = 10_000
+        state_file.write_text(json.dumps(state))
+        (self.ticket / "docs/oversized.txt").write_text("x" * 20_000)
+        result = self.script("archive-ticket-workspace.sh", "--dry-run", self.ticket, success=False)
+        self.assertIn("ticket record exceeds", result.stderr)
+        self.assertTrue((self.ticket / "frontend").exists())
+
+    def test_existing_worktree_branch_must_match_for_prepare_and_archive(self):
+        self.bootstrap()
+        self.git(self.ticket / "frontend", "branch", "-m", "yohannes/another-task")
+        for script, args in [("prepare-ticket-workspace.sh", [self.ticket]),
+                             ("archive-ticket-workspace.sh", ["--dry-run", self.ticket]),
+                             ("init-ticket-workspace.sh", [self.input])]:
+            with self.subTest(script=script):
+                result = self.script(script, *args, success=False)
+                self.assertIn("branch mismatch", result.stderr)
+        self.assertEqual(self.git(self.ticket / "frontend", "branch", "--show-current"), "yohannes/another-task")
+
+    def test_confirmed_fixture_cleanup_preserves_other_worktree_registrations(self):
+        self.bootstrap()
+        external_manifest = self.coordinator / "TEST-1-bootstrap.json"
+        # Exercise the older coordinator-level manifest location too.
+        (self.ticket / "bootstrap-manifest.json").rename(external_manifest)
+        sibling = self.root / "missing-sibling"
+        self.git(self.source, "worktree", "add", "--detach", str(sibling), "staging")
+        shutil.rmtree(sibling)
+        self.script("archive-ticket-workspace.sh", "--confirm-delete", self.ticket)
+        self.assertFalse(self.ticket.exists())
+        self.assertFalse(external_manifest.exists())
+        registrations = self.git(self.source, "worktree", "list", "--porcelain")
+        self.assertIn(f"worktree {sibling}", registrations)
+        self.assertNotIn(f"worktree {self.ticket}/", registrations)
+        archive, = (self.coordinator / "archive").iterdir()
+        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), self.manifest)
+
+    def test_failed_archive_preserves_ticket_and_allows_corrected_retry(self):
+        self.bootstrap()
+        attributes = self.ticket / ".gitattributes"
+        attributes.write_text("docs export-ignore\n")
+        result = self.script("archive-ticket-workspace.sh", self.ticket, success=False)
+        self.assertIn("workspace state or docs missing", result.stderr)
+        self.assertEqual(list((self.coordinator / "archive").iterdir()), [])
+        self.assertTrue((self.ticket / "frontend").exists())
+        attributes.write_text("")
+        self.script("archive-ticket-workspace.sh", self.ticket)
+        archive, = (self.coordinator / "archive").iterdir()
+        self.assertTrue((archive / "docs/discussion.md").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

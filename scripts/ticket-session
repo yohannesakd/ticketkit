@@ -1,0 +1,537 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE_LIB="$SCRIPT_DIR/lib/ticket-session-state.jq"
+AGENT_TRANSCRIPT="${AGENT_TRANSCRIPT:-$HOME/.agents/skills/agent-transcript/scripts/agent-transcript}"
+T3_STATE="$SCRIPT_DIR/t3-thread-state.py"
+UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+ISO_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ticket-session migrate <ticket-root> [--apply]
+  ticket-session lineage <ticket-root>
+  ticket-session recover <ticket-root> [--days N]
+  ticket-session adopt <ticket-root> --ref codex:UUID|claude:UUID --launched-at ISO-8601 --ticket-root-at-launch PATH [--purpose PURPOSE] [--predecessor REF...]
+  ticket-session detect-surface <ticket-root>
+  ticket-session prepare <ticket-root> [--to codex|claude] [--via native|t3] [--model MODEL] [--effort LEVEL] [--permission-mode MODE] [--purpose initial-worker|takeover-worker|restored-continuation] [--name NAME]
+  ticket-session register <ticket-root> --launch-id UUID --harness codex|claude|t3 --session-id UUID [options]
+
+register options:
+  --host-id ID                  Codex host returned by task creation
+  --project-id ID               Codex saved-project or T3 project id
+  --provider codex|claude        Provider inside a T3 thread
+  --agent-id ID                 Claude short attach handle (presentation only)
+  --verification-source SOURCE  codex-create-thread-result, claude-agents, or t3-thread-create-result
+  --predecessors-inactive-at ISO-8601
+
+Only a full canonical UUID can be registered (T3 thread IDs may carry an `mcp:` prefix or be `mcp:launch:<sha256>`). `prepare` writes a recoverable
+launch attempt under <ticket>/.local/session-launches and prints its JSON.
+EOF
+}
+
+die() {
+  echo "ticket-session: $*" >&2
+  exit 1
+}
+
+source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+
+require_tools() {
+  command -v jq >/dev/null 2>&1 || die "jq is required"
+  command -v shasum >/dev/null 2>&1 || die "shasum is required"
+  command -v shlock >/dev/null 2>&1 || die "shlock is required"
+  command -v uuidgen >/dev/null 2>&1 || die "uuidgen is required"
+  [[ -f "$STATE_LIB" ]] || die "missing state library: $STATE_LIB"
+}
+
+resolve_root() {
+  local input="$1"
+  [[ -d "$input" ]] || die "ticket root not found: $input"
+  (cd "$input" && pwd -P)
+}
+
+state_path() {
+  printf '%s/.ticket-workspace.json\n' "$1"
+}
+
+new_uuid() {
+  uuidgen | tr '[:upper:]' '[:lower:]'
+}
+
+sha256() {
+  shasum -a 256 "$1" | awk '{print $1}'
+}
+
+with_state_lock() (
+  local root="$1"
+  shift
+  local lock="$root/.local/ticket-session.lock"
+  mkdir -p "$root/.local"
+
+  # Versions before schema v2 used an ownerless directory lock. Recover only an
+  # empty legacy lock that has been untouched long enough that no state mutation
+  # can still be using it.
+  if [[ -d "$lock" ]]; then
+    local legacy_modified now legacy_age
+    legacy_modified="$(stat -f '%m' "$lock")"
+    now="$(date +%s)"
+    legacy_age=$((now - legacy_modified))
+    if (( legacy_age >= 30 )) && rmdir "$lock" 2>/dev/null; then
+      echo "ticket-session: recovered stale legacy state lock" >&2
+    fi
+  fi
+
+  local attempt acquired=0
+  for attempt in {1..100}; do
+    if shlock -p "$$" -f "$lock" 2>/dev/null; then
+      acquired=1
+      break
+    fi
+    sleep 0.05
+  done
+  [[ "$acquired" == "1" ]] || die "timed out waiting for ticket session state lock"
+
+  # The subshell contains these traps, so lock cleanup cannot replace a trap in
+  # the caller. shlock reclaims a lock automatically when its recorded PID no
+  # longer exists.
+  trap 'rm -f "$lock"' EXIT HUP INT TERM
+  "$@"
+  rm -f "$lock"
+  trap - EXIT HUP INT TERM
+)
+
+migrate_locked() {
+  local root="$1"
+  local state lifecycle generation tmp
+  state="$(state_path "$root")"
+  [[ -f "$state" ]] || die "missing workspace state: $state"
+  lifecycle="$(jq -r '.ticket_lifecycle_id // empty' "$state")"
+  generation="$(jq -r '.generation_id // empty' "$state")"
+  [[ -n "$lifecycle" ]] || lifecycle="$(new_uuid)"
+  [[ -n "$generation" ]] || generation="$(new_uuid)"
+  tmp="$(mktemp "$root/.local/ticket-state.XXXXXX")"
+  jq -L "$(dirname "$STATE_LIB")" \
+    --arg lifecycle "$lifecycle" \
+    --arg generation "$generation" \
+    'include "ticket-session-state"; migrate($lifecycle; $generation)' \
+    "$state" > "$tmp"
+  jq -e '.schema_version == 2 and (.worker.launch_profile.harness == "codex" or .worker.launch_profile.harness == "claude") and ((.worker.launch_profile.surface // "native") == "native" or .worker.launch_profile.surface == "t3") and (.worker.sessions | type == "array")' "$tmp" >/dev/null \
+    || die "migration produced invalid state"
+  chmod "$(stat -f '%Lp' "$state")" "$tmp"
+  mv "$tmp" "$state"
+}
+
+command_migrate() {
+  local root="$1"
+  shift
+  local apply=0
+  [[ "${1:-}" == "--apply" ]] && apply=1
+  local state lifecycle generation
+  state="$(state_path "$root")"
+  [[ -f "$state" ]] || die "missing workspace state: $state"
+  lifecycle="$(jq -r '.ticket_lifecycle_id // empty' "$state")"
+  generation="$(jq -r '.generation_id // empty' "$state")"
+  [[ -n "$lifecycle" ]] || lifecycle="$(new_uuid)"
+  [[ -n "$generation" ]] || generation="$(new_uuid)"
+  if [[ "$apply" == "1" ]]; then
+    with_state_lock "$root" migrate_locked "$root"
+    jq '.' "$state"
+  else
+    jq -L "$(dirname "$STATE_LIB")" --arg lifecycle "$lifecycle" --arg generation "$generation" \
+      'include "ticket-session-state"; migrate($lifecycle; $generation)' "$state"
+  fi
+}
+
+command_lineage() {
+  local root="$1"
+  command_migrate "$root" | jq -L "$(dirname "$STATE_LIB")" \
+    'include "ticket-session-state"; {sessions:.worker.sessions, primary_frontier:primary_frontier}'
+}
+
+command_recover() {
+  local root="$1"
+  shift
+  local days=90
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --days) days="${2:-}"; shift 2 ;;
+      *) die "unknown recover option: $1" ;;
+    esac
+  done
+  [[ -x "$AGENT_TRANSCRIPT" ]] || die "agent-transcript is not installed: $AGENT_TRANSCRIPT"
+  local ticket_id
+  ticket_id="$(jq -r '.ticket_id' "$(state_path "$root")")"
+  "$AGENT_TRANSCRIPT" find --query "$ticket_id" --cwd "$root" --since-days "$days"
+}
+
+adopt_locked() {
+  local root="$1" session_json="$2"
+  local state tmp
+  state="$(state_path "$root")"
+  tmp="$(mktemp "$root/.local/ticket-state.XXXXXX")"
+  jq -L "$(dirname "$STATE_LIB")" --argjson session "$session_json" \
+    'include "ticket-session-state";
+      register($session)
+      | ($session.ref.session_id // $session.ref.thread_id) as $id
+      | .worker.legacy_session_hints = [(.worker.legacy_session_hints // [])[] as $hint
+          | select((($hint.harness == $session.ref.harness) and (($id | startswith($hint.value // "")))) | not)
+          | $hint]
+      | if (.worker.legacy_session_hints | length) == 0 then del(.worker.legacy_session_hints) else . end' \
+    "$state" > "$tmp"
+  chmod "$(stat -f '%Lp' "$state")" "$tmp"
+  mv "$tmp" "$state"
+}
+
+command_adopt() {
+  local root="$1"
+  shift
+  local ref="" launched_at="" launch_root="" purpose="" display_name=""
+  local -a predecessors=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --ref) ref="${2:-}"; shift 2 ;;
+      --launched-at) launched_at="${2:-}"; shift 2 ;;
+      --ticket-root-at-launch) launch_root="${2:-}"; shift 2 ;;
+      --purpose) purpose="${2:-}"; shift 2 ;;
+      --name) display_name="${2:-}"; shift 2 ;;
+      --predecessor) predecessors+=("${2:-}"); shift 2 ;;
+      *) die "unknown adopt option: $1" ;;
+    esac
+  done
+  local harness id
+  if [[ "$ref" =~ ^(codex|claude):([0-9a-fA-F-]{36})$ ]]; then
+    harness="${BASH_REMATCH[1]}"
+    id="${BASH_REMATCH[2],,}"
+  else
+    die "--ref must contain a full canonical Codex or Claude UUID"
+  fi
+  [[ "$id" =~ $UUID_RE ]] || die "--ref must contain a full canonical Codex or Claude UUID"
+  [[ -n "$launched_at" ]] || die "--launched-at is required; do not invent a legacy timestamp"
+  [[ "$launched_at" =~ $ISO_RE ]] || die "--launched-at must be an ISO-8601 UTC instant"
+  [[ -n "$launch_root" ]] || die "--ticket-root-at-launch is required"
+  [[ -x "$AGENT_TRANSCRIPT" ]] || die "agent-transcript is not installed: $AGENT_TRANSCRIPT"
+  "$AGENT_TRANSCRIPT" resolve --ref "$ref" >/dev/null
+  with_state_lock "$root" migrate_locked "$root"
+  local state key primary_count
+  state="$(state_path "$root")"
+  key="$harness:$id"
+  if jq -e --arg key "$key" '.worker.sessions[]? | select(.key == $key)' "$state" >/dev/null; then
+    jq --arg key "$key" '.worker.sessions[] | select(.key == $key)' "$state"
+    return 0
+  fi
+  primary_count="$(jq '[.worker.sessions[]? | select(.role == "primary-worker")] | length' "$state")"
+  if [[ -z "$purpose" ]]; then
+    if [[ "$primary_count" == "0" ]]; then purpose="initial-worker"; else purpose="takeover-worker"; fi
+  fi
+  case "$purpose" in initial-worker|takeover-worker|restored-continuation) ;; *) die "invalid purpose: $purpose" ;; esac
+  if [[ "$primary_count" != "0" && "${#predecessors[@]}" == "0" ]]; then
+    die "existing primary history requires explicit --predecessor refs for legacy adoption"
+  fi
+  local predecessor ref_item
+  for predecessor in "${predecessors[@]}"; do
+    jq -e --arg key "$predecessor" '.worker.sessions[] | select(.role == "primary-worker" and .key == $key)' "$state" >/dev/null \
+      || die "predecessor is not a registered primary worker: $predecessor"
+  done
+  local predecessors_json ref_json session_json adoption_id adopted_at
+  predecessors_json="$(printf '%s\n' "${predecessors[@]}" | jq -R 'select(length > 0) | {key:.}' | jq -s '.')"
+  if [[ "$harness" == "codex" ]]; then
+    ref_json="$(jq -n --arg id "$id" '{harness:"codex",thread_id:$id}')"
+  else
+    ref_json="$(jq -n --arg id "$id" '{harness:"claude",session_id:$id}')"
+  fi
+  adoption_id="$(new_uuid)"
+  adopted_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  [[ -n "$display_name" ]] || display_name="$key"
+  session_json="$(jq -n \
+    --arg key "$key" --arg launch_id "$adoption_id" --argjson ref "$ref_json" \
+    --arg role "primary-worker" --arg purpose "$purpose" --arg display_name "$display_name" \
+    --arg ticket_root "$launch_root" --arg launched_at "$launched_at" --arg ready_at "$adopted_at" \
+    --argjson predecessors "$predecessors_json" \
+    '{key:$key,ref:$ref,launch_id:$launch_id,role:$role,purpose:$purpose,display_name:$display_name,ticket_root_at_launch:$ticket_root,launched_at:$launched_at,ready_at:$ready_at,verification:{source:"explicit-legacy-adoption"},predecessors:$predecessors}')"
+  with_state_lock "$root" adopt_locked "$root" "$session_json"
+  jq --arg key "$key" '.worker.sessions[] | select(.key == $key)' "$state"
+}
+
+command_prepare() {
+  local root="$1"
+  shift
+  validate_ticket_launch "$root"
+  local harness="" surface="" profile_surface="" detected_surface="" detected_context="" purpose="" display_name="" requested_model="" requested_effort="" requested_permission=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --to) harness="${2:-}"; shift 2 ;;
+      --via) surface="${2:-}"; shift 2 ;;
+      --model) requested_model="${2:-}"; shift 2 ;;
+      --effort) requested_effort="${2:-}"; shift 2 ;;
+      --permission-mode) requested_permission="${2:-}"; shift 2 ;;
+      --purpose) purpose="${2:-}"; shift 2 ;;
+      --name) display_name="${2:-}"; shift 2 ;;
+      *) die "unknown prepare option: $1" ;;
+    esac
+  done
+  with_state_lock "$root" migrate_locked "$root"
+  local state ticket_id model effort permission_mode launch_id expected_id attempt_dir prompt_file attempt_file
+  state="$(state_path "$root")"
+  ticket_id="$(jq -r '.ticket_id' "$state")"
+  [[ -n "$harness" ]] || harness="$(jq -r '.worker.launch_profile.harness' "$state")"
+  case "$harness" in codex|claude) ;; *) die "target harness must be codex or claude" ;; esac
+  profile_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$state")"
+  if [[ -z "$surface" ]]; then
+    surface="$profile_surface"
+    detected_context="$(python3 "$T3_STATE" detect --ticket-root "$root")" || die "could not detect current thread surface"
+    detected_surface="$(jq -r '.surface' <<< "$detected_context")"
+    [[ "$detected_surface" == "t3" ]] && surface="t3"
+    if [[ "$detected_surface" == "t3" ]] && ! jq -e '.compatible == true' <<< "$detected_context" >/dev/null; then
+      die "current T3 project does not contain this ticket workspace; select a compatible T3 project or use --via native"
+    fi
+  fi
+  case "$surface" in native|t3) ;; *) die "target surface must be native or t3" ;; esac
+  if [[ "$surface" == "t3" && "$profile_surface" != "t3" && -z "$requested_model" ]]; then
+    if [[ "$detected_surface" == "t3" ]] && jq -e --arg provider "$harness" '.provider == $provider and (.model | type == "string" and length > 0)' <<< "$detected_context" >/dev/null; then
+      requested_model="$(jq -r '.model' <<< "$detected_context")"
+    else
+      die "T3 model ID is required when the launch profile is native; pass --model or set a T3 launch profile"
+    fi
+  fi
+  model="$(jq -r --arg harness "$harness" '.worker.launch_profile | if .harness == $harness then .model else (if $harness == "claude" then "opus" else "gpt-6-luna" end) end' "$state")"
+  effort="$(jq -r '.worker.launch_profile.effort // "max"' "$state")"
+  permission_mode="$(jq -r '.worker.launch_profile.permission_mode // empty' "$state")"
+  [[ -n "$requested_model" ]] && model="$requested_model"
+  [[ -n "$requested_effort" ]] && effort="$requested_effort"
+  [[ -n "$requested_permission" ]] && permission_mode="$requested_permission"
+  [[ -n "$display_name" ]] || display_name="$ticket_id"
+  local session_count
+  session_count="$(jq '.worker.sessions | map(select(.role == "primary-worker")) | length' "$state")"
+  if [[ -z "$purpose" ]]; then
+    if [[ "$session_count" == "0" ]]; then purpose="initial-worker"; else purpose="takeover-worker"; fi
+  fi
+  case "$purpose" in initial-worker|takeover-worker|restored-continuation) ;; *) die "invalid purpose: $purpose" ;; esac
+  if [[ "$purpose" == "initial-worker" && "$session_count" != "0" ]]; then
+    die "initial-worker is invalid because primary session history already exists"
+  fi
+  launch_id="$(new_uuid)"
+  expected_id=""
+  [[ "$harness" == "claude" && "$surface" == "native" ]] && expected_id="$(new_uuid)"
+  attempt_dir="$root/.local/session-launches/$launch_id"
+  prompt_file="$attempt_dir/prompt.md"
+  attempt_file="$attempt_dir/attempt.json"
+  mkdir -p "$attempt_dir"
+
+  local frontier_json predecessor_lines
+  frontier_json="$(jq -L "$(dirname "$STATE_LIB")" 'include "ticket-session-state"; primary_frontier | map(.key)' "$state")"
+  predecessor_lines="$(jq -r '.[] | "- " + .' <<< "$frontier_json")"
+  {
+    if [[ "$session_count" == "0" && -f "$root/docs/worker-prompt.md" ]]; then
+      cat "$root/docs/worker-prompt.md"
+    elif [[ "$session_count" == "0" ]]; then
+      printf '# Ticket worker\n\nStart ticket `%s` in `%s`.\n' "$ticket_id" "$root"
+    else
+      printf '# Ticket session takeover\n\nContinue ticket `%s` in its existing workspace `%s`. Read the current manager, workspace, and repository guidance. Do not restart the ticket workflow or reopen settled decisions.\n' "$ticket_id" "$root"
+    fi
+    printf '\nRead the current Workflow settings in `ticket.md` using the shared worker guidance. They supersede involvement defaults in historical bootstrap inputs and launch prompts. If the ticket has no Workflow section, preserve its existing user instructions and otherwise use the shared defaults. Record any later user-requested involvement change in `ticket.md`; keep the phase and settled decisions already reached.\n'
+    printf '\n## Session registration gate\n\n'
+    printf 'Launch ID: `%s`\n\n' "$launch_id"
+    printf 'Remain read-only until `.ticket-workspace.json` contains a `primary-worker` session with this exact launch ID. Registration happens after harness readiness, so the entry may not exist when this prompt first runs. Wait and re-read the file until it appears; do not exit, begin takeover, or change ticket or application state while waiting. Stop only if the manager explicitly reports that this launch was failed or cancelled.\n'
+    if [[ "$session_count" != "0" ]]; then
+      printf '\nBefore normal ticket work, use the `session-takeover` skill. Read these exact registered predecessors oldest first (the skill expands their registered ancestry):\n\n%s\n' "$predecessor_lines"
+      printf '\nReconcile them with current records and state the recovered position before changing application code. Resume the phase already reached.\n'
+    fi
+  } > "$prompt_file"
+
+  jq -n \
+    --arg launch_id "$launch_id" \
+    --arg ticket_root "$root" \
+    --arg generation_id "$(jq -r '.generation_id' "$state")" \
+    --arg harness "$harness" \
+    --arg surface "$surface" \
+    --arg model "$model" \
+    --arg effort "$effort" \
+    --arg permission_mode "$permission_mode" \
+    --arg purpose "$purpose" \
+    --arg display_name "$display_name" \
+    --arg expected_session_id "$expected_id" \
+    --arg state_revision "$(sha256 "$state")" \
+    --arg prompt_file "$prompt_file" \
+    --arg prompt_sha256 "$(sha256 "$prompt_file")" \
+    --argjson predecessors "$frontier_json" \
+    '{launch_id:$launch_id,ticket_root:$ticket_root,generation_id:$generation_id,target:({harness:$harness,surface:$surface,model:$model,effort:$effort} + (if $permission_mode == "" then {} else {permission_mode:$permission_mode} end)),purpose:$purpose,display_name:$display_name,predecessors:$predecessors,state_revision:$state_revision,prompt_file:$prompt_file,prompt_sha256:$prompt_sha256} + (if $expected_session_id == "" then {} else {expected_session_id:$expected_session_id} end)' \
+    > "$attempt_file"
+  jq '.' "$attempt_file"
+}
+
+register_locked() {
+  local root="$1" session_json="$2" attempt_file="$3"
+  local state tmp launch key
+  state="$(state_path "$root")"
+  launch="$(jq -r '.launch_id' <<< "$session_json")"
+  key="$(jq -r '.key' <<< "$session_json")"
+  if jq -e --arg launch "$launch" --arg key "$key" \
+    'any(.worker.sessions[]?; .launch_id == $launch or .key == $key)' "$state" >/dev/null; then
+    if jq -e --argjson session "$session_json" \
+      'any(.worker.sessions[]?;
+        .launch_id == $session.launch_id
+        and .key == $session.key
+        and .ref == $session.ref
+        and .role == $session.role
+        and .purpose == $session.purpose
+        and .predecessors == $session.predecessors)' "$state" >/dev/null; then
+      return 0
+    fi
+    die "launch_id or session key is already registered with conflicting metadata"
+  fi
+  [[ "$(sha256 "$state")" == "$(jq -r '.state_revision' "$attempt_file")" ]] \
+    || die "workspace session state changed after prepare; create a fresh launch plan"
+  [[ "$(sha256 "$(jq -r '.prompt_file' "$attempt_file")")" == "$(jq -r '.prompt_sha256' "$attempt_file")" ]] \
+    || die "launch prompt changed after prepare"
+  tmp="$(mktemp "$root/.local/ticket-state.XXXXXX")"
+  jq -L "$(dirname "$STATE_LIB")" --argjson session "$session_json" \
+    'include "ticket-session-state"; register($session)' "$state" > "$tmp"
+  chmod "$(stat -f '%Lp' "$state")" "$tmp"
+  mv "$tmp" "$state"
+}
+
+command_register() {
+  local root="$1"
+  shift
+  local launch_id="" harness="" provider="" session_id="" host_id="" project_id="" agent_id="" verification_source="" inactive_at=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --launch-id) launch_id="${2:-}"; shift 2 ;;
+      --harness) harness="${2:-}"; shift 2 ;;
+      --provider) provider="${2:-}"; shift 2 ;;
+      --session-id|--thread-id) session_id="${2:-}"; shift 2 ;;
+      --host-id) host_id="${2:-}"; shift 2 ;;
+      --project-id) project_id="${2:-}"; shift 2 ;;
+      --agent-id) agent_id="${2:-}"; shift 2 ;;
+      --verification-source) verification_source="${2:-}"; shift 2 ;;
+      --predecessors-inactive-at) inactive_at="${2:-}"; shift 2 ;;
+      *) die "unknown register option: $1" ;;
+    esac
+  done
+  [[ "$launch_id" =~ $UUID_RE ]] || die "--launch-id must be a full UUID"
+  case "$harness" in codex|claude|t3) ;; *) die "--harness must be codex, claude, or t3" ;; esac
+  # T3 threads created through its MCP launch tool carry an "mcp:" prefix on the UUID,
+  # or use an "mcp:launch:<sha256>" ID.
+  local session_uuid="$session_id"
+  [[ "$harness" == "t3" ]] && session_uuid="${session_id#mcp:}"
+  [[ "$session_uuid" =~ $UUID_RE ]] \
+    || [[ "$harness" == "t3" && "$session_id" =~ ^mcp:launch:[0-9a-f]{64}$ ]] \
+    || die "--session-id must be a full canonical UUID or a T3 mcp:launch ID"
+  local attempt_file
+  attempt_file="$root/.local/session-launches/${launch_id,,}/attempt.json"
+  [[ -f "$attempt_file" ]] || die "launch attempt not found: $launch_id"
+  local target_surface target_provider
+  target_surface="$(jq -r '.target.surface // "native"' "$attempt_file")"
+  target_provider="$(jq -r '.target.harness' "$attempt_file")"
+  if [[ "$harness" == "t3" ]]; then
+    [[ "$target_surface" == "t3" ]] || die "T3 registration does not match launch surface"
+    [[ "$provider" == "$target_provider" ]] || die "T3 provider does not match launch attempt"
+  else
+    [[ "$target_surface" == "native" && "$target_provider" == "$harness" ]] || die "harness does not match launch attempt"
+  fi
+  local verification_identity_mode=""
+  if [[ "$harness" == "t3" ]]; then
+    [[ "$verification_source" == "t3-thread-create-result" ]] || die "T3 registration requires --verification-source t3-thread-create-result"
+    [[ -n "$project_id" ]] || die "T3 registration requires --project-id"
+    python3 "$T3_STATE" verify --thread-id "$session_id" --project-id "$project_id" \
+      --provider "$provider" --model "$(jq -r '.target.model' "$attempt_file")" \
+      --ticket-root "$root" --launch-id "$launch_id" >/dev/null || die "T3 thread readiness or identity verification failed"
+  elif [[ "$harness" == "claude" ]]; then
+    [[ "$verification_source" == "claude-agents" ]] || die "Claude registration requires --verification-source claude-agents"
+    command -v claudew >/dev/null 2>&1 || die "claudew is required to verify Claude work-account registration"
+
+    local expected_session agents_json matching_agents
+    expected_session="$(jq -r '.expected_session_id // empty' "$attempt_file")"
+    if [[ "$expected_session" == "${session_id,,}" ]]; then
+      verification_identity_mode="preassigned"
+    else
+      [[ "$agent_id" =~ ^[0-9a-fA-F]{8}$ ]] || die "background-discovered Claude registration requires the exact agent ID"
+      [[ "${session_id,,}" == "${agent_id,,}"-* ]] || die "Claude session ID does not match its background agent ID"
+      verification_identity_mode="background-discovered"
+    fi
+
+    agents_json="$(claudew agents --json --all 2>/dev/null || echo '[]')"
+    matching_agents="$(jq --arg session "${session_id,,}" --arg root "$(jq -r '.ticket_root' "$attempt_file")" --arg agent "${agent_id,,}" \
+      '[.[] | select(((.sessionId // "") | ascii_downcase) == $session and .cwd == $root and ($agent == "" or ((.id // "") | ascii_downcase) == $agent))] | length' \
+      <<< "$agents_json")"
+    [[ "$matching_agents" == "1" ]] || die "Claude registration requires exactly one matching claudew agents record"
+  else
+    [[ "$verification_source" == "codex-create-thread-result" ]] || die "Codex registration requires --verification-source codex-create-thread-result"
+    [[ -n "$project_id" ]] || die "Codex registration requires --project-id"
+  fi
+  local predecessor_count
+  predecessor_count="$(jq '.predecessors | length' "$attempt_file")"
+  if [[ "$predecessor_count" != "0" && -z "$inactive_at" ]]; then
+    die "takeover registration requires --predecessors-inactive-at after live writer checks"
+  fi
+  if [[ -n "$inactive_at" && ! "$inactive_at" =~ $ISO_RE ]]; then
+    die "--predecessors-inactive-at must be an ISO-8601 UTC instant"
+  fi
+  local now ref_json predecessors_json key session_json
+  now="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  key="$harness:${session_id,,}"
+  if jq -e --arg launch "${launch_id,,}" --arg key "$key" \
+    '.worker.sessions[]? | select(.launch_id == $launch and .key == $key)' \
+    "$(state_path "$root")" >/dev/null; then
+    jq --arg launch "${launch_id,,}" --arg key "$key" \
+      '.worker.sessions[] | select(.launch_id == $launch and .key == $key)' \
+      "$(state_path "$root")"
+    return 0
+  fi
+  if [[ "$harness" == "t3" ]]; then
+    ref_json="$(jq -n --arg id "${session_id,,}" --arg project "$project_id" --arg provider "$provider" '{harness:"t3",thread_id:$id,project_id:$project,provider:$provider}')"
+  elif [[ "$harness" == "codex" ]]; then
+    ref_json="$(jq -n --arg id "${session_id,,}" --arg host "$host_id" --arg project "$project_id" '{harness:"codex",thread_id:$id} + (if $host == "" then {} else {host_id:$host} end) + {project_id:$project}')"
+  else
+    ref_json="$(jq -n --arg id "${session_id,,}" --arg agent "$agent_id" '{harness:"claude",session_id:$id} + (if $agent == "" then {} else {agent_id:$agent} end)')"
+  fi
+  predecessors_json="$(jq --arg observed "$inactive_at" '[.predecessors[] | {key:.} + (if $observed == "" then {} else {observed_inactive_at:$observed} end)]' "$attempt_file")"
+  session_json="$(jq -n \
+    --arg key "$key" \
+    --arg launch_id "${launch_id,,}" \
+    --argjson ref "$ref_json" \
+    --arg role "primary-worker" \
+    --arg purpose "$(jq -r '.purpose' "$attempt_file")" \
+    --arg display_name "$(jq -r '.display_name' "$attempt_file")" \
+    --arg model "$(jq -r '.target.model' "$attempt_file")" \
+    --arg effort "$(jq -r '.target.effort' "$attempt_file")" \
+    --arg permission_mode "$(jq -r '.target.permission_mode // empty' "$attempt_file")" \
+    --arg ticket_root "$(jq -r '.ticket_root' "$attempt_file")" \
+    --arg generation_id "$(jq -r '.generation_id' "$attempt_file")" \
+    --arg launched_at "$now" \
+    --arg ready_at "$now" \
+    --arg verification_source "$verification_source" \
+    --arg verification_identity_mode "$verification_identity_mode" \
+    --argjson predecessors "$predecessors_json" \
+    '{key:$key,ref:$ref,launch_id:$launch_id,role:$role,purpose:$purpose,display_name:$display_name,model:$model,effort:$effort,ticket_root_at_launch:$ticket_root,generation_id:$generation_id,launched_at:$launched_at,ready_at:$ready_at,verification:({source:$verification_source} + (if $verification_identity_mode == "" then {} else {identity_mode:$verification_identity_mode} end)),predecessors:$predecessors} + (if $permission_mode == "" then {} else {permission_mode:$permission_mode} end)')"
+  with_state_lock "$root" register_locked "$root" "$session_json" "$attempt_file"
+  jq --arg key "$key" '.worker.sessions[] | select(.key == $key)' "$(state_path "$root")"
+}
+
+main() {
+  require_tools
+  local command="${1:-}"
+  [[ -n "$command" ]] || { usage; exit 2; }
+  shift
+  [[ "${1:-}" != "-h" && "${1:-}" != "--help" ]] || { usage; exit 0; }
+  local input="${1:-}"
+  [[ -n "$input" ]] || { usage; exit 2; }
+  shift
+  local root
+  root="$(resolve_root "$input")"
+  case "$command" in
+    detect-surface) python3 "$T3_STATE" detect --ticket-root "$root" ;;
+    migrate) command_migrate "$root" "$@" ;;
+    lineage) command_lineage "$root" "$@" ;;
+    recover) command_recover "$root" "$@" ;;
+    adopt) command_adopt "$root" "$@" ;;
+    prepare) command_prepare "$root" "$@" ;;
+    register) command_register "$root" "$@" ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+main "$@"

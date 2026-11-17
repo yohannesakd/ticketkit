@@ -1,0 +1,127 @@
+{
+  "lanes": ["You", "Manager", "Worker", "Reviewers", "Tools"],
+  "rows": [
+    {
+      "stage": "workspace",
+      "tiles": [
+        { "id": "linear", "lane": "You", "title": "Linear ticket", "note": "involvement mode", "detail": "linear" }
+      ]
+    },
+    {
+      "stage": "workspace",
+      "tiles": [
+        { "id": "read", "lane": "Manager", "title": "Read ticket", "note": "route FE and BE", "detail": "linear" }
+      ],
+      "links": [["You", "Manager"]]
+    },
+    {
+      "stage": "workspace",
+      "tiles": [
+        { "id": "manifest", "lane": "Manager", "title": "Write manifest", "note": "init-ticket-workspace" },
+        { "id": "worktrees", "lane": "Tools", "title": "Worktrees + deps", "note": "staging · npm · dotnet", "detail": "worktrees" }
+      ],
+      "links": [["Manager", "Tools"]]
+    },
+    {
+      "stage": "workspace",
+      "tiles": [
+        { "id": "launch", "lane": "Manager", "title": "Prepare + launch", "note": "ticket-session", "detail": "sessions" },
+        { "id": "session", "lane": "Worker", "title": "Worker session", "note": "not registered", "count": "sessions", "detail": "sessions" }
+      ],
+      "links": [["Manager", "Worker"]]
+    },
+    {
+      "stage": "current-state",
+      "tiles": [
+        { "id": "current", "lane": "Worker", "title": "1 · Current state", "note": "trace + baseline", "detail": "current-state" },
+        { "id": "start", "lane": "Tools", "title": "aceticket start", "note": "screenshot · video", "detail": "services" }
+      ],
+      "links": [["Worker", "Tools"]]
+    },
+    {
+      "stage": "product",
+      "tiles": [
+        { "id": "approve", "lane": "You", "title": "Approve product", "note": "if planning = user", "gate": true, "detail": "product-approval" },
+        { "id": "product", "lane": "Worker", "title": "2 · Product state", "note": "grill-with-docs", "detail": "product" }
+      ],
+      "links": [["You", "Worker"]]
+    },
+    {
+      "stage": "technical-plan",
+      "tiles": [
+        { "id": "plan", "lane": "Worker", "title": "3 · Impl + QA plan", "note": "multi-phase-plan", "detail": "plan" }
+      ]
+    },
+    {
+      "stage": "technical-plan",
+      "tiles": [
+        { "id": "walkthrough", "lane": "You", "title": "Walkthrough", "note": "plan lock", "gate": true, "detail": "plan-approval" },
+        { "id": "reduce-plan", "lane": "Worker", "title": "Reduce plan", "note": "then plan review" },
+        { "id": "plan-review", "lane": "Reviewers", "title": "Plan review", "note": "different model", "detail": "plan-review" }
+      ],
+      "links": [["You", "Worker"], ["Worker", "Reviewers"]]
+    },
+    {
+      "stage": "build",
+      "tiles": [
+        { "id": "build", "lane": "Worker", "title": "4 · Build slice", "note": "pstack playbook", "count": "parts", "detail": "build" },
+        { "id": "slice-review", "lane": "Reviewers", "title": "Slice review", "note": "full-stack review", "detail": "review" }
+      ],
+      "links": [["Worker", "Reviewers"]]
+    },
+    {
+      "stage": "build",
+      "tiles": [
+        { "id": "reduce-code", "lane": "Worker", "title": "Reduce code", "note": "then planned QA" },
+        { "id": "verify", "lane": "Tools", "title": "verify-acelab", "note": "qa-browser · mail", "detail": "verify" }
+      ],
+      "links": [["Worker", "Tools"]]
+    },
+    {
+      "stage": "build",
+      "tiles": [
+        { "id": "final", "lane": "Worker", "title": "Final review", "note": "reconcile scope", "detail": "status" },
+        { "id": "final-review", "lane": "Reviewers", "title": "Final review", "note": "spec + standards", "detail": "review" }
+      ],
+      "links": [["Worker", "Reviewers"]]
+    },
+    {
+      "stage": "build",
+      "tiles": [
+        { "id": "security", "lane": "Reviewers", "title": "Security audit", "note": "before every push", "detail": "doc", "match": "security-audit" }
+      ],
+      "links": [["Worker", "Reviewers"]]
+    },
+    {
+      "stage": "ship",
+      "tiles": [
+        { "id": "pr", "lane": "Worker", "title": "Commit · PR", "note": "if authorized", "detail": "pr" },
+        { "id": "ci", "lane": "Tools", "title": "GitHub CI", "note": "babysit · Cloud Run", "detail": "ci" }
+      ],
+      "links": [["Worker", "Tools"]]
+    },
+    {
+      "stage": "merged",
+      "tiles": [
+        { "id": "merge", "lane": "You", "title": "Merge · cleanup", "note": "approval", "gate": true, "detail": "merge" }
+      ],
+      "links": [["You", "Worker"]]
+    }
+  ],
+  "spines": [
+    { "lane": "You", "from": "linear", "to": "read" },
+    { "lane": "Manager", "from": "read", "to": "launch" },
+    { "lane": "Worker", "from": "session", "to": "merge" }
+  ],
+  "callouts": [
+    {
+      "id": "shift",
+      "lane": "Manager",
+      "from": "build",
+      "to": "final",
+      "title": "Shift change",
+      "note": "session-takeover resumes the same phase",
+      "detail": "sessions"
+    }
+  ]
+}

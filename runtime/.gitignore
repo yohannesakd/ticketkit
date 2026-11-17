@@ -1,0 +1,17 @@
+!/bin/
+!/bin/acelab
+!/bin/aceticket
+/node_modules/
+
+# Local dependencies, diagnostics, and credentials.
+*.log
+logs/
+report.*.json
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+desktop/runtime-config.json
+
+.ui-build-*/

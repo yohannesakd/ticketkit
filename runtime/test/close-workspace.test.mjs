@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { closeWorkspace, previewClose } from '../src/close-workspace.mjs';
+
+const REPO_ROOT = '/repo';
+const ROOT = '/repo/acelab-worktrees/T-1';
+const PROCESS_MESSAGE = 'archive-ticket-workspace: ticket-owned processes still have a working directory inside the workspace; stop them before cleanup:';
+
+function ticket() {
+  return {
+    id: 'T-1',
+    root: ROOT,
+    baseRef: 'staging',
+    roles: { api: { process: null }, frontend: { process: { pid: 500, groupId: 500 } } },
+  };
+}
+
+// Fake commands. `holders` are processes whose working directory is inside the
+// ticket folder: [pid, pgid, command].
+function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}) {
+  const calls = [];
+  const state = { holders: [...holders] };
+  const exec = async (file, args) => {
+    calls.push([file, ...args].join(' '));
+    if (file === 'ps') {
+      return { stdout: state.holders.map(([pid, pgid, command]) => `${pid} ${pgid} /usr/bin/${command}`).join('\n') };
+    }
+    if (args.includes('--dry-run')) {
+      if (state.holders.length) {
+        const error = new Error('exit 1');
+        error.stderr = `${PROCESS_MESSAGE}\n${state.holders.map(([pid]) => `${pid}\t${ROOT}/frontend`).join('\n')}`;
+        throw error;
+      }
+      return { stdout: `Would archive tracked files and local Git history to ${REPO_ROOT}/acelab-worktrees/archive/T-1-x\n` };
+    }
+    return { stdout: `Archived T-1 to ${REPO_ROOT}/acelab-worktrees/archive/T-1-x and removed the live ticket root.\n` };
+  };
+  const git = async (_cwd, args) => {
+    if (args[0] === 'rev-parse') return head;
+    if (args[0] === 'remote') return 'git@github.com:example-org/web-app.git';
+    if (args[0] === 'rev-list') return ahead;
+    throw new Error(`unexpected git ${args.join(' ')}`);
+  };
+  const gh = async () => JSON.stringify(pulls);
+  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'frontend', target: 'frontend', branch: 'yohannes/t-1-fe' }] });
+  const manager = {
+    async show() { return { ticket: ticket() }; },
+    async stopTicket(id) {
+      calls.push(`stop ${id}`);
+      state.holders = state.holders.filter(([, pgid]) => pgid !== 500);
+    },
+  };
+  return { calls, exec, git, gh, readFile, manager, sleep: async () => {} };
+}
+
+const MERGED = [{ number: 12, state: 'MERGED', url: 'https://github.com/x/y/pull/12', headRefOid: 'head-1' }];
+
+test('close preview treats only the merged branch head as merged', async () => {
+  const merged = harness({ pulls: MERGED });
+  const exact = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...merged });
+  assert.equal(exact.branches[0].status, 'merged');
+  assert.equal(exact.needsAbandon, false);
+  assert.deepEqual(exact.blockers, []);
+
+  const later = harness({ pulls: MERGED, head: 'head-2', ahead: '1' });
+  const changed = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...later });
+  assert.equal(changed.branches[0].status, 'changed-after-merge');
+  assert.equal(changed.needsAbandon, true);
+});
+
+test('close preview reports an unreadable workspace state as unknown', async () => {
+  const h = harness({ pulls: MERGED });
+  const preview = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...h, readFile: async () => { throw new Error('ENOENT'); } });
+  assert.equal(preview.branches[0].status, 'unknown');
+  assert.equal(preview.needsAbandon, true);
+});
+
+test('close refuses unmerged work without the abandon confirmation', async () => {
+  const h = harness();
+  await assert.rejects(
+    closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h }),
+    (error) => error.code === 'unmerged-work',
+  );
+  assert.equal(h.calls.some((call) => call.startsWith('stop') || / --confirm-delete \/repo/.test(call) && !call.includes('--dry-run')), false);
+});
+
+test('close is blocked by a process that is not a ticket service', async () => {
+  const h = harness({ pulls: MERGED, holders: [[500, 500, 'node'], [777, 777, 'zsh']] });
+  await assert.rejects(
+    closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h }),
+    (error) => error.code === 'close-blocked' && error.message.includes('zsh (PID 777)'),
+  );
+  assert.equal(h.calls.some((call) => call.startsWith('stop')), false);
+});
+
+test('close stops the ticket services before the script deletes the workspace', async () => {
+  const h = harness({ pulls: MERGED, holders: [[500, 500, 'node'], [501, 500, 'node']] });
+  const result = await closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h });
+  assert.equal(result.archivePath, `${REPO_ROOT}/acelab-worktrees/archive/T-1-x`);
+  const stop = h.calls.indexOf('stop T-1');
+  const remove = h.calls.findIndex((call) => call.endsWith(`--confirm-delete ${ROOT}`) && !call.includes('--dry-run'));
+  assert.ok(stop >= 0 && remove > stop, h.calls.join('\n'));
+});

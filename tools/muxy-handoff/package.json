@@ -1,0 +1,21 @@
+{
+  "name": "acelab-handoff",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node -e \"process.stdout.write('nothing to build; background.js ships as written\\n')\""
+  },
+  "muxy": {
+    "description": "Opens an Acelab ticket worker session in a Muxy terminal tab",
+    "permissions": [
+      "tabs:write",
+      "files:read",
+      "files:write"
+    ],
+    "events": [
+      "file.changed"
+    ],
+    "background": "background.js"
+  }
+}

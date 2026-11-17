@@ -1,0 +1,195 @@
+// Close a ticket workspace from the dashboard. The manager-owned archive
+// script stays the only code that archives and deletes; this module previews
+// it, reports branch merge status, stops the ticket's own services, and then
+// runs the script with --confirm-delete.
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { RuntimeError } from './common.mjs';
+import { execFileBounded } from './process-utils.mjs';
+import { createGh, createGit, githubRepository } from './remote-deploy.mjs';
+
+const PREVIEW_TIMEOUT_MS = 60_000;
+const CLOSE_TIMEOUT_MS = 10 * 60_000;
+const STOP_WAIT_MS = 20_000;
+const STOP_POLL_MS = 1_000;
+const MAX_OUTPUT_BYTES = 256 * 1024;
+const PROCESS_BLOCKER = 'ticket-owned processes still have a working directory inside the workspace';
+const SAFE_STATUSES = new Set(['merged', 'no-changes']);
+
+const closing = new Set();
+
+function scriptPath(repoRoot) {
+  return path.join(path.resolve(repoRoot), 'acelab-worktrees', 'scripts', 'archive-ticket-workspace.sh');
+}
+
+function workspaceRoot(ticket, repoRoot) {
+  const root = path.resolve(String(ticket?.root || ''));
+  if (!ticket?.root || path.dirname(root) !== path.join(path.resolve(repoRoot), 'acelab-worktrees') || path.basename(root) === 'archive') {
+    throw new RuntimeError('close-unsupported-root', `${ticket?.id || 'The ticket'} has no closable workspace folder`, { root: ticket?.root || null });
+  }
+  return root;
+}
+
+function outputText(value) {
+  return String(value || '').replace(/^archive-ticket-workspace: /gm, '').trim();
+}
+
+async function runArchiveScript(exec, repoRoot, args, timeout) {
+  try {
+    const { stdout } = await exec('/bin/bash', [scriptPath(repoRoot), ...args], { timeout, maxBuffer: MAX_OUTPUT_BYTES });
+    return { ok: true, output: outputText(stdout) };
+  } catch (error) {
+    return { ok: false, output: outputText(error?.stderr || error?.stdout || error?.message) };
+  }
+}
+
+// The script lists blocking processes as "<pid>\t<cwd>" lines after its message.
+function blockingPids(output) {
+  if (!output.includes(PROCESS_BLOCKER)) return [];
+  return output.split('\n').map((line) => line.match(/^(\d+)\t/)?.[1]).filter(Boolean);
+}
+
+async function processGroups(exec, pids) {
+  const { stdout } = await exec('ps', ['-o', 'pid=,pgid=,comm=', '-p', pids.join(',')], { timeout: 5_000 });
+  return stdout.split('\n').map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean)
+    .map(([, pid, pgid, command]) => ({ pid: Number(pid), pgid: Number(pgid), command: path.basename(command) }));
+}
+
+function ticketGroups(ticket) {
+  const groups = new Set();
+  for (const role of Object.values(ticket.roles || {})) {
+    if (role?.process?.groupId) groups.add(Number(role.process.groupId));
+    if (role?.process?.pid) groups.add(Number(role.process.pid));
+  }
+  return groups;
+}
+
+// Runs the dry run and separates the ticket's own services, which the close
+// stops first, from every other blocker.
+async function inspectArchive({ ticket, repoRoot, exec }) {
+  const root = workspaceRoot(ticket, repoRoot);
+  const dryRun = await runArchiveScript(exec, repoRoot, ['--dry-run', '--confirm-delete', root], PREVIEW_TIMEOUT_MS);
+  if (dryRun.ok) return { root, plan: dryRun.output.split('\n').filter(Boolean), blockers: [], servicesToStop: false };
+  const pids = blockingPids(dryRun.output);
+  if (!pids.length) return { root, plan: [], blockers: [dryRun.output], servicesToStop: false };
+  const owned = ticketGroups(ticket);
+  const others = (await processGroups(exec, pids)).filter((item) => !owned.has(item.pgid) && !owned.has(item.pid));
+  return {
+    root,
+    plan: [],
+    blockers: others.length
+      ? [`Other processes still work inside the folder: ${others.map((item) => `${item.command} (PID ${item.pid})`).join(', ')}. Close them first.`]
+      : [],
+    servicesToStop: !others.length,
+  };
+}
+
+async function branchStatus({ role, root, branch, remote, baseRef, git, gh }) {
+  const result = { role, branch };
+  try {
+    const head = await git(root, ['rev-parse', 'HEAD']);
+    const repository = githubRepository(await git(root, ['remote', 'get-url', remote]));
+    const pulls = JSON.parse(await gh(['pr', 'list', '--repo', repository, '--head', branch, '--state', 'all', '--json', 'number,state,url,headRefOid', '--limit', '20']));
+    const merged = pulls.filter((pull) => pull.state === 'MERGED');
+    const exact = merged.find((pull) => pull.headRefOid === head);
+    if (exact) return { ...result, status: 'merged', pr: { number: exact.number, url: exact.url } };
+    if (merged.length) {
+      const after = await git(root, ['rev-list', '--count', `${merged[0].headRefOid}..HEAD`]).catch(() => null);
+      return { ...result, status: 'changed-after-merge', commits: after === null ? null : Number(after), pr: { number: merged[0].number, url: merged[0].url } };
+    }
+    const ahead = Number(await git(root, ['rev-list', '--count', `${remote}/${baseRef}..HEAD`]));
+    if (ahead === 0) return { ...result, status: 'no-changes' };
+    const open = pulls.find((pull) => pull.state === 'OPEN');
+    return { ...result, status: 'unmerged', commits: ahead, ...(open ? { pr: { number: open.number, url: open.url } } : {}) };
+  } catch (error) {
+    return { ...result, status: 'unknown', error: error.message };
+  }
+}
+
+// Branches come from the workspace state file that the archive script also
+// reads. An unreadable file is reported as unknown, never as safe.
+async function inspectBranches({ root, git, gh, readFile }) {
+  let state;
+  try {
+    state = JSON.parse(await readFile(path.join(root, '.ticket-workspace.json'), 'utf8'));
+  } catch (error) {
+    return [{ role: 'workspace', branch: '.ticket-workspace.json', status: 'unknown', error: error.message }];
+  }
+  const remote = state.remote || 'origin';
+  const baseRef = String(state.base_ref || 'staging').replace(/^refs\/heads\//, '');
+  return Promise.all((state.repos || []).map((repo) => branchStatus({
+    role: repo.name === 'backend' ? 'api' : repo.name,
+    root: path.join(root, repo.target || repo.name),
+    branch: repo.branch,
+    remote,
+    baseRef,
+    git,
+    gh,
+  })));
+}
+
+export async function previewClose({ ticket, repoRoot, exec = execFileBounded, git = createGit(), gh = createGh(), readFile = fs.readFile }) {
+  const root = workspaceRoot(ticket, repoRoot);
+  const [archive, branches] = await Promise.all([
+    inspectArchive({ ticket, repoRoot, exec }),
+    inspectBranches({ root, git, gh, readFile }),
+  ]);
+  return {
+    schemaVersion: '1',
+    ticket: ticket.id,
+    root: archive.root,
+    archiveDir: path.join(path.resolve(repoRoot), 'acelab-worktrees', 'archive'),
+    plan: archive.plan,
+    blockers: archive.blockers,
+    servicesToStop: archive.servicesToStop,
+    branches,
+    needsAbandon: branches.some((branch) => !SAFE_STATUSES.has(branch.status)),
+  };
+}
+
+async function waitForServicesToStop({ ticket, repoRoot, exec, sleep }) {
+  const deadline = Date.now() + STOP_WAIT_MS;
+  for (;;) {
+    const archive = await inspectArchive({ ticket, repoRoot, exec });
+    if (archive.blockers.length) throw new RuntimeError('close-blocked', archive.blockers[0], { blockers: archive.blockers });
+    if (!archive.servicesToStop) return;
+    if (Date.now() >= deadline) throw new RuntimeError('close-blocked', 'The ticket services did not stop in time; the workspace was not changed');
+    await sleep(STOP_POLL_MS);
+  }
+}
+
+// The server repeats every check; the dashboard preview is only advisory.
+export async function closeWorkspace({
+  manager,
+  ticketId,
+  repoRoot,
+  abandonUnmerged = false,
+  requestId = null,
+  exec = execFileBounded,
+  git = createGit(),
+  gh = createGh(),
+  readFile = fs.readFile,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) {
+  if (closing.has(ticketId)) throw new RuntimeError('close-in-progress', `${ticketId} is already closing`);
+  closing.add(ticketId);
+  try {
+    const { ticket } = await manager.show(ticketId, { requestId });
+    const preview = await previewClose({ ticket, repoRoot, exec, git, gh, readFile });
+    if (preview.blockers.length) throw new RuntimeError('close-blocked', preview.blockers[0], { blockers: preview.blockers });
+    if (preview.needsAbandon && abandonUnmerged !== true) {
+      throw new RuntimeError('unmerged-work', `${ticket.id} has branches that are not merged; confirm abandoning that work to close it`);
+    }
+    if (preview.servicesToStop) {
+      await manager.stopTicket(ticket.id, null, { requestId });
+      await waitForServicesToStop({ ticket, repoRoot, exec, sleep });
+    }
+    const result = await runArchiveScript(exec, repoRoot, ['--confirm-delete', preview.root], CLOSE_TIMEOUT_MS);
+    if (!result.ok) throw new RuntimeError('close-failed', result.output || 'The archive script failed', { output: result.output });
+    const archivePath = result.output.match(/^Archived \S+ to (.+?) and removed the live ticket root\.$/m)?.[1] || null;
+    return { ticket: ticket.id, root: preview.root, archivePath, output: result.output };
+  } finally {
+    closing.delete(ticketId);
+  }
+}

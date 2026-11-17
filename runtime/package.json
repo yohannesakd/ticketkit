@@ -1,0 +1,30 @@
+{
+  "name": "ticketkit-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "description": "Acelab local ticket runtime",
+  "bin": {
+    "ticketkit": "ticketkit"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:watch": "node --test --watch test/*.test.mjs",
+    "desktop": "electron .",
+    "desktop:install": "node desktop/install.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cli-table3": "^0.6.5",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "electron": "^41.10.7"
+  },
+  "allowScripts": {
+    "electron@41.10.7": true
+  }
+}
