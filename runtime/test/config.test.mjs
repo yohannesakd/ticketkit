@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { findConfigPath, loadConfig, resolveManifest } from '../src/config.mjs';
+
+const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test/fixtures/configs');
+const load = (name) => loadConfig({ configPath: path.join(fixtures, name, 'ticketkit.json'), env: {} }).config;
+
+function writeConfig(value) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ticketkit-config-')), 'ticketkit.json');
+  fs.writeFileSync(file, JSON.stringify(value));
+  return file;
+}
+
+test('derives workspace and install settings from the config location', () => {
+  const config = load('single-repo');
+  const root = path.join(fixtures, 'single-repo');
+  assert.equal(config.workspace.root, root);
+  assert.equal(config.workspace.id, 'single-repo');
+  assert.equal(config.workspace.manager_root, fixtures);
+  assert.equal(config.install.launchd_label, 'dev.ticketkit.single-repo');
+  assert.equal(path.basename(config.install.state_dir), 'single-repo');
+  assert.deepEqual(config.repos[0], { name: 'app', short: 'app', target: 'app', source: path.join(fixtures, 'sources/app'), secret_files: [], copy: [], requires: [] });
+});
+
+test('finds the nearest config above the working folder unless one is named', () => {
+  const nested = path.join(fixtures, 'web-and-api', 'some', 'folder');
+  assert.equal(findConfigPath({ env: {}, cwd: nested }), path.join(fixtures, 'web-and-api', 'ticketkit.json'));
+  assert.equal(findConfigPath({ env: { TICKETKIT_CONFIG: 'x.json' }, cwd: '/tmp' }), '/tmp/x.json');
+  assert.throws(() => findConfigPath({ env: {}, cwd: '/' }), { code: 'config-missing' });
+});
+
+test('rejects unknown settings, bad values, and inconsistent repositories with their path', () => {
+  const repos = [{ name: 'app', source: '.' }];
+  const cases = [
+    [{ repos, workspace: { base_branch: 'main' } }, /workspace\.base_branch is not a known setting/],
+    [{ repos: [{ name: 'app', source: '.', prepare: { steps: [] } }] }, /repos\[0\]\.prepare\.steps must have at least 1 item/],
+    [{ repos, install: { ui_port: 80 } }, /install\.ui_port must be at least 1024/],
+    [{ repos, workspace: { branch_pattern: '{owner}/{ticket}' } }, /unknown placeholder \{owner\}/],
+    [{ repos: [...repos, { name: 'web', source: '.', target: 'app' }] }, /repos\[1\]\.target repeats target app/],
+    [{ repos: [{ name: 'app', source: '.', requires: ['api'] }] }, /must name another repository: api/],
+    [{ repos: [{ name: 'app', source: '.', copy: ['../secret'] }] }, /copy\[0\] must be a relative path/],
+    [{}, /repos is required/],
+  ];
+  for (const [value, message] of cases) {
+    assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });
+  }
+});
+
+test('resolves a ticket manifest into repositories, branches, and copies from the config', () => {
+  const config = load('web-and-api');
+  const resolved = resolveManifest({ ticket_id: 'SHOP-7', title: 'Fix cart', issue_url: 'https://example.com/7' }, config);
+  assert.equal(resolved.source_url, 'https://example.com/7');
+  assert.equal(resolved.folder_name, 'SHOP-7');
+  assert.equal(resolved.base_ref, 'develop');
+  assert.deepEqual(resolved.repos.map(({ name, target, branch, copy }) => ({ name, target, branch, copy })), [
+    { name: 'web', target: 'web', branch: 'dev/shop-7-w', copy: ['.env', '.editorconfig'] },
+    { name: 'api', target: 'server', branch: 'dev/shop-7-a', copy: [] },
+  ]);
+  const apiOnly = resolveManifest({ ticket_id: 'SHOP-8', title: 'API', repos: [{ name: 'api', branch: 'existing/branch' }] }, config);
+  assert.deepEqual(apiOnly.repos.map((repo) => repo.branch), ['existing/branch']);
+});
+
+test('rejects manifests that carry project settings or break repository rules', () => {
+  const config = load('web-and-api');
+  const base = { ticket_id: 'SHOP-9', title: 'T' };
+  assert.throws(() => resolveManifest({ ...base, repos: ['web'] }, config), { code: 'manifest-invalid', message: /a web workspace requires a declared api worktree/ });
+  assert.throws(() => resolveManifest({ ...base, ticket_repo: {} }, config), { message: /ticket_repo is not a manifest field/ });
+  assert.throws(() => resolveManifest({ ...base, repos: [{ name: 'api', source: '/x' }] }, config), { message: /accepts only name and branch/ });
+  assert.throws(() => resolveManifest({ ...base, repos: ['db'] }, config), { message: /unknown repository: db/ });
+});

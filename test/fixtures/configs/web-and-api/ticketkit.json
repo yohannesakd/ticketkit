@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../../schema/config.schema.json",
+  "workspace": {
+    "id": "shop",
+    "base_ref": "develop",
+    "branch_pattern": "dev/{ticket_lower}-{repo_short}"
+  },
+  "repos": [
+    {
+      "name": "web",
+      "short": "w",
+      "source": "../sources/web",
+      "secret_files": [".env"],
+      "copy": [".editorconfig"],
+      "requires": ["api"],
+      "prepare": {
+        "commands": ["node", "npm"],
+        "files": ["package.json", "package-lock.json"],
+        "inputs": ["package.json", "package-lock.json"],
+        "toolchain": [["node", "--version"]],
+        "steps": [["npm", "ci", "--no-audit", "--no-fund"]],
+        "ready": ["node_modules"]
+      }
+    },
+    {
+      "name": "api",
+      "short": "a",
+      "target": "server",
+      "source": "../sources/api",
+      "prepare": {
+        "files": ["Makefile"],
+        "steps": [["make", "build"]],
+        "ready": ["build/*.bin"]
+      }
+    }
+  ],
+  "records": {
+    "ticket_source": { "field": "issue_url", "label": "Issue" }
+  }
+}

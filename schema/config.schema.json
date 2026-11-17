@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ticketkit.dev/schema/config.schema.json",
+  "title": "ticketkit workspace config",
+  "description": "Settings for one ticketkit workspace. ticketkit merges this file over defaults.json: objects merge, arrays replace. Unknown keys are errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "install": {
+      "description": "Per-machine installation of the runtime for this workspace.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command_aliases": {
+          "description": "Extra command names that `ticketkit install` links to the CLI in ~/.local/bin.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" }
+        },
+        "state_dir": {
+          "description": "Runtime state directory. Default: the per-user state folder plus ticketkit/<workspace.id>.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "launchd_label": {
+          "description": "macOS launchd label of the runtime daemon. Default: dev.ticketkit.<workspace.id>.",
+          "type": ["string", "null"],
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$"
+        },
+        "temp_root": {
+          "description": "Parent folder for per-service temporary folders. Default: the system temporary folder plus ticketkit-runtime.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "ui_port": {
+          "description": "Preferred loopback port of the dashboard.",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "desktop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$" },
+            "app_path": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "workspace": {
+      "description": "Where ticket workspaces live and how they are named.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "description": "Folder that holds one child folder per ticket. Default: the folder of this config file.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "id": {
+          "description": "Short identifier for this workspace. Default: the root folder name in lowercase.",
+          "type": ["string", "null"],
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "manager_root": {
+          "description": "Folder where the manager session runs. Default: the parent of workspace.root.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "templates_dir": {
+          "description": "Folder with the ticket document templates. Default: the templates folder of ticketkit.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "archive_dir": {
+          "description": "Child folder of workspace.root that holds archived tickets.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "folder_name": {
+          "description": "Ticket folder name. Placeholders: {ticket}, {ticket_lower}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "base_ref": {
+          "description": "Remote branch that new ticket branches start from.",
+          "type": "string",
+          "minLength": 1
+        },
+        "remote": {
+          "description": "Git remote that holds base_ref.",
+          "type": "string",
+          "minLength": 1
+        },
+        "branch_pattern": {
+          "description": "Ticket branch name. Placeholders: {ticket}, {ticket_lower}, {repo}, {repo_short}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ticket_repo": {
+          "description": "Size limits of the local-only ticket repository.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_tracked_file_bytes": { "type": "integer", "minimum": 1 },
+            "max_tracked_total_bytes": { "type": "integer", "minimum": 1 },
+            "max_archive_bytes": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "repos": {
+      "description": "Source repositories. Each ticket gets one linked worktree per selected repository.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "source"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+          "short": {
+            "description": "Short name for {repo_short} in branch_pattern. Default: name.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "target": {
+            "description": "Child folder name inside the ticket folder. Default: name.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "source": { "description": "Path of the source checkout.", "type": "string", "minLength": 1 },
+          "secret_files": {
+            "description": "Local files that every worktree needs and Git must ignore, such as .env. They are copied first.",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "copy": {
+            "description": "Other local files copied from the source checkout into each worktree.",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "requires": {
+            "description": "Repositories that a ticket must also include when it includes this one.",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "prepare": {
+            "description": "Dependency preparation. Provisioning runs it; it never starts services.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["steps"],
+            "properties": {
+              "commands": {
+                "description": "Executables that must be on PATH.",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "files": {
+                "description": "Files that must exist in the worktree before the steps run.",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "inputs": {
+                "description": "Files whose content, with the toolchain output, decides whether the steps can be skipped. Omit to run the steps every time.",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "toolchain": {
+                "description": "Commands (argument lists) whose output joins the input fingerprint.",
+                "type": "array",
+                "items": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+              },
+              "steps": {
+                "description": "Commands (argument lists) run in order in the worktree.",
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+              },
+              "ready": {
+                "description": "Paths that must exist after the steps. Shell glob patterns are allowed.",
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "records": {
+      "description": "Ticket records.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ticket_source": {
+          "description": "Manifest field that holds the ticket link, and its label in ticket documents.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "label": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

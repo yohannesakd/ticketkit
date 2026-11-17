@@ -1,0 +1,35 @@
+{
+  "install": {
+    "command_aliases": [],
+    "state_dir": null,
+    "launchd_label": null,
+    "temp_root": null,
+    "ui_port": 49331,
+    "desktop": {
+      "bundle_id": "dev.ticketkit.desktop",
+      "app_path": "~/Applications/ticketkit.app"
+    }
+  },
+  "workspace": {
+    "root": null,
+    "id": null,
+    "manager_root": null,
+    "templates_dir": null,
+    "archive_dir": "archive",
+    "folder_name": "{ticket}",
+    "base_ref": "main",
+    "remote": "origin",
+    "branch_pattern": "{ticket_lower}-{repo_short}",
+    "ticket_repo": {
+      "max_tracked_file_bytes": 10485760,
+      "max_tracked_total_bytes": 52428800,
+      "max_archive_bytes": 104857600
+    }
+  },
+  "records": {
+    "ticket_source": {
+      "field": "source_url",
+      "label": "Source"
+    }
+  }
+}
