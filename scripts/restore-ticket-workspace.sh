@@ -176,7 +176,8 @@ for guidance in AGENTS.md CLAUDE.md; do
     run cp "$ARCHIVE_DIR/$guidance" "$ticket_root/$guidance"
   fi
 done
-run cp "$manifest_tmp" "$live_bootstrap_manifest"
+# Archive compares this copy with the resolved manifest that init recorded.
+run cp "$ticket_root/bootstrap-manifest.json" "$live_bootstrap_manifest"
 
 for row in "${branch_rows[@]}"; do
   IFS='|' read -r repo_name old_branch new_branch source <<< "$row"

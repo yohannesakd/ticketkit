@@ -187,6 +187,33 @@ esac''')
         archived = json.loads((archive / "bootstrap-manifest.json").read_text())
         self.assertEqual([repo["name"] for repo in archived["repos"]], ["app"])
 
+    def test_restored_workspace_with_custom_settings_archives_again(self):
+        self.git(self.source, "branch", "develop")
+        self.git(self.source, "fetch", "upstream")
+        self.config = dict(workspace=dict(base_ref="develop", remote="upstream", archive_dir="saved"),
+                           repos=[dict(name="app", target="code", source=str(self.source))],
+                           records=dict(ticket_source=dict(field="issue_url", label="Issue")))
+        self.write_config(self.coordinator)
+        self.manifest = dict(ticket_id="TEST-3", title="Round trip", issue_url="https://issues.example.com/TEST-3")
+        self.write_manifest()
+        self.bootstrap()
+        self.script("archive-ticket-workspace.sh", self.coordinator / "TEST-3")
+        archive, = (self.coordinator / "saved").iterdir()
+
+        restored_root = self.root / "restored"
+        shutil.copytree(archive, restored_root / "saved" / archive.name)
+        self.write_config(restored_root)
+        env = dict(self.env, TICKETKIT_CONFIG=str(restored_root / "ticketkit.json"), TICKETKIT_RESTORE_STAMP="r1")
+        self.script("restore-ticket-workspace.sh", restored_root / "saved" / archive.name, env=env)
+        restored = restored_root / "TEST-3"
+        self.assertEqual(self.git(restored / "code", "branch", "--show-current"), "test-3-app-reopen-r1")
+        self.assertIn("- Issue: https://issues.example.com/TEST-3", (restored / "ticket.md").read_text())
+        self.assertEqual(json.loads((restored / "restore-manifest.json").read_text())["base_ref"], "upstream/develop")
+        self.script("archive-ticket-workspace.sh", "--confirm-delete", restored, env=env)
+        self.assertFalse(restored.exists())
+        self.assertFalse((restored_root / "TEST-3-bootstrap.json").exists())
+        self.assertEqual(len(list((restored_root / "saved").iterdir())), 2)
+
     def test_workflow_choices_survive_bootstrap_resume(self):
         self.manifest["workflow"] = dict(planning="agent", delivery="checkpoints", updates="milestones")
         self.write_manifest()
