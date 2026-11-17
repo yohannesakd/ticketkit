@@ -1,39 +1,10 @@
 {
   "ticket_id": "DEMO-18",
-  "title": "Original Linear issue or project title",
-  "linear_url": "https://linear.app/example/issue/DEMO-18/example",
+  "title": "Original issue or project title",
+  "source_url": "https://issues.example.com/DEMO-18",
   "description": "Original ticket/request text, with relevant user constraints and corrections preserved without manager analysis.",
   "discussion_prompt": "Start in planning-only Phase 1. Invoke the grill-with-docs skill before investigating and apply it through product and implementation planning. Read ticket-root guidance before ticket.md. Follow the current Workflow settings in ticket.md and the shared worker guidance for all four phases, planning locks, independent review, QA, evidence, and delivery. Start the ticket runtime only when permitted evidence requires it. Commit, push, and open pull requests only with explicit ticket authority; never merge without separate authority.",
   "folder_name": "DEMO-18",
-  "base_ref": "staging",
-  "remote": "origin",
-  "ticket_repo": {
-    "max_tracked_file_bytes": 10485760,
-    "max_tracked_total_bytes": 52428800,
-    "max_archive_bytes": 104857600
-  },
-  "repos": [
-    {
-      "name": "frontend",
-      "source": "/path/to/web-app",
-      "target": "frontend",
-      "branch": "yohannes/bim-18-fe",
-      "copy": [
-        ".env",
-        ".vscode/settings.json"
-      ]
-    },
-    {
-      "name": "backend",
-      "source": "/path/to/api-service",
-      "target": "backend",
-      "branch": "yohannes/bim-18-be",
-      "copy": [
-        ".vscode/launch.json",
-        ".vscode/tasks.json"
-      ]
-    }
-  ],
   "worker": {
     "launch_profile": {
       "surface": "native",

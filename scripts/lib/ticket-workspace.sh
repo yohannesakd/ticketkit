@@ -1,6 +1,38 @@
 #!/usr/bin/env bash
 
-# Shared checks for the existing workspace commands. Callers provide die().
+# Shared helpers for the workspace commands. Callers set SCRIPT_DIR and provide die().
+
+TICKETKIT_CLI="$(cd "$SCRIPT_DIR/.." && pwd -P)/runtime/bin/ticketkit"
+
+# Resolve ticketkit.json once per command. A calling command can pass its
+# resolved config in TICKETKIT_RESOLVED_CONFIG to avoid a second resolution.
+load_workspace_config() {
+  if [[ -z "${TICKETKIT_RESOLVED_CONFIG:-}" ]]; then
+    command -v node >/dev/null 2>&1 || die "node is required"
+    TICKETKIT_RESOLVED_CONFIG="$(node "$TICKETKIT_CLI" config show)" || die "could not resolve the ticketkit config"
+  fi
+  set_workspace_root
+}
+
+set_workspace_root() {
+  COORDINATOR_ROOT="$(config_value '.workspace.root')"
+  [[ -d "$COORDINATOR_ROOT" ]] || die "workspace root does not exist: $COORDINATOR_ROOT"
+  COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
+}
+
+config_value() {
+  jq -r "$@" <<< "$TICKETKIT_RESOLVED_CONFIG"
+}
+
+# Reads a JSON array of strings into the ARGV array without splitting values.
+json_argv() {
+  ARGV=()
+  local item
+  while IFS= read -r -d '' item; do
+    ARGV+=("$item")
+  done < <(jq -j '.[] | ., "\u0000"' <<< "$1")
+}
+
 validate_repository_targets() {
   jq -e '
     (.repos | type == "array" and length > 0)

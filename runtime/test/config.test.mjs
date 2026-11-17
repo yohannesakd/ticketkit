@@ -53,7 +53,7 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
 test('resolves a ticket manifest into repositories, branches, and copies from the config', () => {
   const config = load('web-and-api');
   const resolved = resolveManifest({ ticket_id: 'SHOP-7', title: 'Fix cart', issue_url: 'https://example.com/7' }, config);
-  assert.equal(resolved.source_url, 'https://example.com/7');
+  assert.equal(resolved.issue_url, 'https://example.com/7');
   assert.equal(resolved.folder_name, 'SHOP-7');
   assert.equal(resolved.base_ref, 'develop');
   assert.deepEqual(resolved.repos.map(({ name, target, branch, copy }) => ({ name, target, branch, copy })), [

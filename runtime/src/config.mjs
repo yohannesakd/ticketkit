@@ -188,7 +188,8 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   return { file, config };
 }
 
-const MANIFEST_KEYS = ['ticket_id', 'title', 'description', 'discussion_prompt', 'folder_name', 'base_ref', 'remote', 'repos', 'worker', 'workflow'];
+// ticket_lifecycle_id is set only by restore, to keep the archived ticket's identity.
+const MANIFEST_KEYS = ['ticket_id', 'title', 'description', 'discussion_prompt', 'folder_name', 'base_ref', 'remote', 'repos', 'worker', 'workflow', 'ticket_lifecycle_id'];
 const badManifest = (message, file) => new RuntimeError('manifest-invalid', `${file}: ${message}`, { file });
 
 // Turns a ticket manifest (ticket facts only) into the full manifest that
@@ -203,6 +204,7 @@ export function resolveManifest(manifest, config, file = 'manifest') {
   for (const key of ['ticket_id', 'title']) {
     if (typeof manifest[key] !== 'string' || !manifest[key].trim()) throw badManifest(`${key} must be non-empty text`, file);
   }
+  const optional = (key) => (manifest[key] === undefined ? {} : { [key]: manifest[key] });
   const ticket = manifest.ticket_id;
   const values = { ticket, ticket_lower: ticket.toLowerCase() };
   const selection = manifest.repos ?? config.repos.map((repo) => repo.name);
@@ -228,11 +230,10 @@ export function resolveManifest(manifest, config, file = 'manifest') {
       if (!selected.has(required)) throw badManifest(`a ${repo.name} workspace requires a declared ${required} worktree`, file);
     }
   }
-  const optional = (key) => (manifest[key] === undefined ? {} : { [key]: manifest[key] });
   return {
     ticket_id: ticket,
     title: manifest.title,
-    ...(manifest[sourceField] === undefined ? {} : { source_url: manifest[sourceField] }),
+    ...optional(sourceField),
     ...optional('description'),
     ...optional('discussion_prompt'),
     folder_name: manifest.folder_name ?? renderPattern(config.workspace.folder_name, values),
@@ -242,5 +243,6 @@ export function resolveManifest(manifest, config, file = 'manifest') {
     repos,
     ...optional('worker'),
     ...optional('workflow'),
+    ...optional('ticket_lifecycle_id'),
   };
 }

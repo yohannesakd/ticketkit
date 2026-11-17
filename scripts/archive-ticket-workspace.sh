@@ -7,8 +7,6 @@ set -euo pipefail
 # confirmation.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
 DRY_RUN=0
 CONFIRM_DELETE=0
 
@@ -30,6 +28,9 @@ die() {
 }
 
 source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+load_workspace_config
+ARCHIVE_DIR_NAME="$(config_value '.workspace.archive_dir')"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -81,14 +82,14 @@ fi
 jq -e --slurpfile state "$STATE" --arg folder "$FOLDER_NAME" '
   .ticket_id == $state[0].ticket_id and .folder_name == $folder
   and .repos == $state[0].repos
-  and (.base_ref // "staging") == ($state[0].base_ref // "staging")
+  and .base_ref == $state[0].base_ref
   and (.remote // "origin") == ($state[0].remote // "origin")
 ' "$BOOTSTRAP_MANIFEST" >/dev/null || die "bootstrap manifest does not match the workspace state: $BOOTSTRAP_MANIFEST"
 MAX_FILE_BYTES="$(jq -r '.ticket_repo.max_tracked_file_bytes // 10485760' "$STATE")"
 MAX_BUNDLE_BYTES="$(jq -r '.ticket_repo.max_tracked_total_bytes // 52428800' "$STATE")"
 MAX_ARCHIVE_BYTES="$(jq -r '.ticket_repo.max_archive_bytes // 104857600' "$STATE")"
 TIMESTAMP="$(date '+%Y%m%d-%H%M%S')"
-ARCHIVE_ROOT="$COORDINATOR_ROOT/archive/$FOLDER_NAME-$TIMESTAMP"
+ARCHIVE_ROOT="$COORDINATOR_ROOT/$ARCHIVE_DIR_NAME/$FOLDER_NAME-$TIMESTAMP"
 PARTIAL_ROOT="$ARCHIVE_ROOT.partial"
 
 [[ "$MAX_BUNDLE_BYTES" =~ ^[1-9][0-9]*$ ]] || die "invalid archive size limit in workspace state"

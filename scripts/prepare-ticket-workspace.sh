@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Manager-only dependency preparation. This installs the frontend lockfile
-# dependencies, restores/builds the backend, and verifies the launch inputs.
-# It does not start application processes or touch databases.
+# Manager-only dependency preparation. Runs each repository's configured
+# prepare steps and verifies their outputs. It does not start application
+# processes or touch databases.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
 DRY_RUN=0
 
 usage() {
@@ -15,7 +13,7 @@ usage() {
 Usage: prepare-ticket-workspace.sh [--dry-run] <ticket-root>
 
 Prepare dependencies and launch prerequisites for a managed ticket workspace.
-The command does not start an API, frontend, browser, test suite, or database.
+The command does not start services, a browser, a test suite, or a database.
 EOF
 }
 
@@ -36,6 +34,9 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
+command -v jq >/dev/null 2>&1 || die "jq is required"
+load_workspace_config
+
 TICKET_ROOT_INPUT="${1:-}"
 [[ -n "$TICKET_ROOT_INPUT" ]] || { usage >&2; exit 2; }
 [[ -d "$TICKET_ROOT_INPUT" ]] || die "ticket root not found: $TICKET_ROOT_INPUT"
@@ -44,7 +45,6 @@ TICKET_ROOT="$(cd "$TICKET_ROOT_INPUT" && pwd -P)"
 [[ -f "$TICKET_ROOT/.ticket-workspace.json" ]] || die "missing .ticket-workspace.json: $TICKET_ROOT"
 [[ -d "$TICKET_ROOT/.git" || -f "$TICKET_ROOT/.git" ]] || die "ticket root is not a Git worktree: $TICKET_ROOT"
 
-command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v git >/dev/null 2>&1 || die "git is required"
 command -v shasum >/dev/null 2>&1 || die "shasum is required"
 
@@ -86,61 +86,65 @@ else
   mkdir -p "$prepare_dir"
 fi
 
-frontend_target="$(target_for frontend)"
-if [[ -n "$frontend_target" ]]; then
-  command -v node >/dev/null 2>&1 || die "node is required for the frontend worktree"
-  command -v npm >/dev/null 2>&1 || die "npm is required for the frontend worktree"
-  frontend_root="$TICKET_ROOT/$frontend_target"
-  [[ -f "$frontend_root/package.json" ]] || die "frontend package.json is missing: $frontend_root"
-  [[ -f "$frontend_root/package-lock.json" ]] || die "frontend package-lock.json is missing: $frontend_root"
+ready_paths_exist() {
+  local root="$1" prepare="$2" pattern
+  while IFS= read -r pattern; do
+    compgen -G "$root/$pattern" >/dev/null || return 1
+  done < <(jq -r '.ready[]' <<< "$prepare")
+}
 
-  frontend_fingerprint="$({
-    printf 'inputs:%s\n' "$(dependency_fingerprint "$frontend_root" package.json package-lock.json .npmrc)"
-    printf 'node:%s\n' "$(node --version)"
-    printf 'npm:%s\n' "$(npm --version)"
-  } | shasum -a 256 | awk '{print $1}')"
-  frontend_marker="$prepare_dir/frontend.sha256"
-  frontend_ready=0
-  if [[ -f "$frontend_marker" && -d "$frontend_root/node_modules" && -x "$frontend_root/node_modules/.bin/nuxt" ]] &&
-    [[ "$(cat "$frontend_marker")" == "$frontend_fingerprint" ]]; then
-    frontend_ready=1
+# The fingerprint keeps the earlier marker format: input file hashes, then one
+# "<tool>:<output>" line for each toolchain command.
+prepare_fingerprint() {
+  local root="$1" prepare="$2" command_json
+  {
+    local inputs=()
+    while IFS= read -r input; do inputs+=("$input"); done < <(jq -r '.inputs[]' <<< "$prepare")
+    printf 'inputs:%s\n' "$(dependency_fingerprint "$root" "${inputs[@]}")"
+    while IFS= read -r command_json; do
+      json_argv "$command_json"
+      printf '%s:%s\n' "${ARGV[0]}" "$("${ARGV[@]}")"
+    done < <(jq -c '.toolchain[]' <<< "$prepare")
+  } | shasum -a 256 | awk '{print $1}'
+}
+
+while IFS= read -r repo_name; do
+  prepare="$(config_value -c --arg repo "$repo_name" '.repos[] | select(.name == $repo) | .prepare // empty')"
+  [[ -n "$prepare" ]] || continue
+  repo_root="$TICKET_ROOT/$(target_for "$repo_name")"
+  while IFS= read -r required; do
+    command -v "$required" >/dev/null 2>&1 || die "$required is required for the $repo_name worktree"
+  done < <(jq -r '.commands[]' <<< "$prepare")
+  while IFS= read -r required; do
+    [[ -f "$repo_root/$required" ]] || die "$repo_name $required is missing: $repo_root"
+  done < <(jq -r '.files[]' <<< "$prepare")
+
+  fingerprint=""
+  marker="$prepare_dir/$repo_name.sha256"
+  if jq -e 'has("inputs")' <<< "$prepare" >/dev/null; then
+    fingerprint="$(prepare_fingerprint "$repo_root" "$prepare")"
+    if [[ -f "$marker" && "$(cat "$marker")" == "$fingerprint" ]] && ready_paths_exist "$repo_root" "$prepare"; then
+      echo "$repo_name dependencies are ready: $repo_root"
+      continue
+    fi
   fi
 
-  if [[ "$frontend_ready" == "1" ]]; then
-    echo "Frontend dependencies are ready: $frontend_root"
-  elif [[ "$DRY_RUN" == "1" ]]; then
-    printf '+ (cd %q && npm ci --include=dev --no-audit --no-fund)\n' "$frontend_root"
-    echo "+ verify $frontend_root/node_modules/.bin/nuxt"
-  else
-    echo "Installing frontend dependencies in $frontend_root"
-    (cd "$frontend_root" && npm ci --include=dev --no-audit --no-fund)
-    [[ -x "$frontend_root/node_modules/.bin/nuxt" ]] || die "Nuxt executable missing after npm ci: $frontend_root/node_modules/.bin/nuxt"
-    write_marker "$frontend_marker" "$frontend_fingerprint"
-    echo "Frontend dependencies are ready: $frontend_root"
-  fi
-fi
-
-backend_target="$(target_for backend)"
-if [[ -n "$backend_target" ]]; then
-  command -v dotnet >/dev/null 2>&1 || die "dotnet is required for the backend worktree"
-  backend_root="$TICKET_ROOT/$backend_target"
-  [[ -f "$backend_root/ApiSite/ApiSite.csproj" ]] || die "backend ApiSite project is missing: $backend_root"
-
+  while IFS= read -r step_json; do
+    json_argv "$step_json"
+    if [[ "$DRY_RUN" == "1" ]]; then
+      printf '+ (cd %q && %s)\n' "$repo_root" "$(printf '%q ' "${ARGV[@]}" | sed 's/ $//')"
+    else
+      echo "Preparing $repo_name in $repo_root: ${ARGV[*]}"
+      (cd "$repo_root" && "${ARGV[@]}")
+    fi
+  done < <(jq -c '.steps[]' <<< "$prepare")
   if [[ "$DRY_RUN" == "1" ]]; then
-    printf '+ (cd %q && dotnet restore ApiSite/ApiSite.csproj --disable-parallel)\n' "$backend_root"
-    printf '+ (cd %q && dotnet build ApiSite/ApiSite.csproj --configuration Debug --no-restore --disable-build-servers -m:1 -nr:false -p:BuildInParallel=false -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=false)\n' "$backend_root"
-    echo "+ verify $backend_root/ApiSite/bin/Debug/net*/ApiSite.dll"
-  else
-    echo "Restoring backend dependencies in $backend_root"
-    (cd "$backend_root" && dotnet restore ApiSite/ApiSite.csproj --disable-parallel)
-    echo "Building backend in $backend_root"
-    (cd "$backend_root" && dotnet build ApiSite/ApiSite.csproj --configuration Debug --no-restore --disable-build-servers -m:1 -nr:false -p:BuildInParallel=false -p:UseSharedCompilation=false -p:EnforceCodeStyleInBuild=false)
-    shopt -s nullglob
-    backend_outputs=("$backend_root"/ApiSite/bin/Debug/net*/ApiSite.dll)
-    shopt -u nullglob
-    [[ "${#backend_outputs[@]}" -gt 0 ]] || die "backend build completed without ApiSite.dll: $backend_root"
-    echo "Backend build is ready: $backend_root"
+    jq -r --arg root "$repo_root" '.ready[] | "+ verify \($root)/\(.)"' <<< "$prepare"
+    continue
   fi
-fi
+  ready_paths_exist "$repo_root" "$prepare" || die "$repo_name preparation finished without its ready outputs: $repo_root"
+  [[ -z "$fingerprint" ]] || write_marker "$marker" "$fingerprint"
+  echo "$repo_name dependencies are ready: $repo_root"
+done < <(jq -r '.repos[].name' "$TICKET_ROOT/.ticket-workspace.json")
 
-echo "Dependency preparation complete. Start the ticket API/frontend with aceticket after handoff."
+echo "Dependency preparation complete. Start ticket services with ticketkit after handoff."

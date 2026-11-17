@@ -16,7 +16,7 @@ SCRIPTS = TOOLING / "scripts"
 
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="aceticket-workspace-test-")
+        self.temp = tempfile.TemporaryDirectory(prefix="ticketkit-workspace-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         self.coordinator = self.root / "workspaces"
@@ -26,8 +26,7 @@ class WorkspaceTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.npm_log = self.root / "npm.log"
-        self.env = dict(os.environ, ACELAB_WORKTREES_ROOT=str(self.coordinator),
-                        ACELAB_WORKTREES_TEMPLATES=str(TOOLING / "templates"),
+        self.env = dict(os.environ, TICKETKIT_CONFIG=str(self.coordinator / "ticketkit.json"),
                         PATH=f"{self.bin}:{os.environ['PATH']}",
                         GIT_AUTHOR_NAME="Workspace test", GIT_COMMITTER_NAME="Workspace test",
                         GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test",
@@ -58,12 +57,18 @@ esac''')
         self.git(self.source, "commit", "-m", "fixture base")
         self.git(self.source, "remote", "add", "upstream", str(self.source))
         (self.source / ".env").write_text("FIXTURE_ONLY=1\n")
-        self.manifest = dict(ticket_id="TEST-1", title="Workspace fixture", folder_name="TEST-1",
-                             base_ref="staging", remote="upstream",
-                             repos=[dict(name="frontend", source=str(self.source), target="frontend",
-                                         branch="yohannes/test-fe", copy=[".env"]),
-                                    dict(name="backend", source=str(self.source), target="backend",
-                                         branch="yohannes/test-be", copy=[])])
+        self.config = dict(
+            workspace=dict(base_ref="staging", remote="upstream", branch_pattern="fixture/test-{repo_short}"),
+            repos=[dict(name="frontend", short="fe", source=str(self.source), secret_files=[".env"], requires=["backend"],
+                        prepare=dict(commands=["npm"], files=["package.json", "package-lock.json"],
+                                     inputs=["package.json", "package-lock.json"], toolchain=[["npm", "--version"]],
+                                     steps=[["npm", "ci"]], ready=["node_modules/.bin/nuxt"])),
+                   dict(name="backend", short="be", source=str(self.source),
+                        prepare=dict(commands=["dotnet"], files=["ApiSite/ApiSite.csproj"],
+                                     steps=[["dotnet", "restore"], ["dotnet", "build"]],
+                                     ready=["ApiSite/bin/Debug/net*/ApiSite.dll"]))])
+        self.write_config(self.coordinator)
+        self.manifest = dict(ticket_id="TEST-1", title="Workspace fixture", folder_name="TEST-1")
         self.input = self.root / "input.json"
         self.ticket = self.coordinator / "TEST-1"
         self.write_manifest()
@@ -91,24 +96,36 @@ esac''')
     def write_manifest(self):
         self.input.write_text(json.dumps(self.manifest))
 
+    def write_config(self, root):
+        (root / "ticketkit.json").write_text(json.dumps(self.config))
+
+    def resolved_manifest(self):
+        """The provisioning manifest init records: ticket facts plus the configured repositories."""
+        manifest = json.loads(self.command([TOOLING / "runtime/bin/ticketkit", "manifest", "resolve", self.input]).stdout)
+        self.assertEqual([(repo["name"], repo["target"], repo["branch"], repo["copy"]) for repo in manifest["repos"]],
+                         [("frontend", "frontend", "fixture/test-fe", [".env"]), ("backend", "backend", "fixture/test-be", [])])
+        return manifest
+
     def bootstrap(self):
         self.script("init-ticket-workspace.sh", self.input)
 
     def test_invalid_targets_fail_before_provisioning(self):
-        for target in ["../outside", "backend"]:
+        for target, message in [("../outside", "repos[0].target must match"), ("backend", "repos[1].target repeats target backend")]:
             with self.subTest(target=target):
-                self.manifest["repos"][0]["target"] = target
-                self.write_manifest()
+                self.config["repos"][0]["target"] = target
+                self.write_config(self.coordinator)
                 result = self.script("init-ticket-workspace.sh", self.input, success=False)
-                self.assertIn("unique direct-child targets", result.stderr)
+                self.assertIn(message, result.stderr)
                 self.assertFalse(self.ticket.exists())
-        self.manifest["repos"][0]["target"] = "frontend"
-        self.manifest["repos"] = self.manifest["repos"][:1]
+        del self.config["repos"][0]["target"]
+        self.write_config(self.coordinator)
+        self.manifest["repos"] = ["frontend"]
         self.write_manifest()
         result = self.script("init-ticket-workspace.sh", self.input, success=False)
         self.assertIn("requires a declared backend", result.stderr)
 
     def test_bootstrap_prepare_archive_restore(self):
+        resolved = self.resolved_manifest()
         self.bootstrap()
         ticket_record = self.ticket / "ticket.md"
         self.assertIn("- Planning: `user`", ticket_record.read_text())
@@ -116,7 +133,7 @@ esac''')
         self.assertIn("- Updates: `progress`", ticket_record.read_text())
         # A later user choice belongs to the ticket, not the original bootstrap input.
         ticket_record.write_text(ticket_record.read_text().replace("- Planning: `user`", "- Planning: `agent`"))
-        self.assertEqual(json.loads((self.ticket / "bootstrap-manifest.json").read_text()), self.manifest)
+        self.assertEqual(json.loads((self.ticket / "bootstrap-manifest.json").read_text()), resolved)
         self.assertEqual(self.npm_log.read_text().splitlines(), ["install"])
         frontend = self.ticket / "frontend"
         (frontend / "feature.txt").write_text("application-only change\n")
@@ -133,7 +150,7 @@ esac''')
         self.script("archive-ticket-workspace.sh", "--dry-run", self.ticket)
         self.script("archive-ticket-workspace.sh", self.ticket)
         archive, = (self.coordinator / "archive").iterdir()
-        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), self.manifest)
+        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), resolved)
         self.git(self.ticket, "bundle", "verify", str(archive / "ticket-history.bundle"))
         self.assertTrue(frontend.exists(), "snapshot archive must preserve live worktrees")
 
@@ -141,17 +158,34 @@ esac''')
         restored_root = self.root / "restored"
         archived_copy = restored_root / "archive" / archive.name
         shutil.copytree(archive, archived_copy)
-        env = dict(self.env, ACELAB_WORKTREES_ROOT=str(restored_root))
+        self.write_config(restored_root)
+        env = dict(self.env, TICKETKIT_CONFIG=str(restored_root / "ticketkit.json"))
         self.script("restore-ticket-workspace.sh", archived_copy, env=env)
         restored = restored_root / "TEST-1"
         state = json.loads((restored / ".ticket-workspace.json").read_text())
         restored_manifest = json.loads((restored / "bootstrap-manifest.json").read_text())
         self.assertEqual(restored_manifest["repos"], state["repos"])
-        self.assertNotEqual(state["repos"][0]["branch"], self.manifest["repos"][0]["branch"])
+        self.assertTrue(state["repos"][0]["branch"].startswith("fixture/test-fe-reopen-"), state["repos"][0]["branch"])
         self.assertEqual(self.git(restored / "frontend", "rev-parse", "HEAD"),
                          self.git(self.source, "rev-parse", "staging"))
         self.assertEqual(json.loads((restored / "restore-manifest.json").read_text())["base_ref"], "upstream/staging")
         self.assertIn("- Planning: `agent`", (restored / "ticket.md").read_text())
+
+    def test_single_repository_without_prepare_steps_provisions_and_archives(self):
+        self.config = dict(workspace=dict(base_ref="staging", remote="upstream"),
+                           repos=[dict(name="app", source=str(self.source))])
+        self.write_config(self.coordinator)
+        self.manifest = dict(ticket_id="TEST-2", title="Single repository", source_url="https://issues.example.com/TEST-2")
+        self.write_manifest()
+        self.bootstrap()
+        ticket = self.coordinator / "TEST-2"
+        self.assertEqual(self.git(ticket / "app", "branch", "--show-current"), "test-2-app")
+        self.assertIn("- Source: https://issues.example.com/TEST-2", (ticket / "ticket.md").read_text())
+        self.assertFalse(self.npm_log.exists())
+        self.script("archive-ticket-workspace.sh", ticket)
+        archive, = (self.coordinator / "archive").iterdir()
+        archived = json.loads((archive / "bootstrap-manifest.json").read_text())
+        self.assertEqual([repo["name"] for repo in archived["repos"]], ["app"])
 
     def test_workflow_choices_survive_bootstrap_resume(self):
         self.manifest["workflow"] = dict(planning="agent", delivery="checkpoints", updates="milestones")
@@ -199,16 +233,17 @@ esac''')
 
     def test_existing_worktree_branch_must_match_for_prepare_and_archive(self):
         self.bootstrap()
-        self.git(self.ticket / "frontend", "branch", "-m", "yohannes/another-task")
+        self.git(self.ticket / "frontend", "branch", "-m", "fixture/another-task")
         for script, args in [("prepare-ticket-workspace.sh", [self.ticket]),
                              ("archive-ticket-workspace.sh", ["--dry-run", self.ticket]),
                              ("init-ticket-workspace.sh", [self.input])]:
             with self.subTest(script=script):
                 result = self.script(script, *args, success=False)
                 self.assertIn("branch mismatch", result.stderr)
-        self.assertEqual(self.git(self.ticket / "frontend", "branch", "--show-current"), "yohannes/another-task")
+        self.assertEqual(self.git(self.ticket / "frontend", "branch", "--show-current"), "fixture/another-task")
 
     def test_confirmed_fixture_cleanup_preserves_other_worktree_registrations(self):
+        resolved = self.resolved_manifest()
         self.bootstrap()
         external_manifest = self.coordinator / "TEST-1-bootstrap.json"
         # Exercise the older coordinator-level manifest location too.
@@ -223,7 +258,7 @@ esac''')
         self.assertIn(f"worktree {sibling}", registrations)
         self.assertNotIn(f"worktree {self.ticket}/", registrations)
         archive, = (self.coordinator / "archive").iterdir()
-        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), self.manifest)
+        self.assertEqual(json.loads((archive / "bootstrap-manifest.json").read_text()), resolved)
 
     def test_failed_archive_preserves_ticket_and_allows_corrected_retry(self):
         self.bootstrap()

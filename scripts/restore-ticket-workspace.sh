@@ -2,12 +2,10 @@
 set -euo pipefail
 
 # Restore an archived ticket as a fresh workspace generation. The application
-# worktrees are always created from the latest origin/staging; archived ticket
+# worktrees are always created from the latest configured base ref; archived ticket
 # records are copied back into the new local-only ticket repository afterward.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
 INIT_SCRIPT="$SCRIPT_DIR/init-ticket-workspace.sh"
 DRY_RUN=0
 
@@ -16,7 +14,7 @@ usage() {
 Usage: restore-ticket-workspace.sh [--dry-run] <archive-directory>
 
 Restore an archived ticket into a fresh ticket workspace generation. The new child
-worktrees start at the latest origin/staging commit, while the archived
+worktrees start at the latest configured base ref commit, while the archived
 ticket.md and docs are restored into the new local-only ticket repository.
 EOF
 }
@@ -27,6 +25,10 @@ die() {
 }
 
 source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+load_workspace_config
+ARCHIVE_DIR_NAME="$(config_value '.workspace.archive_dir')"
+BASE_REF="$(config_value '.workspace.base_ref')"
 
 run() {
   if [[ "$DRY_RUN" == "1" ]]; then
@@ -57,7 +59,7 @@ command -v rsync >/dev/null 2>&1 || die "rsync is required"
 
 [[ -d "$ARCHIVE_DIR_INPUT" ]] || die "archive directory not found: $ARCHIVE_DIR_INPUT"
 ARCHIVE_DIR="$(cd "$ARCHIVE_DIR_INPUT" && pwd -P)"
-ARCHIVE_ROOT="$(cd "$COORDINATOR_ROOT/archive" && pwd -P)"
+ARCHIVE_ROOT="$(cd "$COORDINATOR_ROOT/$ARCHIVE_DIR_NAME" && pwd -P)"
 case "$ARCHIVE_DIR" in
   "$ARCHIVE_ROOT"/*) ;;
   *) die "archive must be inside $ARCHIVE_ROOT" ;;
@@ -80,28 +82,32 @@ ticket_id="$(jq -r '.ticket_id' "$ARCHIVE_MANIFEST")"
 folder_name="$(jq -r '.folder_name' "$ARCHIVE_MANIFEST")"
 [[ "$folder_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "archive folder_name must be a single child directory name"
 remote="$(jq -r '.remote // "origin"' "$ARCHIVE_MANIFEST")"
-base_ref="$(jq -r '.base_ref // "staging"' "$ARCHIVE_MANIFEST")"
-[[ "$base_ref" == "staging" ]] || die "restore requires an archive created from staging; found base_ref=$base_ref"
+base_ref="$(jq -r '.base_ref' "$ARCHIVE_MANIFEST")"
+[[ "$base_ref" == "$BASE_REF" ]] || die "restore requires an archive created from $BASE_REF; found base_ref=$base_ref"
+base_branch="${BASE_REF#"$remote/"}"
 
 ticket_root="$COORDINATOR_ROOT/$folder_name"
 [[ ! -e "$ticket_root" ]] || die "live ticket root already exists: $ticket_root"
 live_bootstrap_manifest="$COORDINATOR_ROOT/${folder_name}-bootstrap.json"
 [[ ! -e "$live_bootstrap_manifest" ]] || die "bootstrap manifest already exists: $live_bootstrap_manifest"
 
-restore_stamp="${ACELAB_RESTORE_STAMP:-$(date -u '+%Y%m%d%H%M%S')}"
-[[ "$restore_stamp" =~ ^[0-9A-Za-z-]+$ ]] || die "invalid ACELAB_RESTORE_STAMP"
+restore_stamp="${TICKETKIT_RESTORE_STAMP:-$(date -u '+%Y%m%d%H%M%S')}"
+[[ "$restore_stamp" =~ ^[0-9A-Za-z-]+$ ]] || die "invalid TICKETKIT_RESTORE_STAMP"
 
-manifest_tmp="$(mktemp "${TMPDIR:-/tmp}/acelab-restore-manifest.XXXXXX.json")"
+manifest_tmp="$(mktemp "${TMPDIR:-/tmp}/ticketkit-restore-manifest.XXXXXX.json")"
 cleanup() {
   rm -f "$manifest_tmp"
 }
 trap cleanup EXIT
 
 repo_count="$(jq '.repos | length' "$ARCHIVE_MANIFEST")"
+# Init takes ticket facts; the config supplies the current repository settings.
 manifest_json="$(jq \
-  --arg base_ref "staging" \
-  --argjson repos "$(jq '.repos' "$ARCHIVE_MANIFEST")" \
-  '.base_ref = $base_ref | .repos = $repos' \
+  --arg base_ref "$BASE_REF" \
+  --arg source_field "$(config_value '.records.ticket_source.field')" \
+  '.repos as $repos
+   | with_entries(select(.key as $key | ["ticket_id", "title", "description", "discussion_prompt", "folder_name", "remote", "worker", "workflow", $source_field] | index($key)))
+   | .base_ref = $base_ref | .repos = [$repos[] | {name}]' \
   "$ARCHIVE_MANIFEST")"
 
 # Preserve the launch preference and verified session lineage. The harness is a
@@ -121,10 +127,10 @@ fi
 branch_rows=()
 for ((i = 0; i < repo_count; i++)); do
   repo_name="$(jq -r ".repos[$i].name" "$ARCHIVE_MANIFEST")"
-  source="$(jq -r ".repos[$i].source" "$ARCHIVE_MANIFEST")"
+  source="$(config_value --arg repo "$repo_name" '.repos[] | select(.name == $repo) | .source')"
+  [[ -n "$source" ]] || die "archived repository is not in the workspace config: $repo_name"
   old_branch="$(jq -r ".repos[$i].branch" "$ARCHIVE_MANIFEST")"
-  branch_tail="${old_branch#*/}"
-  new_branch="yohannes/${branch_tail}-reopen-${restore_stamp}"
+  new_branch="${old_branch}-reopen-${restore_stamp}"
 
   [[ -d "$source/.git" || -f "$source/.git" ]] || die "source checkout is not a Git worktree: $source"
   if git -C "$source" show-ref --verify --quiet "refs/heads/$new_branch"; then
@@ -138,7 +144,7 @@ done
 printf '%s\n' "$manifest_json" | jq '.' > "$manifest_tmp"
 
 echo "Restoring $ticket_id from $ARCHIVE_DIR"
-echo "Fresh base: $remote/staging"
+echo "Fresh base: $remote/$base_branch"
 for row in "${branch_rows[@]}"; do
   IFS='|' read -r repo_name old_branch new_branch source <<< "$row"
   printf 'Branch %s: %s -> %s\n' "$repo_name" "$old_branch" "$new_branch"
@@ -188,28 +194,28 @@ fi
 
 perl -0pi -e 's/^- Lifecycle:.*$/- Lifecycle: reopened/m; s/^- Beads (?:prefix|epic):.*\n//mg' "$ticket_root/ticket.md"
 
-staging_heads_json='[]'
+base_heads_json='[]'
 for row in "${branch_rows[@]}"; do
   IFS='|' read -r repo_name old_branch new_branch source <<< "$row"
-  repo_staging_sha="$(git -C "$source" rev-parse "$remote/staging")"
-  staging_heads_json="$(jq \
+  repo_base_sha="$(git -C "$source" rev-parse "$remote/$base_branch")"
+  base_heads_json="$(jq \
     --arg name "$repo_name" \
     --arg source "$source" \
-    --arg sha "$repo_staging_sha" \
+    --arg sha "$repo_base_sha" \
     '. + [{name:$name,source:$source,sha:$sha}]' \
-    <<< "$staging_heads_json")"
+    <<< "$base_heads_json")"
 done
 
 jq -n \
   --arg archive "$ARCHIVE_DIR" \
   --arg restored_at "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-  --arg base_ref "$remote/staging" \
+  --arg base_ref "$remote/$base_branch" \
   --arg ticket_lifecycle_id "$(jq -r '.ticket_lifecycle_id // empty' "$new_state")" \
   --arg previous_generation_id "$(jq -r '.generation_id // empty' "$ARCHIVE_STATE")" \
   --arg generation_id "$(jq -r '.generation_id // empty' "$new_state")" \
-  --argjson staging_heads "$staging_heads_json" \
+  --argjson base_heads "$base_heads_json" \
   --argjson branches "$(jq '[.repos[] | {name,branch,target}]' "$new_state")" \
-  '{archive:$archive,restored_at:$restored_at,base_ref:$base_ref,ticket_lifecycle_id:$ticket_lifecycle_id,previous_generation_id:$previous_generation_id,generation_id:$generation_id,staging_heads:$staging_heads,branches:$branches}' \
+  '{archive:$archive,restored_at:$restored_at,base_ref:$base_ref,ticket_lifecycle_id:$ticket_lifecycle_id,previous_generation_id:$previous_generation_id,generation_id:$generation_id,base_heads:$base_heads,branches:$branches}' \
   > "$ticket_root/restore-manifest.json"
 
 git -C "$ticket_root" add ticket.md docs restore-manifest.json
@@ -219,8 +225,8 @@ done
 git -C "$ticket_root" commit -m "Restore archived ticket records" >/dev/null
 
 echo "Restored workspace: $ticket_root"
-echo "Staging commits:"
-jq -r '.[] | "  \(.name): \(.sha)"' <<< "$staging_heads_json"
+echo "Base commits:"
+jq -r '.[] | "  \(.name): \(.sha)"' <<< "$base_heads_json"
 echo "Archived ticket records restored under $ticket_root/docs"
 registered_sessions="$(jq '.worker.sessions // [] | map(select(.role == "primary-worker")) | length' "$new_state")"
 restored_harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$new_state")"

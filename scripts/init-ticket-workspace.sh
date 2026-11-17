@@ -6,9 +6,6 @@ set -euo pipefail
 # copied local files, docs, and ready-to-run dependencies.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
-COORDINATOR_ROOT="$(cd "$COORDINATOR_ROOT" && pwd -P)"
-TEMPLATES_DIR="${ACELAB_WORKTREES_TEMPLATES:-$COORDINATOR_ROOT/templates}"
 PREPARE_SCRIPT="$SCRIPT_DIR/prepare-ticket-workspace.sh"
 TICKET_SESSION_SCRIPT="$SCRIPT_DIR/ticket-session"
 DRY_RUN=0
@@ -29,6 +26,10 @@ die() {
 }
 
 source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+
+secret_files_for() {
+  config_value --arg repo "$1" '.repos[] | select(.name == $repo) | .secret_files[]'
+}
 
 run() {
   if [[ "$DRY_RUN" == "1" ]]; then
@@ -54,20 +55,34 @@ command -v rsync >/dev/null 2>&1 || die "rsync is required"
 command -v uuidgen >/dev/null 2>&1 || die "uuidgen is required"
 [[ -f "$PREPARE_SCRIPT" ]] || die "missing dependency preparation script: $PREPARE_SCRIPT"
 [[ -x "$TICKET_SESSION_SCRIPT" ]] || die "missing ticket session helper: $TICKET_SESSION_SCRIPT"
+command -v node >/dev/null 2>&1 || die "node is required"
+
+# The input manifest holds ticket facts. The config supplies repository
+# sources, targets, branches, copies, and limits; the full manifest is recorded.
+INPUT_MANIFEST="$MANIFEST"
+resolution="$(node "$TICKETKIT_CLI" manifest resolve --with-config "$INPUT_MANIFEST")" || die "could not resolve manifest: $INPUT_MANIFEST"
+TICKETKIT_RESOLVED_CONFIG="$(jq '.config' <<< "$resolution")"
+set_workspace_root
+TEMPLATES_DIR="$(config_value '.workspace.templates_dir')"
+SOURCE_FIELD="$(config_value '.records.ticket_source.field')"
+SOURCE_LABEL="$(config_value '.records.ticket_source.label')"
+MANIFEST="$(mktemp "${TMPDIR:-/tmp}/ticketkit-manifest.XXXXXX")"
+trap 'rm -f "$MANIFEST"' EXIT
+jq '.manifest' <<< "$resolution" > "$MANIFEST"
 
 jq -e '
   (.ticket_id | type == "string" and length > 0)
   and (.title | type == "string" and length > 0)
   and (.folder_name | type == "string" and length > 0)
-  and (.base_ref // "staging" | type == "string" and length > 0)
+  and (.base_ref | type == "string" and length > 0)
   and (.repos | type == "array" and length > 0)
   and all(.repos[];
     (.name | type == "string" and length > 0)
     and (.source | type == "string" and length > 0)
-    and (.branch | type == "string" and startswith("yohannes/") and length > 10)
+    and (.branch | type == "string" and length > 0)
     and ((.copy // []) | type == "array")
   )
-' "$MANIFEST" >/dev/null || die "invalid manifest; branches must use the yohannes/ prefix; see templates/ticket-bootstrap.json"
+' "$MANIFEST" >/dev/null || die "invalid manifest; see templates/ticket-bootstrap.json"
 validate_repository_targets "$MANIFEST"
 jq -e '
   (if has("workflow") then .workflow else {} end)
@@ -77,19 +92,17 @@ jq -e '
     and ((has("delivery") | not) or .delivery == "continuous" or .delivery == "checkpoints")
     and ((has("updates") | not) or .updates == "progress" or .updates == "milestones")
 ' "$MANIFEST" >/dev/null || die "invalid workflow; use planning=user|agent, delivery=continuous|checkpoints, updates=progress|milestones"
-jq -e '([.repos[].name] | index("frontend") == null or index("backend") != null)' "$MANIFEST" >/dev/null ||
-  die "a frontend workspace requires a declared backend worktree"
 
 ticket_id="$(jq -r '.ticket_id' "$MANIFEST")"
 title="$(jq -r '.title' "$MANIFEST")"
 description="$(jq -r '.description // empty' "$MANIFEST")"
-linear_url="$(jq -r '.linear_url // empty' "$MANIFEST")"
+source_url="$(jq -r --arg field "$SOURCE_FIELD" '.[$field] // empty' "$MANIFEST")"
 discussion_prompt="$(jq -r '.discussion_prompt // "We are working on this ticket. Here are the details. Let\u0027s plan it out."' "$MANIFEST")"
 folder_name="$(jq -r '.folder_name' "$MANIFEST")"
 planning="$(jq -r '.workflow.planning // "user"' "$MANIFEST")"
 delivery="$(jq -r '.workflow.delivery // "continuous"' "$MANIFEST")"
 updates="$(jq -r '.workflow.updates // "progress"' "$MANIFEST")"
-base_ref="$(jq -r '.base_ref // "staging"' "$MANIFEST")"
+base_ref="$(jq -r '.base_ref' "$MANIFEST")"
 remote="$(jq -r '.remote // "origin"' "$MANIFEST")"
 worker_harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$MANIFEST")"
 worker_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$MANIFEST")"
@@ -213,12 +226,9 @@ for ((i = 0; i < repo_count; i++)); do
   if [[ "$managed_resume" != "1" ]] && git -C "$source" show-ref --verify --quiet "refs/heads/$branch"; then
     die "local branch already exists outside this managed ticket: $branch"
   fi
-  if [[ "$repo_name" == "frontend" ]] && ! jq -e ".repos[$i].copy // [] | index(\".env\") != null" "$MANIFEST" >/dev/null; then
-    die "frontend manifest must include .env in its copy list: $MANIFEST"
-  fi
-  if [[ "$repo_name" == "frontend" ]] && ! git -C "$source" check-ignore -q .env; then
-    die "frontend source checkout must ignore .env before it can be copied: $source"
-  fi
+  while IFS= read -r secret; do
+    git -C "$source" check-ignore -q "$secret" || die "$repo_name source checkout must ignore $secret before it can be copied: $source"
+  done < <(secret_files_for "$repo_name")
   copy_count="$(jq ".repos[$i].copy // [] | length" "$MANIFEST")"
   for ((j = 0; j < copy_count; j++)); do
     relative="$(jq -r ".repos[$i].copy[$j]" "$MANIFEST")"
@@ -264,8 +274,10 @@ for ((i = 0; i < repo_count; i++)); do
     fi
   fi
 
-  if [[ "$repo_name" == "frontend" && "$DRY_RUN" != "1" ]] && ! git -C "$target" check-ignore -q .env; then
-    die "frontend worktree must ignore .env before it can be copied: $target"
+  if [[ "$DRY_RUN" != "1" ]]; then
+    while IFS= read -r secret; do
+      git -C "$target" check-ignore -q "$secret" || die "$repo_name worktree must ignore $secret before it can be copied: $target"
+    done < <(secret_files_for "$repo_name")
   fi
 
   copy_count="$(jq ".repos[$i].copy // [] | length" "$MANIFEST")"
@@ -321,7 +333,7 @@ if [[ ! -f "$ticket_root/ticket.md" ]]; then
     {
       printf '# %s\n\n' "$title"
       printf -- '- Ticket: `%s`\n' "$ticket_id"
-      printf -- '- Linear: %s\n' "${linear_url:-not provided}"
+      printf -- '- %s: %s\n' "$SOURCE_LABEL" "${source_url:-not provided}"
       printf -- '- Folder: `%s`\n' "$ticket_root"
       printf -- '- Base ref: `%s`\n' "$base_ref"
       printf -- '- Ticket repository: local-only Git repository with no remote\n'
@@ -426,7 +438,7 @@ else
       printf '## Exact ticket text\n\n%s\n\n%s\n\n' "$title" "$description"
       printf '## Ticket\n\n'
       printf -- '- ID: `%s`\n' "$ticket_id"
-      printf -- '- Linear: %s\n' "${linear_url:-not provided}"
+      printf -- '- %s: %s\n' "$SOURCE_LABEL" "${source_url:-not provided}"
       printf -- '- Folder: `%s`\n' "$ticket_root"
       printf -- '- Docs: `%s/docs`\n\n' "$ticket_root"
       printf '## Worktrees\n\n'
@@ -476,7 +488,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
     echo "+ initialize local-only Git repository in $ticket_root"
     echo "+ commit initial ticket workspace"
   fi
-  echo "+ prepare frontend and backend dependencies and verify launch prerequisites"
+  echo "+ prepare repository dependencies and verify launch prerequisites"
 else
   if [[ ! -d "$ticket_root/.git" ]]; then
     git init -b main "$ticket_root" >/dev/null
@@ -491,7 +503,7 @@ else
   if [[ -n "$(git -C "$ticket_root" remote)" ]]; then
     die "ticket root repository must remain local-only and have no remotes: $ticket_root"
   fi
-  "$PREPARE_SCRIPT" "$ticket_root"
+  TICKETKIT_RESOLVED_CONFIG="$TICKETKIT_RESOLVED_CONFIG" "$PREPARE_SCRIPT" "$ticket_root"
 fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
