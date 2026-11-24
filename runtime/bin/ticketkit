@@ -948,10 +948,10 @@ async function main(argv = process.argv.slice(2)) {
       if (subcommand !== 'install') throw new RuntimeError('invalid-service-command', 'Only `install-service` or `service install` is supported');
       const noLoad = takeBoolean(rest, '--no-load');
       assertNoRemaining(command, rest);
-      let executable = null;
+      let executables = null;
       if (command === 'install') {
         const directory = path.join(process.env.HOME, '.local', 'bin');
-        executable = path.join(directory, COMMAND_NAME);
+        executables = [COMMAND_NAME, ...parsed.workspace.commandAliases].map((name) => path.join(directory, name));
         await fs.mkdir(directory, {recursive:true});
         const canonicalTarget = await fs.realpath(cliPath);
         const ensureLink = async (file, allowedTargets) => {
@@ -963,10 +963,10 @@ async function main(argv = process.argv.slice(2)) {
             await fs.symlink(cliPath, file);
           }
         };
-        await ensureLink(executable, [canonicalTarget]);
+        for (const executable of executables) await ensureLink(executable, [canonicalTarget]);
       }
       const service = await installService({ ...parsed.daemon, load: !noLoad, requestId });
-      if (executable) service.executable = executable;
+      if (executables) service.executables = executables;
       if (!noLoad && !service.loaded) process.exitCode = 1;
       parsed.json ? printJson(parsed.verbose ? service : compactService(service), { pretty: parsed.verbose }) : process.stdout.write(`${service.installed ? 'Wrote' : 'Skipped'} launchd service${service.path ? `: ${service.path}` : ''}${service.loaded ? ' and loaded it' : ''}.\n`);
       return;

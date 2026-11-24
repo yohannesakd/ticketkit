@@ -20,7 +20,6 @@ test('derives workspace and install settings from the config location', () => {
   const root = path.join(fixtures, 'single-repo');
   assert.equal(config.workspace.root, root);
   assert.equal(config.workspace.id, 'single-repo');
-  assert.equal(config.workspace.manager_root, fixtures);
   assert.equal(config.install.launchd_label, 'dev.ticketkit.single-repo');
   assert.equal(path.basename(config.install.state_dir), 'single-repo');
   assert.deepEqual(config.repos[0], { name: 'app', short: 'app', target: 'app', source: path.join(fixtures, 'sources/app'), secret_files: [], copy: [], requires: [] });

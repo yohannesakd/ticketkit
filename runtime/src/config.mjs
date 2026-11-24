@@ -167,10 +167,10 @@ function platformStateBase() {
 export function loadWorkspace(options = {}) {
   const { file, config } = loadConfig(options);
   const { root, base_ref: baseRef, remote, archive_dir: archiveDir } = config.workspace;
-  const { state_dir: stateDir, launchd_label: launchdLabel, temp_root: tempRoot, ui_port: uiPort, desktop } = config.install;
+  const { command_aliases: commandAliases, state_dir: stateDir, launchd_label: launchdLabel, temp_root: tempRoot, ui_port: uiPort, desktop } = config.install;
   return {
     configFile: file, root, baseRef, remote, archiveDir,
-    stateDir, launchdLabel, tempRoot, uiPort,
+    commandAliases, stateDir, launchdLabel, tempRoot, uiPort,
     desktop: { bundleId: desktop.bundle_id, appPath: desktop.app_path },
   };
 }
@@ -190,7 +190,6 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   const { install, workspace } = config;
   workspace.root = expandPath(workspace.root ?? base, base);
   workspace.id ??= safeId(path.basename(workspace.root));
-  workspace.manager_root = expandPath(workspace.manager_root ?? path.dirname(workspace.root), base);
   workspace.templates_dir = expandPath(workspace.templates_dir ?? path.join(kitRoot, 'templates'), base);
   install.state_dir = expandPath(install.state_dir ?? path.join(platformStateBase(), workspace.id), base);
   install.launchd_label ??= `dev.ticketkit.${workspace.id}`;

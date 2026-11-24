@@ -13,7 +13,6 @@
   "workspace": {
     "root": null,
     "id": null,
-    "manager_root": null,
     "templates_dir": null,
     "archive_dir": "archive",
     "folder_name": "{ticket}",

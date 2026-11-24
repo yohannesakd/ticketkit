@@ -32,7 +32,6 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | --- | --- |
 | `workspace.root` | The folder of the config file. |
 | `workspace.id` | The name of `workspace.root` in lowercase, with characters other than letters, digits, and hyphens changed to hyphens. |
-| `workspace.manager_root` | The parent folder of `workspace.root`. |
 | `workspace.templates_dir` | The `templates/` folder of ticketkit. |
 | `install.state_dir` | `~/Library/Application Support/ticketkit/<workspace.id>` on macOS. On other systems, `$XDG_STATE_HOME/ticketkit/<workspace.id>`, or `~/.local/state/ticketkit/<workspace.id>` when `XDG_STATE_HOME` is not set. |
 | `install.launchd_label` | `dev.ticketkit.<workspace.id>` |
@@ -64,7 +63,7 @@ For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `t
 
 ## Run two workspaces on one computer
 
-Each workspace gets its own state directory, launchd label, and temporary folder from its `workspace.id`. Two workspaces with different folder names do not share runtime state. If the folder names are the same, set a different `workspace.id` in one workspace.
+Each workspace gets its own state directory and launchd label from its `workspace.id`. Workspaces share `install.temp_root`, and each state directory gets its own folder in it. Two workspaces with different folder names do not share runtime state. If the folder names are the same, set a different `workspace.id` in one workspace.
 
 Both workspaces use the same default dashboard port, 49331. When the port is in use, the second dashboard uses a free port. To keep a fixed dashboard address, set a different `install.ui_port` in one workspace. To install the desktop app for both workspaces, set a different `install.desktop.app_path` and `install.desktop.bundle_id` in one workspace.
 

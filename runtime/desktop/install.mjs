@@ -95,6 +95,8 @@ async function install() {
     workspaceRoot: workspace.root,
     stateDir: workspace.stateDir,
     launchdLabel: workspace.launchdLabel,
+    // The bundle has no defaults or schema, so the daemon runs from the source CLI, like the launchd service.
+    cliPath: path.join(runtimeRoot, 'bin', 'ticketkit'),
     installedFrom: runtimeRoot,
     installedAt: new Date().toISOString(),
   }, null, 2)}\n`);

@@ -64,11 +64,6 @@
           "type": ["string", "null"],
           "pattern": "^[a-z0-9][a-z0-9-]*$"
         },
-        "manager_root": {
-          "description": "Folder where the manager session runs. Default: the parent of workspace.root.",
-          "type": ["string", "null"],
-          "minLength": 1
-        },
         "templates_dir": {
           "description": "Folder with the ticket document templates. Default: the templates folder of ticketkit.",
           "type": ["string", "null"],
