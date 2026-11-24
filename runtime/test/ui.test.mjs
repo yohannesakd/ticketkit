@@ -85,6 +85,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   const archivedTicket = { ...ticket, archived: true, archivedAt: now };
   const manager = {
     observation: { at: Date.now() - 2_000 },
+    resolveService: (name) => RuntimeManager.prototype.resolveService.call({ services: workspace.services }, name),
     async status() { return { generatedAt: now, databases: ticket.databases, tickets: [ticket] }; },
     async show() { return { generatedAt: now, ticket }; },
     async logs(_ticket, _role, maxBytes) {
@@ -178,6 +179,10 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     assert.equal(calls.logBytes, 16 * 1024);
     assert.equal(logs.value.truncated, true);
     assert.equal(logs.value.returnedBytes, 16 * 1024);
+
+    const unknownCheck = await readResponse(await fetch(`${ui.url}/api/check?ticket=FIXTURE&role=nope`));
+    assert.equal(unknownCheck.status, 400);
+    assert.equal(unknownCheck.value.error.code, 'invalid-role');
 
     const appCheck = await readResponse(await fetch(`${ui.url}/api/check?ticket=FIXTURE&role=api`));
     assert.equal(appCheck.status, 200);

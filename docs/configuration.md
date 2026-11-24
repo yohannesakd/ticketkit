@@ -38,6 +38,7 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `install.temp_root` | `/tmp/ticketkit-runtime` on macOS. On other systems, the system temporary folder plus `ticketkit-runtime`. |
 | `repos[].short` | `repos[].name` |
 | `repos[].target` | `repos[].name` |
+| `services[].aliases` | `[]` |
 | `services[].after` | `[]` |
 | `services[].port.preferred` | `services[].port.min` |
 | `services[].ready.path` | `/` |
@@ -99,6 +100,8 @@ For example, a web service that calls an API:
   "env": { "API_URL": "{url:api}" }
 }
 ```
+
+Commands select a service by its name or by one of its `aliases`, such as `fe` for `frontend`. `start TICKET --SERVICE-port N` sets the port of one service, for example `--fe-port 3010`.
 
 When `start` changes the port of a service, ticketkit restarts that service and each service whose `run` or `env` reads its port. The other services continue to run.
 

@@ -25,6 +25,7 @@ export const FIXTURE_SERVICES = [
   },
   {
     name: 'frontend',
+    aliases: ['fe'],
     repo: 'frontend',
     after: ['api'],
     run: [process.execPath, FIXTURE_SERVER, 'frontend'],

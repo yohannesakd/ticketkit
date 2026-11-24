@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath, URL } from 'node:url';
 import { closeWorkspace, previewClose } from './close-workspace.mjs';
 import { FACTORY_MAP_PATH, loadFactoryMap } from './factory-map.mjs';
-import { canonicalRole, nowIso, randomId, RuntimeError } from './common.mjs';
+import { nowIso, randomId, RuntimeError } from './common.mjs';
 import { DeployJobs, DeploymentStore, findDeployTicket, loadDeployer } from './deploy.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -325,8 +325,8 @@ async function openTicketLink(manager, ticketInput, linkKind, workspaceRoot, ope
   return { ticket, link: linkKind };
 }
 
-function roleFrom(value) {
-  return value ? canonicalRole(String(value)) : null;
+function roleFrom(manager, value) {
+  return value ? manager.resolveService(String(value)) : null;
 }
 
 async function readJsonBody(request) {
@@ -481,7 +481,7 @@ async function performAction(manager, body, deploy) {
   if (action === 'stop' || action === 'restart') {
     const ticket = requiredTicket(body.ticket);
     if (body.confirmed !== true) throw new RuntimeError('confirmation-required', `Confirm ${action} before changing the ticket service`);
-    const role = roleFrom(body.role);
+    const role = roleFrom(manager, body.role);
     const value = action === 'stop'
       ? await manager.stopTicket(ticket, role, { requestId })
       : await manager.restartTicket(ticket, role, { requestId, rebuild: body.rebuild === true });
@@ -665,7 +665,7 @@ export async function startUiServer({
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/logs') {
         const ticket = requiredTicket(requestUrl.searchParams.get('ticket'));
-        const role = roleFrom(requestUrl.searchParams.get('role') || 'api');
+        const role = roleFrom(manager, requestUrl.searchParams.get('role'));
         const requestedBytes = Number(requestUrl.searchParams.get('bytes') || MAX_LOG_BYTES);
         const maxBytes = Number.isInteger(requestedBytes) ? Math.min(Math.max(requestedBytes, 1), MAX_LOG_BYTES) : MAX_LOG_BYTES;
         const initialized = await getManagerReady();
@@ -682,8 +682,8 @@ export async function startUiServer({
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/check') {
         const ticket = requiredTicket(requestUrl.searchParams.get('ticket'));
-        const role = roleFrom(requestUrl.searchParams.get('role'));
-        if (!role) throw new RuntimeError('invalid-role', 'Application checks require api or frontend');
+        const role = roleFrom(manager, requestUrl.searchParams.get('role'));
+        if (!role) throw new RuntimeError('invalid-role', 'Application checks require a service');
         const initialized = await getManagerReady();
         if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager is not ready');
         json(response, 200, await checkApplication(manager, ticket, role));

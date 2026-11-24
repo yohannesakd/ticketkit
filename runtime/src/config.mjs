@@ -160,6 +160,11 @@ function checkConfig(config, file) {
     const { preferred, min, max } = service.port;
     if (!(min <= preferred && preferred <= max)) throw invalid(`must have min <= preferred <= max`, `services[${index}].port`, file);
   });
+  const selectors = new Set(services);
+  config.services.forEach((service, index) => service.aliases.forEach((alias, i) => {
+    if (selectors.has(alias)) throw invalid(`repeats name ${alias}`, `services[${index}].aliases[${i}]`, file);
+    selectors.add(alias);
+  }));
   config.services.forEach((service, index) => {
     const templates = [
       ...service.run.map((part, i) => [part, `services[${index}].run[${i}]`]),
@@ -273,6 +278,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
     const min = service.port?.min ?? 3000;
     return {
       name: service.name,
+      aliases: service.aliases ?? [],
       repo: service.repo,
       run: service.run,
       env: service.env ?? {},

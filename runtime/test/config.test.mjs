@@ -74,6 +74,8 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve'], env: { API: '{url:api}' } }] }, /services\[0\]\.env\.API must name a service: \{url:api\}/],
     [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve'], env: { ROOT: '{repo_root:web}' } }] }, /uses unknown placeholder \{repo_root:web\}/],
     [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve', '{build_mode}'] }] }, /services\[0\]\.run\[1\] uses \{build_mode\}, which needs rebuild: true/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['x'] }, { name: 'api', aliases: ['web'], repo: 'app', run: ['x'] }] }, /services\[1\]\.aliases\[0\] repeats name web/],
+    [{ repos, services: [{ name: 'web', aliases: ['w'], repo: 'app', run: ['x'] }, { name: 'api', aliases: ['w'], repo: 'app', run: ['x'] }] }, /services\[1\]\.aliases\[0\] repeats name w/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });

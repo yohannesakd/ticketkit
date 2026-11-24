@@ -199,6 +199,11 @@
         "properties": {
           "name": { "description": "Service name. It keys the runtime state, logs, and temporary folder, and selects the service in commands.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "repo": { "description": "Name of the repository whose worktree the service runs in.", "type": "string", "minLength": 1 },
+          "aliases": {
+            "description": "Other names that select the service in commands, such as fe for frontend. after and the placeholders use the name.",
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+          },
           "after": {
             "description": "Services that must be ready before this service starts. A ticket that includes this service must include them.",
             "type": "array",

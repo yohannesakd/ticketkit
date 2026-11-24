@@ -9,7 +9,6 @@ import Table from 'cli-table3';
 import pc from 'picocolors';
 import {
   RuntimeError,
-  canonicalRole,
   normalizeError,
   readTail,
   randomId,
@@ -58,15 +57,15 @@ function usage() {
   return `Local ticket runtime
 
 Usage:
-  ${COMMAND_NAME} start TICKET [--json] [--frontend-port N] [--api-port N] [--timeout SECONDS]
+  ${COMMAND_NAME} start TICKET [--json] [--SERVICE-port N ...] [--timeout SECONDS]
   ${COMMAND_NAME} adopt TICKET [--yes] [--json] [--timeout SECONDS]
   ${COMMAND_NAME} status [TICKET] [--json]
   ${COMMAND_NAME} show TICKET [--json]
   ${COMMAND_NAME} ui [--json]
-  ${COMMAND_NAME} logs TICKET [api|frontend|fe] [--follow]
+  ${COMMAND_NAME} logs TICKET [SERVICE] [--follow]
   ${COMMAND_NAME} logs runtime [--follow]
-  ${COMMAND_NAME} stop TICKET [api|frontend]
-  ${COMMAND_NAME} restart TICKET [api|frontend] [--timeout SECONDS] [--rebuild] [--json]
+  ${COMMAND_NAME} stop TICKET [SERVICE]
+  ${COMMAND_NAME} restart TICKET [SERVICE] [--timeout SECONDS] [--rebuild] [--json]
   ${COMMAND_NAME} sync-staging TICKET [--yes] [--json]
   ${COMMAND_NAME} config show [--config PATH]
   ${COMMAND_NAME} manifest resolve MANIFEST [--with-config] [--config PATH]
@@ -189,6 +188,7 @@ function compactUnmanaged(item, { includeCwd = false } = {}) {
     role: item.role,
     pid: item.pid,
     ...(item.port ? { port: item.port } : {}),
+    ...(item.movesTo ? { movesTo: item.movesTo } : {}),
     ...(includeCwd && item.groupId ? { groupId: item.groupId } : {}),
     ...(includeCwd && item.addresses?.length ? { addresses: item.addresses } : {}),
     ...(includeCwd && item.cwd ? { cwd: item.cwd } : {}),
@@ -216,16 +216,14 @@ function compactRole(role, { includeLog = false, includeHistory = true } = {}) {
 }
 
 function ticketReady(ticket) {
-  if (!ticket?.roles) return false;
-  return ['api', 'frontend'].every((name) =>
-    ['ready', 'unavailable'].includes(ticket.roles[name]?.state),
-  );
+  const roles = Object.values(ticket?.roles || {});
+  return roles.length > 0 && roles.every((role) => ['ready', 'unavailable'].includes(role?.state));
 }
 
 function compactTicket(ticket, { includePaths = false, includeLogs = false, includeHistory = true, includeTitle = false } = {}) {
   if (!ticket) return ticket;
-  const ports = ticket.ports || { api: null, frontend: null };
-  const urls = ticket.urls || { api: null, frontend: null };
+  const ports = ticket.ports || {};
+  const urls = ticket.urls || {};
   const hasEndpoint = Object.values(ports).some(Boolean) || Object.values(urls).some(Boolean);
   const compact = {
     id: ticket.id,
@@ -234,17 +232,14 @@ function compactTicket(ticket, { includePaths = false, includeLogs = false, incl
     ...(ticket.archived ? { archived: true, archivedAt: ticket.archivedAt || null } : {}),
     ...(ticket.removed ? { removed: true, dismissed: Boolean(ticket.dismissed) } : {}),
     ...(hasEndpoint ? { ports, urls } : {}),
-    roles: {
-      api: compactRole(ticket.roles?.api, { includeLog: includeLogs, includeHistory }),
-      frontend: compactRole(ticket.roles?.frontend, { includeLog: includeLogs, includeHistory }),
-    },
+    roles: Object.fromEntries(Object.entries(ticket.roles || {}).map(([name, role]) => [name, compactRole(role, { includeLog: includeLogs, includeHistory })])),
   };
   if (ticket.factory) compact.factory = ticket.factory;
   if (ticket.observation) compact.observation = ticket.observation;
   if (ticket.unmanaged?.length) compact.unmanaged = ticket.unmanaged.map((item) => compactUnmanaged(item, { includeCwd: includePaths }));
   if (includePaths) {
     compact.root = ticket.root || null;
-    compact.worktrees = ticket.worktrees || { frontend: null, backend: null };
+    compact.worktrees = ticket.worktrees || {};
   }
   return compact;
 }
@@ -415,7 +410,7 @@ async function startupDiagnostic(details, maxBytes = START_DIAGNOSTIC_BYTES) {
 
   const roleName = details.role && roles[details.role]
     ? details.role
-    : ['api', 'frontend'].find((name) => roles[name]?.lastFailure);
+    : Object.keys(roles).find((name) => roles[name]?.lastFailure);
   if (!roleName) return null;
 
   const role = roles[roleName];
@@ -487,8 +482,7 @@ function displayEndpoint(ticket, role) {
   const external = ticket.unmanaged?.find((item) => item.role === role);
   if (external) {
     if (ticket.roles?.[role]?.observedUrl) return ticket.roles[role].observedUrl.replace(/^https?:\/\//, '');
-    const port = external.port || [...new Set((external.addresses || []).map(portFromAddress).filter(Boolean))]
-      .find((value) => role !== 'frontend' || (value >= 3000 && value < 4000));
+    const port = external.port || (external.addresses || []).map(portFromAddress).find(Boolean);
     return port ? `localhost:${port}` : (external.addresses || []).join(', ') || '—';
   }
   return ticket.urls?.[role]?.replace(/^https?:\/\//, '') || '—';
@@ -646,16 +640,16 @@ function printHuman(command, value) {
     return;
   }
   if (command === 'status') {
+    const services = [...new Set((value.tickets || []).flatMap((ticket) => Object.keys(ticket.roles || {})))];
     const rows = (value.tickets || []).map((ticket) => [
       ticket.id,
-      displayEndpoint(ticket, 'frontend'),
-      displayEndpoint(ticket, 'api'),
-      `${stateLabel(ticket.roles.frontend.state)} / ${stateLabel(ticket.roles.api.state)}`,
-      [ticket.roles.frontend.next, ticket.roles.api.next].filter((next) => next && next !== 'none').join(' / ') || '—',
+      ...services.map((role) => displayEndpoint(ticket, role)),
+      services.map((role) => stateLabel(ticket.roles[role]?.state)).join(' / '),
+      services.map((role) => ticket.roles[role]?.next).filter((next) => next && next !== 'none').join(' / ') || '—',
     ]);
     if (!rows.length) { process.stdout.write('No ticket workspaces discovered.\n'); return; }
     const table = new Table({
-      head: [colors.bold('TICKET'), colors.bold('FRONTEND'), colors.bold('API'), colors.bold('FE / API STATUS'), colors.bold('NEXT')],
+      head: [colors.bold('TICKET'), ...services.map((role) => colors.bold(role.toUpperCase())), colors.bold('STATUS'), colors.bold('NEXT')],
       style: { head: [], border: [] },
       wordWrap: true,
     });
@@ -701,8 +695,8 @@ function printHuman(command, value) {
     if (value.runtimeLog) process.stdout.write(`  runtime log: ${value.runtimeLog}\n`);
     if (ticket.observation?.state === 'indeterminate') process.stdout.write(`  ${colors.yellow('inspection')}: temporarily unavailable; managed state was preserved\n`);
     for (const item of ticket.unmanaged || []) process.stdout.write(`  ${colors.yellow('unmanaged')} ${item.role}: PID ${item.pid}, ${item.addresses.join(', ')}\n`);
-    if (ticket.urls) process.stdout.write(`  api: ${ticket.urls.api || '-'}  frontend: ${ticket.urls.frontend || '-'}\n`);
-    for (const role of ['api', 'frontend']) {
+    if (ticket.urls) process.stdout.write(`  ${Object.keys(ticket.roles || {}).map((role) => `${role}: ${ticket.urls[role] || '-'}`).join('  ')}\n`);
+    for (const role of Object.keys(ticket.roles || {})) {
       const item = ticket.roles?.[role];
       if (item) {
         const endpoint = item.observedUrl || ticket.urls?.[role];
@@ -725,12 +719,7 @@ async function confirmAdoption({ daemon, ticket, json, requestId }) {
   if (!unmanaged.length) throw new RuntimeError('no-unmanaged-services', `Ticket ${ticket} has no externally started services to adopt`);
   process.stdout.write(`External services for ${preview.ticket.id}:\n`);
   for (const item of unmanaged) {
-    const expectedFrontendPort = preview.ticket.roles?.api?.state === 'ready'
-      ? Number(preview.ticket.ports?.frontend || 3000)
-      : null;
-    const destination = item.role === 'frontend' && expectedFrontendPort && Number(item.port) !== expectedFrontendPort
-      ? ` → :${expectedFrontendPort}`
-      : '';
+    const destination = item.movesTo ? ` → :${item.movesTo}` : '';
     const port = item.port ? `:${item.port}${destination}` : item.addresses.join(', ');
     const group = item.groupId ? ` PGID ${item.groupId}` : '';
     process.stdout.write(`  ${item.role} PID ${item.pid}${group} ${port}\n    ${item.cwd}\n`);
@@ -1001,16 +990,20 @@ async function main(argv = process.argv.slice(2)) {
     switch (command) {
     case 'start': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
-      if (['api', 'frontend', 'fe'].includes(rest[0])) {
+      if (rest[0] && !rest[0].startsWith('-')) {
         throw new RuntimeError('unexpected-argument', `start takes no role; it starts every role. Use ${COMMAND_NAME} restart ${ticket} ${rest[0]} to start or restart one role`, { command, argument: rest[0], next: 'restart' });
       }
-      const frontendPort = takeFlag(rest, '--frontend-port');
-      const apiPort = takeFlag(rest, '--api-port');
+      // --SERVICE-port N for each service name or alias; the daemon refuses unknown names.
+      const ports = {};
+      for (const flag of rest.filter((arg) => /^--[a-z][a-z0-9-]*-port$/.test(arg))) {
+        const port = Number(takeFlag(rest, flag));
+        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
+        ports[flag.slice(2, -'-port'.length)] = port;
+      }
       const timeout = takeFlag(rest, '--timeout');
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
-      for (const port of [frontendPort, apiPort]) if (port !== null && (!Number.isInteger(Number(port)) || Number(port)<1 || Number(port)>65535)) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
-      value = await lifecycleRequest({ ...parsed.daemon, command, ticket, ports: { ...(apiPort === null ? {} : { api: Number(apiPort) }), ...(frontendPort === null ? {} : { frontend: Number(frontendPort) }) }, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
+      value = await lifecycleRequest({ ...parsed.daemon, command, ticket, ports, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
       break;
     }
     case 'adopt': {
@@ -1148,7 +1141,7 @@ async function main(argv = process.argv.slice(2)) {
           break;
         }
         const ticket = target;
-        const role = canonicalRole(rest[0] && !rest[0].startsWith('-') ? rest.shift() : 'api');
+        const role = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
         assertNoRemaining(command, rest);
         if (follow) return followLogs({ daemon: parsed.daemon, ticket, role, json: parsed.json, maxBytes, requestId });
         value = await daemonRequest({ ...parsed.daemon, command, ticket, role, maxBytes, requestId });

@@ -19,7 +19,6 @@ import {
   RuntimeError,
   atomicWriteJson,
   appendText,
-  canonicalRole,
   ensureDir,
   formatUrl,
   nowIso,
@@ -27,7 +26,6 @@ import {
   readTail,
   readTailFrom,
   randomId,
-  roleNames,
   routeUrl,
   roleTempDir,
   safeName,
@@ -384,10 +382,19 @@ export class RuntimeManager {
     return (repo && record.repoRoots?.[repo]) || null;
   }
 
+  // The service that a name or one of its aliases selects.
+  resolveService(name) {
+    const service = this.services.find((item) => item.name === name || item.aliases.includes(name));
+    if (!service) {
+      const choices = this.services.map((item) => (item.aliases.length ? `${item.name} (${item.aliases.join(', ')})` : item.name));
+      throw new RuntimeError('invalid-role', `Service must be one of: ${choices.join(', ')}`, { role: name ?? null });
+    }
+    return service.name;
+  }
+
   selectRoles(role) {
     if (!role) return this.roleOrder;
-    if (this.roleOrder.includes(role)) return [role];
-    return roleNames(role).filter((name) => this.roleOrder.includes(name));
+    return [this.resolveService(role)];
   }
 
   startupDeadline(role) {
@@ -728,6 +735,13 @@ export class RuntimeManager {
 
   service(role) {
     return this.services.find((service) => service.name === role);
+  }
+
+  // The port that adoption gives an external service: its own port, or the
+  // recorded port when a running managed service reads it, so the reader keeps running.
+  adoptionPort(record, role, externalPort, running) {
+    const read = this.portReaders([role]).some((reader) => running.has(reader));
+    return read ? record.ports?.[role] || this.service(role).port.preferred : externalPort;
   }
 
   // The folder, command, and env for one service, from its run and env templates.
@@ -1851,6 +1865,15 @@ export class RuntimeManager {
   }
 
   async startTicket(input, options = {}) {
+    // Port keys can be aliases. They resolve before anything changes.
+    const ports = {};
+    for (const [name, port] of Object.entries(options.ports || {})) {
+      if (port === null || port === undefined) continue;
+      const role = this.resolveService(name);
+      if (role in ports) throw new RuntimeError('invalid-port', `Two options set the ${role} port`, { role });
+      ports[role] = port;
+    }
+    options = { ...options, ports };
     const requestedKey = String(input || '').trim().toLowerCase();
     if (this.startPromises.has(requestedKey)) {
       await this.writeLog('debug', 'ticket.start.deduplicated', { ticketInput: input });
@@ -1884,7 +1907,7 @@ export class RuntimeManager {
         await this.writeError('ticket.start.observation-failed', error, { ticket: record.id });
         return { listeners: [], processSnapshot: null, portOwners: new Map(), indeterminate: true };
       });
-      const requestedPorts = Object.fromEntries(Object.entries(options.ports || {}).filter(([, port]) => port !== null && port !== undefined));
+      const requestedPorts = options.ports;
       const canTryReuse = !Object.keys(requestedPorts).length
         && runnableRoles.every((role) => roleState(record, role).process);
       const processSnapshot = inspected?.processSnapshot instanceof Map ? inspected.processSnapshot : null;
@@ -2121,13 +2144,10 @@ export class RuntimeManager {
         if (missing) throw new RuntimeError('adoption-incomplete', `Cannot adopt the ${role} for ${record.id} without its external ${missing}`, { processes: unmanaged.map(publicUnmanaged) });
       }
 
-      // An external service keeps its port. One that a running service reads
-      // moves to the port that service started with, so the reader keeps running.
       const ports = { ...record.ports };
       const moves = [];
       for (const [role, item] of byRole) {
-        const read = this.portReaders([role]).some((reader) => running.has(reader));
-        ports[role] = read ? record.ports?.[role] || this.service(role).port.preferred : item.port;
+        ports[role] = this.adoptionPort(record, role, item.port, running);
         if (ports[role] !== item.port) moves.push(role);
       }
       // Every refusal comes before the first external group is signalled.
@@ -2889,18 +2909,25 @@ export class RuntimeManager {
       }
       this.observedUnmanaged.set(record.id, currentUnmanaged);
       record.unmanaged = unmanaged;
+      const ticket = await this.annotateSourceChange(this.serializeRecord(record, {
+        includeMetadata: true,
+        factory: (await this.factory.readAll([record]))[0],
+        unmanaged,
+        processSnapshot: inspected.processSnapshot,
+        observation: inspectionSummary(inspected),
+      }));
+      // The port that adoption would give each external service, for the adopt preview.
+      const running = new Set(this.roleOrder.filter((role) => roleState(record, role).desired === 'running' && processMatches(roleState(record, role).process, inspected.processSnapshot)));
+      for (const item of ticket.unmanaged) {
+        const port = this.adoptionPort(record, item.role, item.port, running);
+        if (port !== item.port) item.movesTo = port;
+      }
       return {
         schemaVersion: '1',
         generatedAt: nowIso(),
         stateDir: this.stateDir,
         runtimeLog: runtimeLogPath(this.stateDir),
-        ticket: await this.annotateSourceChange(this.serializeRecord(record, {
-          includeMetadata: true,
-          factory: (await this.factory.readAll([record]))[0],
-          unmanaged,
-          processSnapshot: inspected.processSnapshot,
-          observation: inspectionSummary(inspected),
-        })),
+        ticket,
       };
     });
   }
@@ -2918,7 +2945,7 @@ export class RuntimeManager {
       return { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(this.stateDir), ...snapshot };
     }
     const { record } = await this.ticketRecord(input, { allowArchived: true, persistChanges: false });
-    role = canonicalRole(role);
+    role = role ? this.resolveService(role) : this.roleOrder[0];
     const file = record.logs?.[role] || logPath(this.stateDir, record, role);
     const snapshot = await readTail(file, maxBytes);
     return { schemaVersion: '1', ticket: record.id, role, path: file, ...snapshot };

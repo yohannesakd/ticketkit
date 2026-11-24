@@ -303,7 +303,8 @@ test('assigns each service a port from its own range and refuses a port for a se
       assert.ok(started.ports[role] >= ranges[role].min && started.ports[role] <= ranges[role].max, `${role} port ${started.ports[role]}`);
     }
     assert.notEqual(started.ports.api, 6340);
-    await assert.rejects(manager.startTicket('FIXTURE', { ports: { worker: 7000 }, timeoutMs: 500 }), { code: 'missing-worktree' });
+    // worker is not a configured service.
+    await assert.rejects(manager.startTicket('FIXTURE', { ports: { worker: 7000 }, timeoutMs: 500 }), { code: 'invalid-role' });
     await manager.stopTicket('FIXTURE');
   } finally {
     blocker.close();
@@ -517,6 +518,8 @@ test('adoption keeps the recorded port of a service it does not adopt', async ()
   const port = await allocatePort({ preferred: 7350, min: 7350, max: 7399 });
   await spawnExternalFixture(path.join(worktree, 'tools'), 'tool', port);
   await waitForFixture(`http://127.0.0.1:${port}/`).catch(() => {});
+  // No running service reads the tool port, so the preview shows no move.
+  assert.deepEqual((await manager.show('FIXTURE')).ticket.unmanaged.map((item) => [item.role, item.port, item.movesTo]), [['tool', port, undefined]]);
   const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
   // The API reads the frontend port, so a new frontend port would restart it.
   assert.equal(adopted.ports.frontend, started.ports.frontend);
@@ -533,6 +536,8 @@ test('adoption moves an external API that a running service reads to the port th
   const port = await allocatePort({ preferred: 5870, min: 5870, max: 5899, reserved: new Set([started.ports.api]) });
   await spawnExternalFixture(path.join(worktree, 'backend'), 'api', port);
   await waitForFixture(`http://127.0.0.1:${port}/api/configuration-settings`, { jsonArray: true });
+  // show previews the port that adoption then uses.
+  assert.equal((await manager.show('FIXTURE')).ticket.unmanaged.find((item) => item.role === 'api').movesTo, started.ports.api);
   const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
   assert.equal(adopted.ports.api, started.ports.api);
   assert.equal(adopted.roles.api.state, 'ready');
@@ -1727,6 +1732,41 @@ test('reports a source change for each rebuild service from its own repository',
   assert.equal(manager.state.tickets.FIXTURE.roles.frontend.process.sourceHead, undefined);
   const heads = (await manager.doctor('FIXTURE')).checks.filter((check) => check.name.endsWith(' HEAD'));
   assert.deepEqual(heads.map((check) => [check.name, check.ok]), [['api runs the current backend HEAD', true], ['tool runs the current tools HEAD', false]]);
+});
+
+test('CLI reports every configured service and takes a port option for each name or alias', async () => {
+  const { root, stateDir } = await makeFixture({ createManager: false, extraRepos: ['tools'], services: [...RUNTIME_SERVICES, FIXTURE_TOOL] });
+  const run = async (...args) => {
+    try {
+      return { code: 0, json: JSON.parse((await execFileAsync(process.execPath, [cli, ...args, '--state-dir', stateDir, '--config', configOf(root), '--json'], { cwd: path.dirname(cli), timeout: 30_000, maxBuffer: 256 * 1024 })).stdout) };
+    } catch (error) {
+      return { code: error.code, json: JSON.parse(error.stdout) };
+    }
+  };
+  const toolPort = await allocatePort({ preferred: 7380, min: 7380, max: 7399 });
+  const frontendPort = await allocatePort({ preferred: 4380, min: 4380, max: 4399 });
+  const started = await run('start', 'FIXTURE', '--tool-port', String(toolPort), '--fe-port', String(frontendPort), '--timeout', '10');
+  assert.equal(started.code, 0);
+  assert.equal(started.json.ready, true);
+  assert.deepEqual(Object.keys(started.json.roles), ['api', 'frontend', 'tool']);
+  assert.equal(started.json.ports.tool, toolPort);
+  assert.equal(started.json.ports.frontend, frontendPort);
+
+  // logs without a service reads the first service in start order.
+  assert.equal((await run('logs', 'FIXTURE')).json.role, 'api');
+
+  // A stopped third service makes the ticket not ready.
+  assert.equal((await run('stop', 'FIXTURE', 'tool')).code, 0);
+  const status = await run('status', 'FIXTURE');
+  assert.equal(status.json.tickets[0].roles.tool.state, 'stopped');
+  assert.equal(status.json.tickets[0].ready, false);
+
+  const unknown = await run('start', 'FIXTURE', '--nope-port', '7000');
+  // A mistyped service name stays a usage error.
+  assert.equal(unknown.code, 2);
+  assert.equal(unknown.json.error.code, 'invalid-role');
+  const twice = await run('start', 'FIXTURE', '--fe-port', '4390', '--frontend-port', '4391');
+  assert.equal(twice.json.error.code, 'invalid-port');
 });
 
 test('doctor checks each service repository and command, and the prepare commands of the ticket repositories', async () => {

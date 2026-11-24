@@ -164,23 +164,6 @@ export class RuntimeError extends Error {
   }
 }
 
-export function roleNames(role = null) {
-  if (!role) return ['api', 'frontend'];
-  if (role === 'fe') return ['frontend'];
-  if (!['api', 'frontend'].includes(role)) {
-    throw new RuntimeError('invalid-role', 'Role must be api, frontend, or fe', { role });
-  }
-  return [role];
-}
-
-export function canonicalRole(role) {
-  if (role === 'fe') return 'frontend';
-  if (!['api', 'frontend'].includes(role)) {
-    throw new RuntimeError('invalid-role', 'Role must be api, frontend, or fe', { role });
-  }
-  return role;
-}
-
 export function formatUrl(port) {
   return `http://localhost:${port}`;
 }
