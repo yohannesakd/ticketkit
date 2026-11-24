@@ -161,6 +161,8 @@ afterEach(async () => {
   for (const item of managers.splice(0)) {
     await stopManager(item.manager);
     survivors.push(...await stopFixtureDaemon(item.stateDir));
+    // Services outlive their daemon, so stop what a CLI test started through it.
+    if (!item.manager) await stopManager(await new RuntimeManager({ stateDir: item.stateDir, workspace: workspaceOf(item.root) }).init().catch(() => null));
     await fs.rm(item.root, { recursive: true, force: true });
     await fs.rm(fixtureTempBase(item.root), { recursive: true, force: true });
   }
