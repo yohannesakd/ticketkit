@@ -107,19 +107,13 @@ function commandPort(command) {
   return match ? Number(match[1]) : null;
 }
 
-function primaryListenerPort(role, info, addresses) {
+// The port an external service serves on. A dev server can also hold a reload
+// port, often a higher one, so take the lowest port in the service's range, in
+// any listener order. Fall back to a --port or -p port in its command.
+function listenerPort({ min, max }, command, addresses) {
   const ports = listenerPorts(addresses);
-  const inRoleRange = (port) => role === 'frontend'
-    ? port >= 3000 && port < 4000
-    : port >= 4000 && port <= 65535;
-  // A Nuxt process commonly owns both its application port and an HMR port.
-  // Prefer the application range even when lsof reports the HMR listener
-  // first. Fall back to an explicit command port when addresses are absent.
-  return ports.find(inRoleRange)
-    || ports[0]
-    || [commandPort(info?.command)].find((port) => Number.isInteger(port) && inRoleRange(port))
-    || commandPort(info?.command)
-    || null;
+  const inRange = ports.filter((port) => port >= min && port <= max);
+  return (inRange.length ? Math.min(...inRange) : ports[0]) || commandPort(command) || null;
 }
 
 function canonicalPath(value) {
@@ -391,7 +385,9 @@ export class RuntimeManager {
   }
 
   selectRoles(role) {
-    return role ? roleNames(role).filter((name) => this.roleOrder.includes(name)) : this.roleOrder;
+    if (!role) return this.roleOrder;
+    if (this.roleOrder.includes(role)) return [role];
+    return roleNames(role).filter((name) => this.roleOrder.includes(name));
   }
 
   startupDeadline(role) {
@@ -2107,65 +2103,55 @@ export class RuntimeManager {
         const group = await this.captureExternalGroup(record, item);
         const existingGroup = groups.get(group.pgid);
         if (existingGroup && existingGroup.role !== item.role) {
-          throw new RuntimeError('adoption-ambiguous', `External API and frontend processes share process group ${group.pgid}`, { processes: unmanaged.map(publicUnmanaged), pgid: group.pgid });
+          throw new RuntimeError('adoption-ambiguous', `External ${existingGroup.role} and ${item.role} processes share process group ${group.pgid}`, { processes: unmanaged.map(publicUnmanaged), pgid: group.pgid });
         }
         byRole.set(item.role, item);
         groups.set(group.pgid, { role: item.role, group });
       }
-      const externalRoles = new Set([...groups.values()].map(({ role }) => role));
-      const managedApiState = roleState(record, 'api');
-      const managedApi = Boolean(
-        this.roleRoot(record, 'api')
-        && managedApiState.desired === 'running'
-        && await processMatchesAsync(managedApiState.process),
-      );
-      if (this.roleRoot(record, 'frontend') && byRole.has('frontend') && !byRole.has('api') && !managedApi) {
-        throw new RuntimeError('adoption-incomplete', `Cannot adopt the frontend for ${record.id} without its external API`, { processes: unmanaged.map(publicUnmanaged) });
+      // Managed services that are running stay; adoption replaces only the external ones.
+      const running = new Set();
+      for (const role of this.roleOrder) {
+        const state = roleState(record, role);
+        if (!byRole.has(role) && state.desired === 'running' && await processMatchesAsync(state.process)) running.add(role);
       }
-      // An external API that is already serving from this ticket's worktree
-      // has a usable build output. Preserve that fact so adoption does not
-      // pay for a second build before handing the process to the manager.
-      if (byRole.has('api')) {
-        managedApiState.launchMode = 'warm';
+      for (const role of byRole.keys()) {
+        const missing = this.service(role).after.find((name) => !byRole.has(name) && !running.has(name));
+        if (missing) throw new RuntimeError('adoption-incomplete', `Cannot adopt the ${role} for ${record.id} without its external ${missing}`, { processes: unmanaged.map(publicUnmanaged) });
       }
 
+      // An external service keeps its port. One that a running service reads
+      // moves to the port that service started with, so the reader keeps running.
+      const ports = { ...record.ports };
+      const moves = [];
+      for (const [role, item] of byRole) {
+        const read = this.portReaders([role]).some((reader) => running.has(reader));
+        ports[role] = read ? record.ports?.[role] || this.service(role).port.preferred : item.port;
+        if (ports[role] !== item.port) moves.push(role);
+      }
+      // Every refusal comes before the first external group is signalled.
       const reserved = this.reservedPorts(record.id);
-      const apiPort = byRole.get('api')?.port || (managedApi ? record.ports?.api : null);
-      const externalFrontendPort = byRole.get('frontend')?.port || null;
-      const expectedFrontendPort = Number(record.ports?.frontend || 3000);
-      const frontendPort = managedApi && externalFrontendPort && externalFrontendPort !== expectedFrontendPort
-        ? expectedFrontendPort
-        : externalFrontendPort;
-      const frontendWillRelocate = Boolean(externalFrontendPort && frontendPort !== externalFrontendPort);
-      for (const [role, port] of [['api', apiPort], ['frontend', frontendPort]]) {
-        if (port && reserved.has(port)) throw new RuntimeError('port-assigned', `${role} port ${port} is assigned to another ticket`, { ticket: record.id, role, port });
+      const owner = new Map();
+      for (const role of this.roleOrder) {
+        const port = ports[role];
+        if (!port) continue;
+        if (reserved.has(port)) throw new RuntimeError('port-assigned', `${role} port ${port} is assigned to another ticket`, { ticket: record.id, role, port });
+        if (owner.has(port)) throw new RuntimeError('ports-must-differ', `${owner.get(port)} and ${role} for ${record.id} use the same port ${port}`, { ticket: record.id, port, roles: [owner.get(port), role] });
+        owner.set(port, role);
       }
-      if (apiPort && frontendPort && apiPort === frontendPort) {
-        throw new RuntimeError('ports-must-differ', `API and frontend for ${record.id} use the same external port ${apiPort}`, { ticket: record.id, apiPort, frontendPort });
-      }
-      if (frontendWillRelocate) {
-        const frontendGroup = [...groups.values()].find(({ role }) => role === 'frontend')?.group;
-        const allowedOwners = new Set((frontendGroup?.members || []).map((member) => Number(member.pid)).filter((pid) => Number.isInteger(pid)));
-        const inspection = await inspectPortOwners(frontendPort);
-        if (!inspection.available) {
-          if (!await isPortFree(frontendPort)) {
-            throw new RuntimeError('adoption-port-busy', `The configured frontend port ${frontendPort} for ${record.id} is occupied`, { ticket: record.id, role: 'frontend', port: frontendPort, owners: [] });
-          }
-        } else {
-          const unexpectedOwners = inspection.owners.filter((pid) => !allowedOwners.has(pid));
-          if (unexpectedOwners.length) {
-            throw new RuntimeError('adoption-port-busy', `The configured frontend port ${frontendPort} for ${record.id} is occupied`, { ticket: record.id, role: 'frontend', port: frontendPort, owners: unexpectedOwners });
-          }
+      for (const role of moves) {
+        const group = [...groups.values()].find((value) => value.role === role).group;
+        const allowedOwners = new Set((group.members || []).map((member) => Number(member.pid)).filter((pid) => Number.isInteger(pid)));
+        const port = ports[role];
+        const inspection = await inspectPortOwners(port);
+        const unexpectedOwners = inspection.available ? inspection.owners.filter((pid) => !allowedOwners.has(pid)) : [];
+        if ((!inspection.available && !await isPortFree(port)) || unexpectedOwners.length) {
+          throw new RuntimeError('adoption-port-busy', `The configured ${role} port ${port} for ${record.id} is occupied`, { ticket: record.id, role, port, owners: unexpectedOwners });
         }
-        await this.writeLog('info', 'adoption.frontend.relocate', {
-          ticket: record.id,
-          fromPort: externalFrontendPort,
-          toPort: frontendPort,
-          apiPort,
-        });
+        await this.writeLog('info', 'adoption.relocate', { ticket: record.id, role, fromPort: byRole.get(role).port, toPort: port });
       }
 
-      for (const { group } of [...groups.values()].sort((a, b) => a.role === 'frontend' ? -1 : b.role === 'frontend' ? 1 : 0)) {
+      const order = (role) => this.roleOrder.indexOf(role);
+      for (const { group } of [...groups.values()].sort((a, b) => order(b.role) - order(a.role))) {
         await signalOwnedGroupAsync(group, 'SIGTERM');
         await this.writeLog('info', 'adoption.external-group.stop-requested', { ticket: record.id, groupId: group.pgid, signal: 'SIGTERM' });
         if (!await waitForGroupExitAsync(group, this.config.stopGraceMs)) {
@@ -2179,40 +2165,30 @@ export class RuntimeManager {
         }
         await this.writeLog('info', 'adoption.external-group.stopped', { ticket: record.id, groupId: group.pgid });
       }
-      const managedApiMembers = managedApi
-        ? await processGroupPidsAsync(managedApiState.process?.group?.pgid || managedApiState.process?.pid)
-        : [];
-      if (managedApi && managedApiMembers === null) {
-        throw new RuntimeError('process-ownership-uncertain', `Could not verify the manager-owned API process group for ${record.id}`, { ticket: record.id });
-      }
-      for (const [role, port] of [['api', apiPort], ['frontend', frontendPort]]) {
-        const externalPort = role === 'frontend' ? externalFrontendPort : byRole.get(role)?.port || null;
-        if (externalPort && externalRoles.has(role) && !await this.waitForPortFree(externalPort, { stableMs: this.config.latePortReleaseStableMs })) {
+      for (const role of this.roleOrder.filter((value) => byRole.has(value) || running.has(value))) {
+        const externalPort = byRole.get(role)?.port || null;
+        if (externalPort && !await this.waitForPortFree(externalPort, { stableMs: this.config.latePortReleaseStableMs })) {
           throw new RuntimeError('adoption-port-busy', `${role} port ${externalPort} did not remain free after stopping the external service`, { ticket: record.id, role, port: externalPort, owners: [] });
         }
-        if (port) {
-          const inspection = await inspectPortOwners(port);
-          const allowedOwners = role === 'api' && managedApi
-            ? new Set(managedApiMembers)
-            : new Set();
-          if (!inspection.available && !allowedOwners.size && !await isPortFree(port)) throw new RuntimeError('adoption-port-busy', `${role} port ${port} is still occupied after stopping the external service`, { ticket: record.id, role, port, owners: [] });
-          const owners = inspection.owners;
-          const unexpectedOwners = owners.filter((pid) => !allowedOwners.has(pid));
-          if (unexpectedOwners.length) throw new RuntimeError('adoption-port-busy', `${role} port ${port} is still occupied after stopping the external service`, { ticket: record.id, role, port, owners: unexpectedOwners });
-        }
+        const port = ports[role];
+        if (!port) continue;
+        const members = running.has(role) ? await processGroupPidsAsync(roleState(record, role).process?.group?.pgid || roleState(record, role).process?.pid) : [];
+        if (members === null) throw new RuntimeError('process-ownership-uncertain', `Could not verify the manager-owned ${role} process group for ${record.id}`, { ticket: record.id, role });
+        const allowedOwners = new Set(members);
+        const inspection = await inspectPortOwners(port);
+        if (!inspection.available && !allowedOwners.size && !await isPortFree(port)) throw new RuntimeError('adoption-port-busy', `${role} port ${port} is still occupied after stopping the external service`, { ticket: record.id, role, port, owners: [] });
+        const unexpectedOwners = inspection.owners.filter((pid) => !allowedOwners.has(pid));
+        if (unexpectedOwners.length) throw new RuntimeError('adoption-port-busy', `${role} port ${port} is still occupied after stopping the external service`, { ticket: record.id, role, port, owners: unexpectedOwners });
       }
 
-      setPorts(record, this.roleOrder, { api: apiPort, frontend: frontendPort });
+      setPorts(record, this.roleOrder, ports);
       record.unmanaged = [];
       this.invalidateObservation();
       await this.persist();
-      return { ticket: record.id, apiPort, frontendPort };
+      return { ticket: record.id, ports: Object.fromEntries([...byRole.keys()].map((role) => [role, ports[role]])) };
       });
-      await this.writeLog('info', 'ticket.adopt.handoff-complete', { requestId, ticket: handoff.ticket, apiPort: handoff.apiPort, frontendPort: handoff.frontendPort });
-      return this.startTicket(input, {
-        ports: { api: handoff.apiPort || null, frontend: handoff.frontendPort || null },
-        timeoutMs,
-      });
+      await this.writeLog('info', 'ticket.adopt.handoff-complete', { requestId, ticket: handoff.ticket, ports: handoff.ports });
+      return this.startTicket(input, { ports: handoff.ports, timeoutMs });
     });
   }
 
@@ -2747,7 +2723,7 @@ export class RuntimeManager {
             role,
             cwd,
             addresses,
-            port: primaryListenerPort(role, info, addresses),
+            port: listenerPort(this.service(role).port, info.command, addresses),
             groupId,
             startedAt: info.startedAt,
             command: info.command,
@@ -2762,7 +2738,7 @@ export class RuntimeManager {
             byGroup.set(key, candidate);
           } else {
             existing.addresses = [...new Set([...(existing.addresses || []), ...(addresses || [])])];
-            existing.port = primaryListenerPort(role, { command: existing.command }, existing.addresses);
+            existing.port = listenerPort(this.service(role).port, existing.command, existing.addresses);
           }
         }
       }

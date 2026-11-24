@@ -39,12 +39,13 @@ const RUNTIME_SERVICES = [
   { ...FIXTURE_FRONTEND, port: { ...FIXTURE_FRONTEND.port, preferred: 4200 } },
 ];
 // A third service in the backend repository that starts after the API and reads no other port.
+const FIXTURE_TOOL = { name: 'tool', repo: 'tools', after: ['api'], run: [process.execPath, fixture, 'tool'], ready: { status: 'below-500' }, port: { preferred: 7300, min: 7300, max: 7399 }, env: { PORT: '{port}', API_URL: '{url:api}' } };
 const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [process.execPath, fixture, 'worker'], ready: { status: 'below-500' }, port: { preferred: 7200, min: 7200, max: 7299 }, env: { PORT: '{port}' } };
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES } = {}) {
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [] } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
-  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services });
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.' })) });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -55,6 +56,10 @@ async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true
   }
   const repos = [{ name: 'backend', target: 'backend' }];
   if (includeFrontend) repos.push({ name: 'frontend', target: 'frontend' });
+  for (const name of extraRepos) {
+    await fs.mkdir(path.join(worktree, name), { recursive: true });
+    repos.push({ name, target: name });
+  }
   await fs.writeFile(path.join(worktree, '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'FIXTURE', title: 'Fixture', folder: worktree, repos }));
   const stateDir = path.join(root, 'state');
   if (!createManager) {
@@ -366,7 +371,9 @@ test('keeps an intentional secondary listener as a warning without demoting the 
 });
 
 test('adopts verified external API and frontend groups onto their existing ports', async () => {
-  const { manager, worktree } = await makeFixture();
+  const { manager, root, worktree } = await makeFixture();
+  const envFile = path.join(root, 'fixture-env.json');
+  manager.config.extraEnv.FIXTURE_ENV_FILE = envFile;
   const apiPort = await allocatePort({ preferred: 5800, min: 5800, max: 5899 });
   const frontendPort = await allocatePort({ preferred: 3800, min: 3800, max: 3899, reserved: new Set([apiPort]) });
   const apiExternal = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', apiPort);
@@ -390,6 +397,8 @@ test('adopts verified external API and frontend groups onto their existing ports
   assert.deepEqual(processGroupPids(processGroupId(apiExternal.pid) || apiExternal.pid), []);
   assert.deepEqual(processGroupPids(processGroupId(frontendExternal.pid) || frontendExternal.pid), []);
   assert.deepEqual(adopted.unmanaged, []);
+  // The external API already built its worktree, so the managed API starts warm.
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).BUILD_MODE, 'warm');
 
   await manager.stopTicket('FIXTURE');
 });
@@ -469,6 +478,61 @@ test('does not stop a reviewed frontend when its canonical port is occupied', as
     await new Promise((resolve) => blocker.close(resolve));
     await manager.stopTicket('FIXTURE');
   }
+});
+
+test('refuses to adopt a service without the service in its after list', async () => {
+  const { manager, worktree } = await makeFixture();
+  const port = await allocatePort({ preferred: 3950, min: 3950, max: 3999 });
+  const external = await spawnExternalFixture(path.join(worktree, 'frontend'), 'frontend', port);
+  await waitForFixture(`http://127.0.0.1:${port}/`);
+  await assert.rejects(manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 }), (error) => {
+    assert.equal(error.code, 'adoption-incomplete');
+    return true;
+  });
+  assert.ok(processInfo(external.pid), 'the external group must remain available');
+});
+
+test('refuses to adopt a process that two services in one worktree could own', async () => {
+  const { manager, worktree } = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, FIXTURE_WORKER] });
+  const port = await allocatePort({ preferred: 5860, min: 5860, max: 5899 });
+  const external = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', port);
+  await waitForFixture(`http://127.0.0.1:${port}/api/configuration-settings`, { jsonArray: true });
+  await assert.rejects(manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 }), (error) => {
+    assert.equal(error.code, 'adoption-ambiguous');
+    return true;
+  });
+  assert.ok(processInfo(external.pid), 'the external group must remain available');
+});
+
+test('adoption keeps the recorded port of a service it does not adopt', async () => {
+  const { manager, worktree } = await makeFixture({ extraRepos: ['tools'], services: [...RUNTIME_SERVICES, FIXTURE_TOOL] });
+  const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  await manager.stopTicket('FIXTURE', 'frontend');
+  await manager.stopTicket('FIXTURE', 'tool');
+  const port = await allocatePort({ preferred: 7350, min: 7350, max: 7399 });
+  await spawnExternalFixture(path.join(worktree, 'tools'), 'tool', port);
+  await waitForFixture(`http://127.0.0.1:${port}/`).catch(() => {});
+  const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
+  // The API reads the frontend port, so a new frontend port would restart it.
+  assert.equal(adopted.ports.frontend, started.ports.frontend);
+  assert.equal(adopted.roles.api.process.pid, started.roles.api.process.pid);
+  assert.equal(adopted.ports.tool, port);
+  assert.equal(adopted.roles.tool.state, 'ready');
+  await manager.stopTicket('FIXTURE');
+});
+
+test('adoption moves an external API that a running service reads to the port that service started with', async () => {
+  const { manager, worktree } = await makeFixture({ includeFrontend: false, extraRepos: ['tools'], services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, RUNTIME_SERVICES[1], FIXTURE_TOOL] });
+  const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  await manager.stopTicket('FIXTURE', 'api');
+  const port = await allocatePort({ preferred: 5870, min: 5870, max: 5899, reserved: new Set([started.ports.api]) });
+  await spawnExternalFixture(path.join(worktree, 'backend'), 'api', port);
+  await waitForFixture(`http://127.0.0.1:${port}/api/configuration-settings`, { jsonArray: true });
+  const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
+  assert.equal(adopted.ports.api, started.ports.api);
+  assert.equal(adopted.roles.api.state, 'ready');
+  assert.equal(adopted.roles.tool.process.pid, started.roles.tool.process.pid);
+  await manager.stopTicket('FIXTURE');
 });
 
 test('reports a loopback port conflict without signalling its owner', async () => {
@@ -1036,6 +1100,11 @@ test('merges HMR listeners from one external process group into one adoption can
   assert.equal(unmanaged[0].groupId, 90100);
   assert.equal(unmanaged[0].port, 3006);
   assert.deepEqual(unmanaged[0].addresses, ['127.0.0.1:24679', '*:3006']);
+  const reversed = await manager.findUnmanaged(manager.state.tickets.FIXTURE, [
+    { pid: 90102, groupId: 90100, addresses: ['*:3006'], info: processSnapshot.get(90102), cwd: frontendRoot },
+    { pid: 90101, groupId: 90100, addresses: ['127.0.0.1:24679'], info: processSnapshot.get(90101), cwd: frontendRoot },
+  ], processSnapshot);
+  assert.equal(reversed[0].port, 3006);
 });
 
 test('previews and prunes missing worktree runtime records', async () => {
