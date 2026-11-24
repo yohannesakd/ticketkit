@@ -112,10 +112,23 @@ function canonicalPath(value) {
   try { return fsSync.realpathSync(value); } catch { return path.resolve(value); }
 }
 
+// Both paths are canonical.
+function containsPath(root, candidate) {
+  return Boolean(root && candidate && (candidate === root || candidate.startsWith(`${root}${path.sep}`)));
+}
+
 function isInside(root, candidate) {
-  const resolvedRoot = canonicalPath(root);
-  const resolvedCandidate = canonicalPath(candidate);
-  return Boolean(resolvedRoot && resolvedCandidate && (resolvedCandidate === resolvedRoot || resolvedCandidate.startsWith(`${resolvedRoot}${path.sep}`)));
+  return containsPath(canonicalPath(root), canonicalPath(candidate));
+}
+
+// Canonical listener folders per observation. Status matches every listener against every
+// ticket, so each folder resolves once per observation, not once per ticket and service.
+const observedCanonicalPaths = new WeakMap();
+function observedCanonicalPath(observation, value) {
+  let paths = observedCanonicalPaths.get(observation);
+  if (!paths) observedCanonicalPaths.set(observation, paths = new Map());
+  if (!paths.has(value)) paths.set(value, canonicalPath(value));
+  return paths.get(value);
 }
 
 function lsofExecutable() {
@@ -2727,11 +2740,13 @@ export class RuntimeManager {
     if (inspected?.indeterminate || !(processSnapshot instanceof Map)) return { services: [], indeterminate: true };
     const managed = new Set(this.roleOrder.flatMap((role) => processGroupPids(roleState(record, role).process?.group?.pgid || roleState(record, role).process?.pid, processSnapshot)));
     const byGroup = new Map();
+    const roots = this.roleOrder.map((name) => [name, canonicalPath(this.roleRoot(record, name))]);
     for (const listener of listeners) {
       if (managed.has(listener.pid)) continue;
       const { pid, addresses, info, cwd, groupId } = listener;
-      for (const [role, worktree] of this.roleOrder.map((name) => [name, this.roleRoot(record, name)])) {
-        if (worktree && cwd && isInside(worktree, cwd)) {
+      const canonicalCwd = cwd ? observedCanonicalPath(inspected, cwd) : null;
+      for (const [role, worktree] of roots) {
+        if (containsPath(worktree, canonicalCwd)) {
           const candidate = {
             pid,
             role,

@@ -16,6 +16,22 @@ let controlRoot =
   path.resolve(__dirname, "../../runtime/ui")
 const rows = []
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// Intended label changes since the control. The deploy label comes from the deploy module,
+// and the copy action names the service by its label.
+const INTENDED_LABELS = new Map([
+  ["Deploy to Preview", "Deploy to Cloud Run"],
+  ["Copy Frontend URL", "Copy frontend URL"],
+])
+const asControl = (value) =>
+  typeof value === "string"
+    ? (INTENDED_LABELS.get(value) ?? value)
+    : Array.isArray(value)
+      ? value.map(asControl)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([key, item]) => [key, asControl(item)])
+          )
+        : value
 
 ;(async () => {
   await fs.mkdir(out, { recursive: true })
@@ -221,7 +237,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     const control = await session("control", matrix),
       candidate = await session("candidate", matrix)
     assert.deepEqual(
-      candidate,
+      asControl(candidate),
       control,
       "Ordered action IDs, labels, disabled states, and main actions"
     )
@@ -688,15 +704,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
               code: "sync-staging-conflict",
               message: "The fixture merge failed.",
               details: {
-                sync: {
-                  roles: [
-                    {
-                      role: "api",
-                      status: "conflict",
-                      conflictFiles: ["one.ts", "two.ts"],
+                // Intended: the candidate reports sync by repository.
+                sync: page.candidate
+                  ? {
+                      repos: [
+                        {
+                          repo: "api",
+                          status: "conflict",
+                          conflictFiles: ["one.ts", "two.ts"],
+                        },
+                      ],
+                    }
+                  : {
+                      roles: [
+                        {
+                          role: "api",
+                          status: "conflict",
+                          conflictFiles: ["one.ts", "two.ts"],
+                        },
+                      ],
                     },
-                  ],
-                },
               },
             },
           }),

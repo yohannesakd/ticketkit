@@ -244,6 +244,29 @@ test('starts services in the order their after lists give, not config order', as
   await manager.stopTicket('FIXTURE');
 });
 
+for (const [label, options] of [
+  ['one service', { includeFrontend: false, services: [{ ...FIXTURE_WORKER, after: [] }] }],
+  ['three services', { extraRepos: ['tools'], services: [...RUNTIME_SERVICES, FIXTURE_TOOL] }],
+]) {
+  test(`starts, probes, restarts, and stops a ticket with ${label}`, async () => {
+    const { manager } = await makeFixture(options);
+    const names = options.services.map((service) => service.name);
+    const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+    assert.deepEqual(Object.keys(started.roles), names);
+    assert.deepEqual(names.map((name) => started.roles[name].state), names.map(() => 'ready'));
+    for (const name of names) {
+      const response = await fetch(started.urls[name]);
+      assert.ok(response.status < 500, `${name} answers`);
+    }
+    const restarted = await manager.restartTicket('FIXTURE', null, { timeoutMs: 5_000 });
+    assert.deepEqual(names.map((name) => restarted.roles[name].state), names.map(() => 'ready'));
+    for (const name of names) assert.notEqual(restarted.roles[name].process.pid, started.roles[name].process.pid, `${name} restarted`);
+    const stopped = await manager.stopTicket('FIXTURE');
+    assert.deepEqual(names.map((name) => stopped.roles[name].state), names.map(() => 'stopped'));
+    for (const name of names) await assert.rejects(fetch(restarted.urls[name]), `${name} port is closed`);
+  });
+}
+
 test('a port change restarts that service and the services that read its port, and no others', async () => {
   const { manager, root } = await makeFixture({ services: [{ ...RUNTIME_SERVICES[0], env: { ...FIXTURE_API.env, FIXTURE_ECHO: '{url:frontend}' } }, RUNTIME_SERVICES[1], FIXTURE_WORKER] });
   const envFile = path.join(root, 'fixture-env.json');
