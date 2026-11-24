@@ -1,1 +1,1 @@
-5. Check the ticket's state in its tracker. Tracker state is evidence, not cleanup approval.
+5. Run `{{cli}} cleanup TICKET --json`. It reads only the workspace and its worktrees. `ready` means the workspace is clean and every branch is merged or unchanged, with at least one merged. `no-work` and `blocked` list why the workspace stays. The verdict is evidence, not cleanup approval.

@@ -1294,6 +1294,22 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
   await sleep(250);
 });
 
+test('CLI cleanup --yes leaves a workspace it cannot verify in place', async () => {
+  const { root, stateDir, worktree } = await makeFixture({ createManager: false });
+  const { stdout } = await execFileAsync(process.execPath, [cli, 'cleanup', '--yes', '--state-dir', stateDir, '--config', configOf(root), '--json'], {
+    cwd: path.dirname(cli), env: process.env, timeout: 30_000, maxBuffer: 128 * 1024,
+  });
+  const [row] = JSON.parse(stdout).workspaces;
+  assert.equal(row.ticket, 'FIXTURE');
+  assert.equal(row.verdict, 'blocked');
+  assert.ok(row.reasons.length);
+  assert.equal(row.closed, undefined);
+  await fs.access(worktree);
+  const daemon = JSON.parse(await fs.readFile(path.join(stateDir, 'daemon.json'), 'utf8'));
+  process.kill(daemon.pid, 'SIGTERM');
+  await sleep(250);
+});
+
 test('CLI rejects unknown options with a usage exit code', async () => {
   const { root, stateDir } = await makeFixture({ createManager: false });
   const env = { ...process.env };

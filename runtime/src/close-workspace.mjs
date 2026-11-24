@@ -15,7 +15,7 @@ const STOP_WAIT_MS = 20_000;
 const STOP_POLL_MS = 1_000;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const PROCESS_BLOCKER = 'ticket-owned processes still have a working directory inside the workspace';
-const SAFE_STATUSES = new Set(['merged', 'no-changes']);
+export const SAFE_STATUSES = new Set(['merged', 'no-changes']);
 
 const closing = new Set();
 

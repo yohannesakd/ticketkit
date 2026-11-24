@@ -17,7 +17,7 @@ Inspect the worker's delivery evidence. Prepare the exact next closure action or
 {{scripts}}/archive-ticket-workspace.sh --dry-run {{workspace_root}}/<ticket>
 ```
 
-After explicit cleanup approval for this ticket, run `{{cli}} close TICKET --yes`. It repeats the preview, stops the ticket services and runs the script with `--confirm-delete`. The script verifies the archive, combined size and Git bundle before removal. It removes each registered application worktree, prunes its registration and removes the live ticket root. It archives and removes the matching bootstrap manifest. Then `{{cli}} close` deletes each local application branch that is merged or unchanged and still at the previewed commit, and removes the ticket's runtime logs. Use the script directly only when the runtime is unavailable; it deletes no branches.
+After explicit cleanup approval for this ticket, run `{{cli}} close TICKET --yes`. It repeats the preview, stops the ticket services and runs the script with `--confirm-delete`. The script verifies the archive, combined size and Git bundle before removal. It removes each registered application worktree, prunes its registration and removes the live ticket root. It archives and removes the matching bootstrap manifest. Then `{{cli}} close` deletes each local application branch that is merged or unchanged and still at the previewed commit, and removes the ticket's runtime logs. Use the script directly only when the runtime is unavailable; it deletes no branches. `{{cli}} cleanup --yes` closes every `ready` workspace the same way; run it only with explicit approval to close all of them.
 
 ## After deletion
 

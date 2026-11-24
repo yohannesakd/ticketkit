@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { closeReady, reviewWorkspaces } from '../src/cleanup.mjs';
 import { closeWorkspace, previewClose } from '../src/close-workspace.mjs';
 import { writeWorkspace } from './workspace-fixture.mjs';
 
@@ -21,7 +22,7 @@ function ticket() {
 
 // Fake commands. `holders` are processes whose working directory is inside the
 // ticket folder: [pid, pgid, command].
-function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}) {
+function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [], dryRunError = null } = {}) {
   const calls = [];
   const state = { holders: [...holders] };
   const exec = async (file, args) => {
@@ -30,6 +31,7 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}
       return { stdout: state.holders.map(([pid, pgid, command]) => `${pid} ${pgid} /usr/bin/${command}`).join('\n') };
     }
     if (args.includes('--dry-run')) {
+      if (dryRunError) throw Object.assign(new Error('exit 1'), { stderr: dryRunError });
       if (state.holders.length) {
         const error = new Error('exit 1');
         error.stderr = `${PROCESS_MESSAGE}\n${state.holders.map(([pid]) => `${pid}\t${ROOT}/frontend`).join('\n')}`;
@@ -128,4 +130,57 @@ test('close runs the archive script with the daemon config from any working fold
   // The script found the workspace and reached its own ticket checks.
   assert.match(preview.blockers.join('\n'), /missing .ticket-workspace.json/);
   assert.equal(preview.archiveDir, path.join(workspace.root, 'archive'));
+});
+
+// Cleanup reviews each workspace with the real close preview and fake commands.
+async function review(options) {
+  const h = harness(options);
+  const result = await reviewWorkspaces({ tickets: [ticket()], workspace: WORKSPACE, preview: (input) => previewClose({ ...input, ...h }) });
+  return result.workspaces[0];
+}
+
+test('cleanup is ready only for merged work in a clean workspace', async () => {
+  assert.equal((await review({ pulls: MERGED })).verdict, 'ready');
+
+  // Just provisioned: no commits beyond the base.
+  const fresh = await review({ ahead: '0' });
+  assert.equal(fresh.verdict, 'no-work');
+
+  // Local commits that no pull request merged.
+  const local = await review({ ahead: '2' });
+  assert.equal(local.verdict, 'blocked');
+  assert.match(local.reasons.join('\n'), /backend dev\/t-1-be: 2 unmerged commit/);
+
+  // The archive dry run refuses uncommitted changes.
+  const dirty = await review({ pulls: MERGED, dryRunError: 'archive-ticket-workspace: backend has uncommitted changes' });
+  assert.equal(dirty.verdict, 'blocked');
+  assert.match(dirty.reasons.join('\n'), /uncommitted changes/);
+});
+
+test('cleanup blocks a workspace whose preview fails and reviews the rest', async () => {
+  const h = harness({ pulls: MERGED });
+  const tickets = [{ ...ticket(), id: 'T-0' }, ticket()];
+  const preview = (input) => (input.ticket.id === 'T-0' ? Promise.reject(new Error('gh is not signed in')) : previewClose({ ...input, ...h }));
+  const result = await reviewWorkspaces({ tickets, workspace: WORKSPACE, preview });
+  assert.deepEqual(result.workspaces.map((row) => [row.ticket, row.verdict]), [['T-0', 'blocked'], ['T-1', 'ready']]);
+  assert.deepEqual(result.workspaces[0].reasons, ['gh is not signed in']);
+});
+
+test('cleanup closes only the ready workspaces and continues after a failed close', async () => {
+  const value = { workspaces: [
+    { ticket: 'A', verdict: 'ready' },
+    { ticket: 'B', verdict: 'no-work' },
+    { ticket: 'C', verdict: 'blocked' },
+    { ticket: 'D', verdict: 'ready' },
+  ] };
+  const closed = [];
+  const failed = await closeReady(value, async (id) => {
+    closed.push(id);
+    if (id === 'A') throw Object.assign(new Error('unmerged work'), { code: 'unmerged-work' });
+    return { archivePath: `/archive/${id}` };
+  });
+  assert.equal(failed, true);
+  assert.deepEqual(closed, ['A', 'D']);
+  assert.deepEqual(value.workspaces[0].closeError, { code: 'unmerged-work', message: 'unmerged work' });
+  assert.deepEqual(value.workspaces[3].closed, { archivePath: '/archive/D' });
 });
