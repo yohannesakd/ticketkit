@@ -89,8 +89,8 @@ async function inspectArchive({ ticket, workspace, exec }) {
   };
 }
 
-async function branchStatus({ role, root, branch, remote, baseRef, git, gh }) {
-  const result = { role, branch };
+async function branchStatus({ repo, root, branch, remote, baseRef, git, gh }) {
+  const result = { repo, branch };
   try {
     const head = await git(root, ['rev-parse', 'HEAD']);
     const repository = githubRepository(await git(root, ['remote', 'get-url', remote]));
@@ -118,12 +118,12 @@ async function inspectBranches({ root, baseRef: defaultBaseRef, git, gh, readFil
   try {
     state = JSON.parse(await readFile(path.join(root, '.ticket-workspace.json'), 'utf8'));
   } catch (error) {
-    return [{ role: 'workspace', branch: '.ticket-workspace.json', status: 'unknown', error: error.message }];
+    return [{ repo: null, branch: '.ticket-workspace.json', status: 'unknown', error: error.message }];
   }
   const remote = state.remote || 'origin';
   const baseRef = String(state.base_ref || defaultBaseRef).replace(/^refs\/heads\//, '');
   return Promise.all((state.repos || []).map((repo) => branchStatus({
-    role: repo.name === 'backend' ? 'api' : repo.name,
+    repo: repo.name,
     root: path.join(root, repo.target || repo.name),
     branch: repo.branch,
     remote,

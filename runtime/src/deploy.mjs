@@ -67,7 +67,9 @@ function reportedAsRuntimeError(fn) {
     try {
       return await fn(...args);
     } catch (error) {
-      if (error?.name === 'DeployError' && typeof error.code === 'string') throw new RuntimeError(error.code, error.message, error.details);
+      if (error?.name === 'DeployError' && typeof error.code === 'string') {
+        throw Object.assign(new RuntimeError(error.code, error.message, error.details), { fromDeployModule: true });
+      }
       throw error;
     }
   };

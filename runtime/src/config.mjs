@@ -278,6 +278,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
     const min = service.port?.min ?? 3000;
     return {
       name: service.name,
+      label: service.label ?? service.name,
       aliases: service.aliases ?? [],
       repo: service.repo,
       run: service.run,

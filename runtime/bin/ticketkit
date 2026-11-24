@@ -510,7 +510,7 @@ function stateLabel(state) {
 
 function printClosePreview(preview) {
   process.stdout.write(`Close ${preview.ticket}: archive to ${preview.archiveDir}, then remove ${preview.root} and its worktrees.\n`);
-  for (const branch of preview.branches) process.stdout.write(`  ${branch.role.padEnd(9)} ${branch.branch} ${branch.status}${branch.pr ? ` (PR #${branch.pr.number})` : ''}${branch.commits ? `, ${branch.commits} commit(s)` : ''}\n`);
+  for (const branch of preview.branches) process.stdout.write(`  ${(branch.repo ?? 'workspace').padEnd(9)} ${branch.branch} ${branch.status}${branch.pr ? ` (PR #${branch.pr.number})` : ''}${branch.commits ? `, ${branch.commits} commit(s)` : ''}\n`);
   if (preview.servicesToStop) process.stdout.write('  The ticket services stop first.\n');
   for (const blocker of preview.blockers) process.stdout.write(`  ${colors.red('✕')} ${blocker}\n`);
 }

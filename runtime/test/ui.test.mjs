@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { startUiServer } from '../src/ui-server.mjs';
 import { RuntimeManager } from '../src/daemon.mjs';
+import { RuntimeError } from '../src/common.mjs';
 import { writeWorkspace } from './workspace-fixture.mjs';
 
 function listen(handler) {
@@ -85,6 +86,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   const archivedTicket = { ...ticket, archived: true, archivedAt: now };
   const manager = {
     observation: { at: Date.now() - 2_000 },
+    services: workspace.services,
     resolveService: (name) => RuntimeManager.prototype.resolveService.call({ services: workspace.services }, name),
     async status() { return { generatedAt: now, databases: ticket.databases, tickets: [ticket] }; },
     async show() { return { generatedAt: now, ticket }; },
@@ -296,6 +298,76 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   }
 });
 
+
+test('dashboard projects each configured service in order, and reports sync conflicts and deploy module errors', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-ui-services-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const run = ['./serve'];
+  await fs.writeFile(path.join(root, 'deploy.mjs'), `
+    const fail = (code) => Object.assign(new Error(code), { name: 'DeployError', code });
+    export function createDeployer() {
+      return {
+        label: 'Fixture host', removableRoles: [], options: {},
+        normalizeRoles(only) { if (only) throw fail('invalid-role'); return ['site']; },
+        plan: async () => { throw fail('site-branch-not-pushed'); },
+        describe: async () => ({ tickets: [] }),
+        confirmation: () => [], run: async () => ({}), undeploy: async () => ({}),
+      };
+    }
+  `);
+  const workspace = writeWorkspace(path.join(root, 'workspace'), {
+    repos: [{ name: 'core', source: '.' }, { name: 'site', source: '.' }],
+    services: [
+      { name: 'db', repo: 'core', run, port: { min: 4000, max: 4999 } },
+      { name: 'web', label: 'Website', repo: 'site', after: ['db'], run, port: { min: 3000, max: 3999 } },
+      { name: 'worker', repo: 'core', after: ['db'], run, port: { min: 5000, max: 5999 } },
+    ],
+    deploy: { module: path.join(root, 'deploy.mjs') },
+  });
+  await fs.mkdir(path.join(workspace.root, 'T1'), { recursive: true });
+  await fs.writeFile(path.join(workspace.root, 'T1', '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'T1', repos: [] }));
+  const role = (state) => ({ state, desired: state === 'ready' ? 'running' : 'stopped', observed: state === 'ready' ? 'running' : 'stopped', process: null });
+  // An archived record can keep a service that the config no longer has.
+  const ticket = {
+    id: 'T1',
+    ports: { db: 4000, web: 3000 },
+    roles: { worker: role('stopped'), web: role('ready'), db: role('ready'), retired: role('stopped') },
+    unmanaged: [{ role: 'web', pid: 222, port: 3100, movesTo: 3000 }],
+  };
+  const conflict = { ticket: 'T1', remote: 'origin', baseRef: 'staging', status: 'conflict', repos: [{ repo: 'site', branch: 'ticket/site', status: 'conflict', conflictFiles: ['a.txt'], log: 'raw' }] };
+  const manager = {
+    services: workspace.services,
+    resolveService: (name) => RuntimeManager.prototype.resolveService.call({ services: workspace.services }, name),
+    async status() { return { tickets: [ticket] }; },
+    async show() { return { ticket }; },
+    async syncStagingTicket() { throw new RuntimeError('sync-staging-conflict', 'Staging merge stopped on site conflicts', { sync: conflict }); },
+  };
+  const ui = await startUiServer({ manager, stateDir: path.join(root, 'state'), workspace, preferredPort: 0 });
+  t.after(() => ui.close());
+  const post = async (body) => readResponse(await fetch(`${ui.url}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+
+  const status = await readResponse(await fetch(`${ui.url}/api/status`));
+  const projected = status.value.tickets[0];
+  assert.deepEqual(Object.entries(projected.roles).map(([name, value]) => [name, value.label, value.state]), [
+    ['db', 'db', 'ready'], ['web', 'Website', 'ready'], ['worker', 'worker', 'stopped'], ['retired', 'retired', 'stopped'],
+  ]);
+  assert.equal(projected.ready, false);
+  assert.deepEqual(projected.urls, {});
+  const shown = await readResponse(await fetch(`${ui.url}/api/show?ticket=T1`));
+  assert.equal(shown.value.ticket.unmanaged[0].movesTo, 3000);
+  assert.deepEqual(shown.value.ticket.worktrees, {});
+
+  const synced = await post({ action: 'sync-staging', ticket: 'T1', confirmed: true });
+  assert.equal(synced.status, 409);
+  assert.deepEqual(synced.value.error.details.sync.repos, [{ repo: 'site', branch: 'ticket/site', status: 'conflict', conflictFiles: ['a.txt'] }]);
+
+  const deployed = await post({ action: 'deploy', ticket: 'T1', confirmed: true });
+  assert.equal(deployed.status, 409);
+  assert.equal(deployed.value.error.code, 'site-branch-not-pushed');
+  const wrongRole = await post({ action: 'deploy', ticket: 'T1', role: 'nope', confirmed: true });
+  assert.equal(wrongRole.status, 400);
+  assert.equal(wrongRole.value.error.code, 'invalid-role');
+});
 
 test('dashboard preloads hashed assets and refuses unknown or traversal paths', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-assets-'));

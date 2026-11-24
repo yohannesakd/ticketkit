@@ -49,7 +49,7 @@ For other stages, the CLI shows `event.message`.
 
 ## Errors
 
-To report an expected failure, throw an `Error` with `name` set to `DeployError`, a string `code`, and optional `details`. ticketkit reports it like its own errors, with the same code. The dashboard runs deploys as CLI jobs and shows the code and message of a failed job.
+To report an expected failure, throw an `Error` with `name` set to `DeployError`, a string `code`, and optional `details`. ticketkit reports it like its own errors, with the same code. The dashboard answers a `DeployError` from `plan` with HTTP 409, or 400 for the request errors `invalid-role`, `invalid-option`, and `invalid-git-ref`. The dashboard runs deploys as CLI jobs and shows the code and message of a failed job.
 
 ## Example
 

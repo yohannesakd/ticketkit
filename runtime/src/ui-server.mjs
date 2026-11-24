@@ -48,6 +48,7 @@ function errorDetails(error) {
   ]) {
     if (details?.[key] !== undefined) safeDetails[key] = details[key];
   }
+  if (details?.sync) safeDetails.sync = projectSync(details.sync);
   if (details?.diagnostic) {
     safeDetails.diagnostic = {
       role: details.diagnostic.role || null,
@@ -104,7 +105,7 @@ function projectProcess(process) {
   };
 }
 
-function projectRole(role) {
+function projectRole(role, label) {
   if (!role) return null;
   const processIsRunning = role.process?.alive === true && role.observed === 'running';
   const listening = role.state === 'unmanaged'
@@ -117,6 +118,7 @@ function projectRole(role) {
           ? 'waiting'
           : 'no';
   return {
+    label,
     state: role.state || null,
     desired: role.desired || null,
     next: role.next || null,
@@ -145,6 +147,7 @@ function projectUnmanaged(item) {
     ...(item.addresses?.length ? { addresses: item.addresses } : {}),
     ...(item.cwd ? { cwd: item.cwd } : {}),
     ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+    ...(item.movesTo ? { movesTo: item.movesTo } : {}),
   };
 }
 
@@ -177,11 +180,16 @@ function projectLinks(links) {
   return Object.keys(projected).length ? projected : null;
 }
 
+// Configured services first, in start order. An archived record can name a service that the
+// config no longer has.
+function projectRoles(ticket, manager) {
+  const labels = new Map((manager?.services || []).map((service) => [service.name, service.label]));
+  const names = new Set([...labels.keys(), ...Object.keys(ticket?.roles || {})]);
+  return Object.fromEntries([...names].map((name) => [name, projectRole(ticket?.roles?.[name], labels.has(name) ? labels.get(name) : name)]));
+}
+
 function projectTicket(ticket, manager, { includePaths = false } = {}) {
-  const roles = {
-    api: projectRole(ticket?.roles?.api),
-    frontend: projectRole(ticket?.roles?.frontend),
-  };
+  const roles = projectRoles(ticket, manager);
   const links = includePaths ? projectLinks(ticket?.links) : null;
   const ready = Object.values(roles).every((role) => ['ready', 'unavailable'].includes(role?.state));
   return {
@@ -190,8 +198,8 @@ function projectTicket(ticket, manager, { includePaths = false } = {}) {
     ...(ticket?.title ? { title: ticket.title } : {}),
     ready,
     ...(ticket?.factory ? { factory: ticket.factory } : {}),
-    ports: ticket?.ports || { api: null, frontend: null },
-    urls: ticket?.urls || { api: null, frontend: null },
+    ports: ticket?.ports || {},
+    urls: ticket?.urls || {},
     roles,
     ...(ticket?.archived ? { archived: true, archivedAt: ticket.archivedAt || null, archivedReason: ticket.archivedReason || null } : {}),
     ...(ticket?.unmanaged?.length ? { unmanaged: ticket.unmanaged.map(projectUnmanaged) } : {}),
@@ -200,7 +208,7 @@ function projectTicket(ticket, manager, { includePaths = false } = {}) {
     ...(ticket?.updatedAt ? { updatedAt: ticket.updatedAt } : {}),
     ...(includePaths ? {
       root: ticket.root || null,
-      worktrees: ticket.worktrees || { frontend: null, backend: null },
+      worktrees: ticket.worktrees || {},
       ...(links ? { links } : {}),
     } : {}),
   };
@@ -412,9 +420,11 @@ async function checkApplication(manager, ticketInput, role) {
 }
 
 function actionStatus(error) {
-  if (error instanceof RuntimeError && ['confirmation-required', 'invalid-request', 'ticket-required', 'invalid-role', 'invalid-link', 'request-content-type-required', 'request-origin-refused', 'invalid-option', 'invalid-git-ref', 'deploy-role-missing'].includes(error.code)) return 400;
+  if (error instanceof RuntimeError && ['confirmation-required', 'invalid-request', 'ticket-required', 'invalid-role', 'invalid-link', 'request-content-type-required', 'request-origin-refused', 'invalid-option', 'invalid-git-ref'].includes(error.code)) return 400;
   if (error instanceof RuntimeError && ['link-not-found', 'ticket-not-found'].includes(error.code)) return 404;
-  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'branch-not-pushed', 'deploy-in-progress', 'deploy-not-configured', 'api-url-required', 'not-deployed', 'no-services'].includes(error.code)) return 409;
+  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'deploy-in-progress', 'deploy-not-configured', 'not-deployed', 'no-services'].includes(error.code)) return 409;
+  // A deploy module reports expected failures, such as an unpushed branch, as DeployError.
+  if (error instanceof RuntimeError && error.fromDeployModule) return 409;
   return 500;
 }
 

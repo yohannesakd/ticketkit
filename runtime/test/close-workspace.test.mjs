@@ -46,7 +46,7 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
   const gh = async () => JSON.stringify(pulls);
-  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'frontend', target: 'frontend', branch: 'yohannes/t-1-fe' }] });
+  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'backend', target: 'backend', branch: 'yohannes/t-1-be' }] });
   const manager = {
     async show() { return { ticket: ticket() }; },
     async stopTicket(id) {
@@ -62,7 +62,7 @@ const MERGED = [{ number: 12, state: 'MERGED', url: 'https://github.com/x/y/pull
 test('close preview treats only the merged branch head as merged', async () => {
   const merged = harness({ pulls: MERGED });
   const exact = await previewClose({ ticket: ticket(), workspace: WORKSPACE, ...merged });
-  assert.equal(exact.branches[0].status, 'merged');
+  assert.deepEqual([exact.branches[0].repo, exact.branches[0].status], ['backend', 'merged']);
   assert.equal(exact.needsAbandon, false);
   assert.deepEqual(exact.blockers, []);
 
@@ -75,7 +75,7 @@ test('close preview treats only the merged branch head as merged', async () => {
 test('close preview reports an unreadable workspace state as unknown', async () => {
   const h = harness({ pulls: MERGED });
   const preview = await previewClose({ ticket: ticket(), workspace: WORKSPACE, ...h, readFile: async () => { throw new Error('ENOENT'); } });
-  assert.equal(preview.branches[0].status, 'unknown');
+  assert.deepEqual([preview.branches[0].repo, preview.branches[0].status], [null, 'unknown']);
   assert.equal(preview.needsAbandon, true);
 });
 

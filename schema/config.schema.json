@@ -199,6 +199,7 @@
         "properties": {
           "name": { "description": "Service name. It keys the runtime state, logs, and temporary folder, and selects the service in commands.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "repo": { "description": "Name of the repository whose worktree the service runs in.", "type": "string", "minLength": 1 },
+          "label": { "description": "Name of the service in the dashboard. Defaults to name.", "type": "string", "minLength": 1 },
           "aliases": {
             "description": "Other names that select the service in commands, such as fe for frontend. after and the placeholders use the name.",
             "type": "array",
