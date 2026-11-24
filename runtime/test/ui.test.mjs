@@ -327,11 +327,10 @@ test('dashboard projects each configured service in order, and reports sync conf
   await fs.mkdir(path.join(workspace.root, 'T1'), { recursive: true });
   await fs.writeFile(path.join(workspace.root, 'T1', '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'T1', repos: [] }));
   const role = (state) => ({ state, desired: state === 'ready' ? 'running' : 'stopped', observed: state === 'ready' ? 'running' : 'stopped', process: null });
-  // An archived record can keep a service that the config no longer has.
   const ticket = {
     id: 'T1',
     ports: { db: 4000, web: 3000 },
-    roles: { worker: role('stopped'), web: role('ready'), db: role('ready'), retired: role('stopped') },
+    roles: { worker: role('stopped'), web: role('ready'), db: role('ready') },
     unmanaged: [{ role: 'web', pid: 222, port: 3100, movesTo: 3000 }],
   };
   const conflict = { ticket: 'T1', remote: 'origin', baseRef: 'staging', status: 'conflict', repos: [{ repo: 'site', branch: 'ticket/site', status: 'conflict', conflictFiles: ['a.txt'], log: 'raw' }] };
@@ -349,7 +348,7 @@ test('dashboard projects each configured service in order, and reports sync conf
   const status = await readResponse(await fetch(`${ui.url}/api/status`));
   const projected = status.value.tickets[0];
   assert.deepEqual(Object.entries(projected.roles).map(([name, value]) => [name, value.label, value.state]), [
-    ['db', 'db', 'ready'], ['web', 'Website', 'ready'], ['worker', 'worker', 'stopped'], ['retired', 'retired', 'stopped'],
+    ['db', 'db', 'ready'], ['web', 'Website', 'ready'], ['worker', 'worker', 'stopped'],
   ]);
   assert.equal(projected.ready, false);
   assert.deepEqual(projected.urls, {});

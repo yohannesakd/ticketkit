@@ -180,12 +180,9 @@ function projectLinks(links) {
   return Object.keys(projected).length ? projected : null;
 }
 
-// Configured services first, in start order. An archived record can name a service that the
-// config no longer has.
+// Every configured service, in start order.
 function projectRoles(ticket, manager) {
-  const labels = new Map((manager?.services || []).map((service) => [service.name, service.label]));
-  const names = new Set([...labels.keys(), ...Object.keys(ticket?.roles || {})]);
-  return Object.fromEntries([...names].map((name) => [name, projectRole(ticket?.roles?.[name], labels.has(name) ? labels.get(name) : name)]));
+  return Object.fromEntries(manager.services.map((service) => [service.name, projectRole(ticket?.roles?.[service.name], service.label)]));
 }
 
 function projectTicket(ticket, manager, { includePaths = false } = {}) {

@@ -10,6 +10,7 @@ import {
   fixtureTime,
   states,
 } from "./fixtures.mjs"
+import { loadFactoryMap } from "../../runtime/src/factory-map.mjs"
 
 export const CSP =
   "default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -135,6 +136,8 @@ export async function startFixture({
             fixture: true,
             manager: { state: "ready", ready: true },
           })
+        if (route === "/api/factory-map")
+          return json(response, 200, { map: await loadFactoryMap() })
         if (["/api/status", "/api/archived"].includes(route))
           return json(response, 200, {
             generatedAt: fixtureTime,
