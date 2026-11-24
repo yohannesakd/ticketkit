@@ -49,7 +49,7 @@ const { chromium } = require(
       fixtureTicket("failed", 2),
     ]
     for (const ticket of tickets) {
-      const folder = path.join(root, "acelab-worktrees", ticket.id)
+      const folder = path.join(root, ticket.id)
       await fs.mkdir(folder, { recursive: true })
       await fs.writeFile(
         path.join(folder, ".ticket-workspace.json"),
@@ -88,7 +88,7 @@ const { chromium } = require(
     ui = await startUiServer({
       manager,
       stateDir: path.join(root, "state"),
-      repoRoot: root,
+      workspace: { root, archiveDir: "archive", configFile: path.join(root, "ticketkit.json") },
       preferredPort: 0,
       openPath: async () => {
         throw new Error("No opener is permitted.")

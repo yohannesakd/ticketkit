@@ -32,12 +32,21 @@ function readJsonFile(file, code) {
 
 // The config file is found once per entry point: an explicit path, then
 // TICKETKIT_CONFIG, then the nearest ticketkit.json above the working folder.
+// The daemon matches clients by this path, so every route to one file gives one string.
+function canonicalPath(file) {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
 export function findConfigPath({ configPath = null, env = process.env, cwd = process.cwd() } = {}) {
   const explicit = configPath || env.TICKETKIT_CONFIG;
-  if (explicit) return path.resolve(cwd, explicit);
+  if (explicit) return canonicalPath(path.resolve(cwd, explicit));
   for (let folder = path.resolve(cwd); ; folder = path.dirname(folder)) {
     const candidate = path.join(folder, CONFIG_FILE);
-    if (fs.existsSync(candidate)) return candidate;
+    if (fs.existsSync(candidate)) return canonicalPath(candidate);
     if (path.dirname(folder) === folder) break;
   }
   throw new RuntimeError('config-missing', `No ${CONFIG_FILE} found above ${cwd}; set TICKETKIT_CONFIG or pass --config`, { cwd });
@@ -151,6 +160,13 @@ function platformStateBase() {
   const home = process.env.HOME || os.homedir();
   if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'ticketkit');
   return path.join(process.env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ticketkit');
+}
+
+// The runtime's view of one workspace: where tickets live and what they branch from.
+export function loadWorkspace(options = {}) {
+  const { file, config } = loadConfig(options);
+  const { root, base_ref: baseRef, remote, archive_dir: archiveDir } = config.workspace;
+  return { configFile: file, root, baseRef, remote, archiveDir };
 }
 
 // Returns the resolved config: shipped defaults, then the workspace file,

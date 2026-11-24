@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import { daemonRequest } from '../src/client.mjs';
-import { managerRoot, randomId, runtimeRoot, stateDirFromEnv } from '../src/common.mjs';
+import { randomId, runtimeRoot, stateDirFromEnv } from '../src/common.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readDesktopConfig() {
@@ -17,7 +17,8 @@ function readDesktopConfig() {
 const desktopConfig = readDesktopConfig();
 const cliPath = path.join(runtimeRoot(), 'bin', 'ticketkit');
 const stateDir = stateDirFromEnv();
-const repoRoot = path.resolve(process.env.ACELAB_RUNTIME_REPO_ROOT || desktopConfig.repoRoot || managerRoot());
+// desktop:install records the workspace config; the bundle has no schema to resolve it again.
+const { configFile, workspaceRoot } = desktopConfig;
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 460;
 
@@ -36,7 +37,7 @@ function isHttpUrl(value) {
 function workspaceFilePath(value) {
   try {
     const filePath = path.resolve(fileURLToPath(new URL(value)));
-    const worktreesRoot = `${path.resolve(path.join(repoRoot, 'acelab-worktrees'))}${path.sep}`;
+    const worktreesRoot = `${path.resolve(workspaceRoot)}${path.sep}`;
     return filePath.startsWith(worktreesRoot) ? filePath : null;
   } catch {
     return null;
@@ -52,9 +53,10 @@ function isDashboardUrl(value) {
 }
 
 async function getDashboardUrl() {
+  if (!configFile) throw new Error('Run `npm run desktop:install` from a ticketkit workspace to record its config');
   const ping = await daemonRequest({
     stateDir,
-    repoRoot,
+    configFile,
     cliPath,
     command: 'ping',
     requestId: randomId('desktop'),

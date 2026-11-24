@@ -52,8 +52,8 @@ test('names the field of each invalid entry', () => {
 
 test('reports a missing file and invalid JSON by code', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'factory-map-'));
-  await assert.rejects(loadFactoryMap(root), { code: 'factory-map-missing' });
-  await fs.mkdir(path.join(root, 'acelab-worktrees'));
-  await fs.writeFile(path.join(root, 'acelab-worktrees', 'factory-map.json'), '{');
-  await assert.rejects(loadFactoryMap(root), { code: 'factory-map-invalid' });
+  const file = path.join(root, 'factory-map.json');
+  await assert.rejects(loadFactoryMap(file), { code: 'factory-map-missing' });
+  await fs.writeFile(file, '{');
+  await assert.rejects(loadFactoryMap(file), { code: 'factory-map-invalid' });
 });

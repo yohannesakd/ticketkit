@@ -11,6 +11,7 @@ import { allocatePort } from '../src/process-utils.mjs';
 import { runtimeTempRoot } from '../src/common.mjs';
 import { requestSocket } from '../src/client.mjs';
 import { RuntimeLogger } from '../src/logger.mjs';
+import { writeWorkspace } from './workspace-fixture.mjs';
 
 const runtimeRoot = path.resolve(new URL('..', import.meta.url).pathname);
 const cli = path.join(runtimeRoot, 'bin', 'ticketkit');
@@ -24,7 +25,8 @@ function tempRootFor(stateDir) {
 
 async function createDemo(id, { extraEnv = {}, includeFrontend = true } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-pty-'));
-  const worktree = path.join(root, 'acelab-worktrees', id);
+  const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'));
+  const worktree = path.join(workspaceRoot, id);
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
   await fs.mkdir(backend, { recursive: true });
@@ -49,13 +51,13 @@ async function createDemo(id, { extraEnv = {}, includeFrontend = true } = {}) {
     ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
     ...extraEnv,
   };
-  const demo = { id, root, worktree, stateDir, env, disposed: false };
+  const demo = { id, root, configFile, worktree, stateDir, env, disposed: false };
   demos.push(demo);
   return demo;
 }
 
 function runCli(demo, args, { env = demo.env, timeout = 30_000 } = {}) {
-  const result = spawnSync(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--repo-root', demo.root], {
+  const result = spawnSync(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--config', demo.configFile], {
     cwd: runtimeRoot,
     env,
     encoding: 'utf8',
@@ -70,7 +72,7 @@ function runCli(demo, args, { env = demo.env, timeout = 30_000 } = {}) {
 }
 
 function runCliInherit(demo, args, { env = demo.env, timeout = 30_000 } = {}) {
-  return spawnSync(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--repo-root', demo.root], {
+  return spawnSync(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--config', demo.configFile], {
     cwd: runtimeRoot,
     env,
     stdio: 'inherit',
@@ -80,7 +82,7 @@ function runCliInherit(demo, args, { env = demo.env, timeout = 30_000 } = {}) {
 
 function runCliAsync(demo, args, { env = demo.env, timeout = 30_000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--repo-root', demo.root], {
+    const child = spawn(process.execPath, [cli, ...args, '--state-dir', demo.stateDir, '--config', demo.configFile], {
       cwd: runtimeRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -167,13 +169,13 @@ async function stopProcess(child) {
 async function stopDaemon(demo, signal = 'SIGTERM') {
   let daemon;
   try { daemon = JSON.parse(await fs.readFile(path.join(demo.stateDir, 'daemon.json'), 'utf8')); } catch { return; }
-  assert.equal(daemon.repoRoot, demo.root, 'refusing to stop a daemon for another workspace');
+  assert.equal(daemon.configFile, demo.configFile, 'refusing to stop a daemon for another workspace');
   const matchesExpectedDaemon = () => {
     const result = spawnSync('ps', ['-p', String(daemon.pid), '-o', 'command=', '-ww'], { encoding: 'utf8' });
     const command = result.status === 0 ? result.stdout : '';
     return command.includes(`${cli} daemon`)
       && command.includes(demo.stateDir)
-      && command.includes(demo.root);
+      && command.includes(demo.configFile);
   };
   if (!matchesExpectedDaemon()) return;
   try { process.kill(daemon.pid, signal); } catch {}
@@ -253,7 +255,7 @@ async function scenarioConcurrentReadsAndPipe() {
   const logger = new RuntimeLogger(demo.stateDir, { component: 'pty-noise' });
   for (let index = 0; index < 450; index += 1) await logger.info('pty.output', { index, payload: 'x'.repeat(3_500) });
   await logger.flush();
-  const piped = spawn(process.execPath, [cli, 'logs', 'runtime', '--bytes', '1048576', '--json', '--state-dir', demo.stateDir, '--repo-root', demo.root], {
+  const piped = spawn(process.execPath, [cli, 'logs', 'runtime', '--bytes', '1048576', '--json', '--state-dir', demo.stateDir, '--config', demo.configFile], {
     cwd: runtimeRoot,
     env: demo.env,
     stdio: ['ignore', 'pipe', 'pipe'],

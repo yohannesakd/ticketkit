@@ -158,8 +158,10 @@ async function discoverTicketLinks(folder) {
   return links;
 }
 
-export async function discoverTickets(repoRoot) {
-  const worktreesRoot = path.join(repoRoot, 'acelab-worktrees');
+// Scans the workspace root for provisioned tickets. `workspace` is the
+// loadWorkspace() view of the config.
+export async function discoverTickets(workspace) {
+  const worktreesRoot = workspace.root;
   let entries;
   try {
     entries = await fs.readdir(worktreesRoot, { withFileTypes: true });
@@ -170,7 +172,7 @@ export async function discoverTickets(repoRoot) {
 
   const tickets = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === 'archive' || entry.name === 'runtime' || entry.name.startsWith('.')) continue;
+    if (!entry.isDirectory() || entry.name === workspace.archiveDir || entry.name === 'runtime' || entry.name.startsWith('.')) continue;
     const folder = path.join(worktreesRoot, entry.name);
     const metadataPath = path.join(folder, '.ticket-workspace.json');
     let metadata;
@@ -193,7 +195,7 @@ export async function discoverTickets(repoRoot) {
       : folder;
     const repos = metadata.repos || [];
     const links = await discoverTicketLinks(resolvedFolder);
-    const baseRef = metadata.base_ref || 'staging';
+    const baseRef = metadata.base_ref || workspace.baseRef;
     tickets.push({
       id: metadataTicketKey(metadata, resolvedFolder),
       title: metadata.title || metadataTicketKey(metadata, resolvedFolder),
@@ -208,7 +210,7 @@ export async function discoverTickets(repoRoot) {
         baseRef,
         frontendRoot: repoPath(resolvedFolder, repos, 'frontend'),
         backendRoot: repoPath(resolvedFolder, repos, 'backend'),
-      }),
+      }, workspace.baseRef),
       metadata,
     });
   }
@@ -304,8 +306,8 @@ export function setPorts(record, apiPort, frontendPort) {
   record.updatedAt = nowIso();
 }
 
-export async function syncDiscoveredTickets(state, repoRoot, { includeDismissed = false } = {}) {
-  const discoveredAll = await discoverTickets(repoRoot);
+export async function syncDiscoveredTickets(state, workspace, { includeDismissed = false } = {}) {
+  const discoveredAll = await discoverTickets(workspace);
   const archivedIds = new Set(Object.values(state.archivedTickets || {})
     .map((record) => String(record?.id || '').toLowerCase())
     .filter(Boolean));

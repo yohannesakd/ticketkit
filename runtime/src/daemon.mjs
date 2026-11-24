@@ -69,7 +69,8 @@ import {
   spawnManagedProcess,
   waitForGroupExitAsync,
 } from './process-utils.mjs';
-import { managerRoot, runtimeRoot } from './common.mjs';
+import { runtimeRoot } from './common.mjs';
+import { loadWorkspace } from './config.mjs';
 import { RuntimeLogger, redactArgs, runtimeLogPath, trimRuntimeLog } from './logger.mjs';
 import { startUiServer } from './ui-server.mjs';
 import { syncTicketRepositories } from './git-sync.mjs';
@@ -333,9 +334,9 @@ function errorDetails(error) {
 }
 
 export class RuntimeManager {
-  constructor({ stateDir, repoRoot = managerRoot(), config = {} } = {}) {
+  constructor({ stateDir, workspace, config = {} } = {}) {
     this.stateDir = stateDir;
-    this.repoRoot = repoRoot;
+    this.workspace = workspace;
     this.store = new StateStore(stateDir);
     this.factory = new FactoryReader({
       t3: new T3Threads({ database: config.t3StateDb, environmentFile: config.t3EnvironmentFile }),
@@ -476,7 +477,7 @@ export class RuntimeManager {
   }
 
   async init() {
-    return this.logOperation('manager.init', { stateDir: this.stateDir, repoRoot: this.repoRoot }, async () => {
+    return this.logOperation('manager.init', { stateDir: this.stateDir, workspaceRoot: this.workspace.root }, async () => {
       this.state = await this.store.load();
       const quarantinedState = this.store.lastQuarantinedFile;
       let startupDeadlinesNormalized = false;
@@ -504,12 +505,12 @@ export class RuntimeManager {
           reason: this.store.lastQuarantineReason || 'invalid-state',
         });
       }
-      const synced = await syncDiscoveredTickets(this.state, this.repoRoot);
+      const synced = await syncDiscoveredTickets(this.state, this.workspace);
       if (synced.changed || quarantinedState || this.store.lastDerivedStateRemoved || startupDeadlinesNormalized) await this.persist();
       try {
         await this.reconcile({ allowLaunch: false });
       } catch (error) {
-        await this.writeError('manager.init.reconcile-failed', error, { stateDir: this.stateDir, repoRoot: this.repoRoot });
+        await this.writeError('manager.init.reconcile-failed', error, { stateDir: this.stateDir, workspaceRoot: this.workspace.root });
       }
       return this;
     });
@@ -530,7 +531,7 @@ export class RuntimeManager {
   }
 
   async sync({ persistChanges = true, includeDismissed = false } = {}) {
-    const result = await syncDiscoveredTickets(this.state, this.repoRoot, { includeDismissed });
+    const result = await syncDiscoveredTickets(this.state, this.workspace, { includeDismissed });
     if (result.changed && persistChanges) await this.persist();
     return result;
   }
@@ -570,7 +571,7 @@ export class RuntimeManager {
 
   async ticketFor(input, { register = true, persistChanges = true, includeDismissed = false } = {}) {
     const synced = await this.sync({ persistChanges, includeDismissed });
-    const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') });
+    const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root });
     if (!register) return ticket;
     return ensureStateRecord(this.state, ticket);
   }
@@ -585,11 +586,11 @@ export class RuntimeManager {
   async ticketRecord(input, { allowArchived = false, persistChanges = false } = {}) {
     const synced = await this.sync({ persistChanges });
     try {
-      const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') });
+      const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root });
       return { record: ensureStateRecord(this.state, ticket), archived: false };
     } catch (error) {
       if (!allowArchived || error?.code !== 'ticket-not-found') throw error;
-      return { record: resolveArchivedTicket(this.state, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') }), archived: true };
+      return { record: resolveArchivedTicket(this.state, input, { scanRoot: this.workspace.root }), archived: true };
     }
   }
 
@@ -705,7 +706,7 @@ export class RuntimeManager {
 
   async rolePaths(record, role) {
     if (role === 'api') {
-      const launcher = this.config.apiLauncher || path.join(this.repoRoot, 'acelab-worktrees', 'run-backend-localdb.sh');
+      const launcher = this.config.apiLauncher || path.join(this.workspace.root, 'run-backend-localdb.sh');
       if (!record.backendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend worktree in its manifest`, { ticket: record.id, role });
       return { cwd: record.backendRoot, command: launcher, args: this.config.apiArgs || [record.backendRoot] };
     }
@@ -1455,7 +1456,7 @@ export class RuntimeManager {
       await this.sync();
       dependencies = await this.checkDependencies();
     } catch (error) {
-      await this.writeError('reconcile.preflight-failed', error, { stateDir: this.stateDir, repoRoot: this.repoRoot });
+      await this.writeError('reconcile.preflight-failed', error, { stateDir: this.stateDir, workspaceRoot: this.workspace.root });
       dependencies = { ...(this.dependencies || {}), ok: false };
     }
     const observation = await observationPromise;
@@ -2314,7 +2315,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.prune', { requestId, ticketInput: input || null, confirmed }, async () => {
       const synced = await this.sync({ persistChanges: confirmed });
       const records = (input
-        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') }))]
+        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root }))]
         : Object.values(this.state.tickets || {}))
         .map((record) => confirmed ? record : structuredClone(record));
       const processSnapshot = confirmed
@@ -2411,7 +2412,7 @@ export class RuntimeManager {
 
   async restoreTicket(input, { requestId = null } = {}) {
     return this.logOperation('ticket.restore', { requestId, ticketInput: input }, () => this.withMutation(async () => {
-      const record = resolveArchivedTicket(this.state, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') });
+      const record = resolveArchivedTicket(this.state, input, { scanRoot: this.workspace.root });
       if (stateRecordKey(this.state.tickets, record.id)) {
         throw new RuntimeError('ticket-already-active', `Ticket ${record.id} is already active`, { ticket: record.id });
       }
@@ -2495,7 +2496,7 @@ export class RuntimeManager {
   async archived({ ticket = null, requestId = null } = {}) {
     return this.logOperation('runtime.archived', { requestId, ticket: ticket || null }, async () => {
       const records = ticket
-        ? [resolveArchivedTicket(this.state, ticket, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') })]
+        ? [resolveArchivedTicket(this.state, ticket, { scanRoot: this.workspace.root })]
         : Object.values(this.state.archivedTickets || {});
       return {
         schemaVersion: '1',
@@ -2847,7 +2848,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.status', { requestId, ticket: ticket || null }, async () => {
       const synced = await this.sync({ persistChanges: false });
       const records = (ticket
-        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, ticket, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') }))]
+        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, ticket, { scanRoot: this.workspace.root }))]
         : Object.values(this.state.tickets))
         .map((record) => structuredClone(record));
       const recordsForCleanup = [
@@ -2946,7 +2947,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.doctor', { requestId, ticketInput: input }, async () => {
       const doctorStartedAt = Date.now();
       const synced = await this.sync({ persistChanges: false });
-      const record = structuredClone(ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: path.join(this.repoRoot, 'acelab-worktrees') })));
+      const record = structuredClone(ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root })));
       const preflightMs = Date.now() - doctorStartedAt;
       const envPath = this.state.environmentPath || process.env.PATH || '';
       const checks = [];
@@ -2971,7 +2972,7 @@ export class RuntimeManager {
       if (record.backendRoot) {
         pathChecks.push(
           addPathCheck('backend worktree', record.backendRoot),
-          addPathCheck('backend launcher', path.join(this.repoRoot, 'acelab-worktrees', 'run-backend-localdb.sh'), 'executable'),
+          addPathCheck('backend launcher', path.join(this.workspace.root, 'run-backend-localdb.sh'), 'executable'),
         );
       } else {
         pathChecks.push(Promise.resolve({ name: 'backend worktree', ok: true, available: false, skipped: true, detail: 'not present in ticket manifest' }));
@@ -3159,10 +3160,13 @@ export class RuntimeManager {
   }
 }
 
-export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath = path.join(stateDir, 'daemon.sock') } = {}) {
+export async function runDaemon({ stateDir, configFile, socketPath = path.join(stateDir, 'daemon.sock') } = {}) {
+  // The config is read once; a changed ticketkit.json takes effect on the next daemon start.
+  const workspace = loadWorkspace({ configPath: configFile });
+  const workspaceRoot = workspace.root;
   await ensureDir(stateDir);
   const logger = new RuntimeLogger(stateDir, { component: 'daemon' });
-  await logger.info('daemon.start.requested', { stateDir, repoRoot, socketPath });
+  await logger.info('daemon.start.requested', { stateDir, configFile: workspace.configFile, workspaceRoot, socketPath });
   const lifetimeLockFile = path.join(stateDir, 'daemon.lifetime.lock');
   let lifetimeHandle;
   try {
@@ -3210,7 +3214,7 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
     throw mismatch;
   }
   await fs.rm(socketPath, { force: true });
-  const manager = new RuntimeManager({ stateDir, repoRoot, config: { logger, cacheObservations: true } });
+  const manager = new RuntimeManager({ stateDir, workspace, config: { logger, cacheObservations: true } });
   const daemonFile = path.join(stateDir, 'daemon.json');
   const identity = randomId('daemon');
   const server = net.createServer();
@@ -3236,13 +3240,13 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
     uiServer = await startUiServer({
       manager,
       stateDir,
-      repoRoot,
+      workspace,
       logger,
       getManagerReady: () => managerReady,
       getManagerStatus: () => managerStatus,
     });
   } catch (error) {
-    await logger.error('ui.server.start-failed', error, { stateDir, repoRoot });
+    await logger.error('ui.server.start-failed', error, { stateDir, workspaceRoot });
   }
   await atomicWriteJson(daemonFile, {
     schemaVersion: '1',
@@ -3251,7 +3255,8 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
     socketPath,
     startedAt: nowIso(),
     stateDir,
-    repoRoot,
+    configFile: workspace.configFile,
+    workspaceRoot,
     ui: uiServer ? { url: uiServer.url, port: uiServer.port, host: '127.0.0.1' } : null,
   });
 
@@ -3262,7 +3267,8 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
         ok: true,
         pid: process.pid,
         identity,
-        repoRoot,
+        configFile: workspace.configFile,
+        workspaceRoot,
         ready: managerStatus === 'ready',
         initializing: managerStatus === 'starting',
         maxRetries: manager.config.maxRetries,
@@ -3273,7 +3279,7 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
       };
     }
     const initialized = await managerReady;
-    if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager could not initialize', { stateDir, repoRoot });
+    if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager could not initialize', { stateDir, workspaceRoot });
     switch (request.command) {
       case 'start': return manager.startTicket(request.ticket, { apiPort: request.apiPort, frontendPort: request.frontendPort, timeoutMs: request.timeoutMs, requestId: request.requestId });
       case 'adopt': return manager.adoptTicket(request.ticket, { confirmed: request.confirmed, timeoutMs: request.timeoutMs, expectedProcesses: request.expectedProcesses, requestId: request.requestId });
@@ -3340,16 +3346,16 @@ export async function runDaemon({ stateDir, repoRoot = managerRoot(), socketPath
   managerReady = manager.init()
     .then((value) => {
       managerStatus = 'ready';
-      void logger.info('daemon.manager.ready', { stateDir, repoRoot });
+      void logger.info('daemon.manager.ready', { stateDir, workspaceRoot });
       return value;
     })
     .catch(async (error) => {
       managerStatus = 'failed';
       managerInitError = error;
-      await logger.error('daemon.manager.failed', error, { stateDir, repoRoot });
+      await logger.error('daemon.manager.failed', error, { stateDir, workspaceRoot });
       return null;
     });
-  void logger.info('daemon.ready', { pid: process.pid, identity, socketPath, stateDir, repoRoot });
+  void logger.info('daemon.ready', { pid: process.pid, identity, socketPath, stateDir, workspaceRoot });
 
   let tickPending = false;
   const interval = setInterval(() => {

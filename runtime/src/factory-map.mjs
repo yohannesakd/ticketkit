@@ -1,13 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RuntimeError } from './common.mjs';
+import { RuntimeError, runtimeRoot } from './common.mjs';
 
 // The stage keys the dashboard places a ticket on. The dashboard owns their order and names.
 export const STAGE_KEYS = ['workspace', 'current-state', 'product', 'technical-plan', 'build', 'ship', 'merged', 'closed'];
 const COUNTS = ['sessions', 'parts'];
 const FILE_LIMIT = 256 * 1024;
 
-export const factoryMapPath = (repoRoot) => path.join(repoRoot, 'acelab-worktrees', 'factory-map.json');
+export const FACTORY_MAP_PATH = path.join(runtimeRoot(), '..', 'flow', 'factory-map.json');
 
 const fail = (where, message) => {
   throw new RuntimeError('factory-map-invalid', `factory-map.json ${where}: ${message}`, { where });
@@ -21,8 +21,7 @@ const optionalText = (value, where) => {
 
 // Reads the map the dashboard draws and resolves its names to lane and row positions.
 // Each request reads the file again, so an edit shows on the next page load.
-export async function loadFactoryMap(repoRoot) {
-  const file = factoryMapPath(repoRoot);
+export async function loadFactoryMap(file = FACTORY_MAP_PATH) {
   let content;
   try {
     const handle = await fs.open(file, 'r');

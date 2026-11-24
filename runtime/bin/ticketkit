@@ -9,14 +9,13 @@ import pc from 'picocolors';
 import {
   RuntimeError,
   canonicalRole,
-  managerRoot,
   normalizeError,
   readTail,
   randomId,
   stateDirFromEnv,
 } from '../src/common.mjs';
 import { daemonRequest } from '../src/client.mjs';
-import { loadConfig, resolveManifest } from '../src/config.mjs';
+import { loadConfig, loadWorkspace, resolveManifest } from '../src/config.mjs';
 import { runDaemon } from '../src/daemon.mjs';
 import { RuntimeLogger, redactArgs, runtimeLogPath } from '../src/logger.mjs';
 import { installService } from '../src/service.mjs';
@@ -99,12 +98,15 @@ Options:
   --json       Return machine-readable JSON.
   --verbose    Keep full diagnostic fields; JSON is pretty-printed.
   --bytes N    Return up to N log bytes (logs only, maximum 1048576).
+  --config PATH  Use this ticketkit.json (default: TICKETKIT_CONFIG, then the
+               nearest ticketkit.json above the current folder).
 
 Remote deploys run the repositories' GitHub Actions workflows through gh: the API with
 "Deploy Feature Branch", then the frontend with "Deploy Custom" against the API URL.
 
 Environment:
   ACELAB_RUNTIME_STATE_DIR  Override the per-user runtime state directory.
+  TICKETKIT_CONFIG          The workspace ticketkit.json.
   ACETICKET_GH_CONFIG_DIR   gh configuration for deploys (default ~/.config/gh-acelab).
 `;
 }
@@ -147,8 +149,8 @@ function parseOptions(argv) {
     throw new RuntimeError('invalid-bytes', `--bytes must be an integer from 1 to ${MAX_LOG_BYTES}`);
   }
   const stateDir = takeFlag(args, '--state-dir') || stateDirFromEnv();
-  const repoRoot = takeFlag(args, '--repo-root') || process.env.ACELAB_RUNTIME_REPO_ROOT || managerRoot();
-  return { args, json, verbose, logBytes: bytesValue === null ? null : Number(bytesValue), stateDir: path.resolve(stateDir), repoRoot: path.resolve(repoRoot) };
+  const configPath = takeFlag(args, '--config');
+  return { args, json, verbose, logBytes: bytesValue === null ? null : Number(bytesValue), stateDir: path.resolve(stateDir), configPath };
 }
 
 function stateDirForLogging(argv) {
@@ -685,11 +687,11 @@ function printHuman(command, value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
-async function confirmAdoption({ stateDir, repoRoot, ticket, json, requestId }) {
+async function confirmAdoption({ stateDir, configFile, ticket, json, requestId }) {
   if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
     throw new RuntimeError('confirmation-required', `Adoption requires an interactive confirmation or --yes; use ${COMMAND_NAME} adopt ${ticket} --yes for an explicitly authorized non-interactive handoff`);
   }
-  const preview = await daemonRequest({ stateDir, repoRoot, cliPath, command: 'show', ticket, requestId });
+  const preview = await daemonRequest({ stateDir, configFile, cliPath, command: 'show', ticket, requestId });
   const unmanaged = preview.ticket?.unmanaged || [];
   if (!unmanaged.length) throw new RuntimeError('no-unmanaged-services', `Ticket ${ticket} has no externally started services to adopt`);
   process.stdout.write(`External services for ${preview.ticket.id}:\n`);
@@ -770,7 +772,7 @@ async function confirmStagingSync(ticket) {
   }
 }
 
-async function followLogs({ stateDir, repoRoot, ticket = null, role = null, runtime = false, json, maxBytes, requestId = null }) {
+async function followLogs({ stateDir, configFile, ticket = null, role = null, runtime = false, json, maxBytes, requestId = null }) {
   let offset = 0;
   let running = true;
   const stop = () => { running = false; };
@@ -783,7 +785,7 @@ async function followLogs({ stateDir, repoRoot, ticket = null, role = null, runt
     while (running) {
       const value = runtime
         ? { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(stateDir), ...completeLogTail(await readTail(runtimeLogPath(stateDir), maxBytes), maxBytes) }
-        : await daemonRequest({ stateDir, repoRoot, cliPath, command: 'logs', ticket, role, runtime, maxBytes, requestId });
+        : await daemonRequest({ stateDir, configFile, cliPath, command: 'logs', ticket, role, runtime, maxBytes, requestId });
       if (value.bytes < offset) offset = 0;
       const content = Buffer.from(value.content, 'utf8');
       const fresh = content.subarray(Math.max(0, offset - Math.max(0, value.bytes - content.length))).toString('utf8');
@@ -922,7 +924,7 @@ async function main(argv = process.argv.slice(2)) {
       command: command || 'help',
       args: redactArgs(argv),
       stateDir: parsed.stateDir,
-      repoRoot: parsed.repoRoot,
+      config: parsed.configPath,
     });
   }
   const run = async () => {
@@ -932,9 +934,11 @@ async function main(argv = process.argv.slice(2)) {
       return;
     }
     if (parsed.logBytes !== null && command !== 'logs') throw new RuntimeError('invalid-option', '--bytes is only supported for logs');
+    // Every command below acts on one workspace, so resolve its config once here.
+    parsed.workspace = loadWorkspace({ configPath: parsed.configPath });
     if (command === 'daemon') {
       assertNoRemaining(command, rest);
-      await runDaemon({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot });
+      await runDaemon({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile });
       return;
     }
     if (command === 'install' || command === 'install-service' || command === 'service') {
@@ -959,7 +963,7 @@ async function main(argv = process.argv.slice(2)) {
         };
         await ensureLink(executable, [canonicalTarget]);
       }
-      const service = await installService({ cliPath, stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, load: !noLoad, requestId });
+      const service = await installService({ cliPath, stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, load: !noLoad, requestId });
       if (executable) service.executable = executable;
       if (!noLoad && !service.loaded) process.exitCode = 1;
       parsed.json ? printJson(parsed.verbose ? service : compactService(service), { pretty: parsed.verbose }) : process.stdout.write(`${service.installed ? 'Wrote' : 'Skipped'} launchd service${service.path ? `: ${service.path}` : ''}${service.loaded ? ' and loaded it' : ''}.\n`);
@@ -976,7 +980,7 @@ async function main(argv = process.argv.slice(2)) {
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       for (const port of [frontendPort, apiPort]) if (port !== null && (!Number.isInteger(Number(port)) || Number(port)<1 || Number(port)>65535)) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
-      value = await lifecycleRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
+      value = await lifecycleRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
       break;
     }
     case 'adopt': {
@@ -987,10 +991,10 @@ async function main(argv = process.argv.slice(2)) {
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       const expectedProcesses = yes
         ? undefined
-        : await confirmAdoption({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, ticket, json: parsed.json, requestId });
+        : await confirmAdoption({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, ticket, json: parsed.json, requestId });
       value = await lifecycleRequest({
         stateDir: parsed.stateDir,
-        repoRoot: parsed.repoRoot,
+        configFile: parsed.workspace.configFile,
         cliPath,
         command,
         ticket,
@@ -1004,18 +1008,18 @@ async function main(argv = process.argv.slice(2)) {
     case 'status': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
       break;
     }
     case 'show': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
       break;
     }
     case 'ui': {
       assertNoRemaining(command, rest);
-      const ping = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command: 'ping', requestId });
+      const ping = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command: 'ping', requestId });
       value = {
         schemaVersion: '1',
         url: ping.ui?.url || null,
@@ -1034,8 +1038,8 @@ async function main(argv = process.argv.slice(2)) {
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       value = command === 'restart'
-        ? await lifecycleRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, rebuild, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket })
-        : await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, timeoutMs: null, requestId });
+        ? await lifecycleRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, rebuild, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket })
+        : await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, timeoutMs: null, requestId });
       break;
     }
     case 'sync-staging': {
@@ -1048,14 +1052,14 @@ async function main(argv = process.argv.slice(2)) {
         }
         await confirmStagingSync(ticket);
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: true, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: true, requestId });
       break;
     }
     case 'prune': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
-      const request = { stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: false, requestId };
+      const request = { stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: false, requestId };
       const preview = await daemonRequest(request);
       if (!yes) {
         if (parsed.json) {
@@ -1078,7 +1082,7 @@ async function main(argv = process.argv.slice(2)) {
         }
         await confirmRecordAction(command, ticket);
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, confirmed: true, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: true, requestId });
       break;
     }
     case 'db': {
@@ -1090,19 +1094,19 @@ async function main(argv = process.argv.slice(2)) {
         if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
         await confirmDatabaseStop();
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command: 'databases', action, confirmed: action === 'stop', requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command: 'databases', action, confirmed: action === 'stop', requestId });
       break;
     }
     case 'archived': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
       break;
     }
     case 'restore': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
       break;
     }
       case 'logs': {
@@ -1111,21 +1115,21 @@ async function main(argv = process.argv.slice(2)) {
         const maxBytes = parsed.logBytes ?? (parsed.verbose ? VERBOSE_LOG_BYTES : DEFAULT_LOG_BYTES);
         if (target === 'runtime') {
           assertNoRemaining(command, rest);
-          if (follow) return followLogs({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, runtime: true, json: parsed.json, maxBytes, requestId });
+          if (follow) return followLogs({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, runtime: true, json: parsed.json, maxBytes, requestId });
           value = { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(parsed.stateDir), ...completeLogTail(await readTail(runtimeLogPath(parsed.stateDir), maxBytes), maxBytes) };
           break;
         }
         const ticket = target;
         const role = canonicalRole(rest[0] && !rest[0].startsWith('-') ? rest.shift() : 'api');
         assertNoRemaining(command, rest);
-        if (follow) return followLogs({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, ticket, role, json: parsed.json, maxBytes, requestId });
-        value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, role, maxBytes, requestId });
+        if (follow) return followLogs({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, ticket, role, json: parsed.json, maxBytes, requestId });
+        value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, maxBytes, requestId });
         break;
       }
     case 'doctor': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, repoRoot: parsed.repoRoot, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
       break;
     }
     case 'deploy': {
@@ -1139,7 +1143,7 @@ async function main(argv = process.argv.slice(2)) {
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of minutes');
-      const ticket = await findDeployTicket(parsed.repoRoot, input);
+      const ticket = await findDeployTicket(parsed.workspace, input);
       const store = new DeploymentStore(parsed.stateDir);
       const gh = createGh();
       const plan = await planDeployment({ ticket, roles: normalizeRoles(only), git: createGit(), gh, store, apiUrl, dbName, linkEmailUrls, allowUnpushed });
@@ -1161,7 +1165,7 @@ async function main(argv = process.argv.slice(2)) {
       const input = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       const live = !takeBoolean(rest, '--no-live');
       assertNoRemaining(command, rest);
-      const ticketId = input ? (await findDeployTicket(parsed.repoRoot, input)).id : null;
+      const ticketId = input ? (await findDeployTicket(parsed.workspace, input)).id : null;
       value = await describeDeployments({ store: new DeploymentStore(parsed.stateDir), ticketId, gh: live ? createGh() : null, live });
       break;
     }
@@ -1170,7 +1174,7 @@ async function main(argv = process.argv.slice(2)) {
       const only = takeFlag(rest, '--only');
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
-      const ticket = await findDeployTicket(parsed.repoRoot, input);
+      const ticket = await findDeployTicket(parsed.workspace, input);
       const roles = normalizeRoles(only);
       if (!yes) {
         if (parsed.json) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} undeploy ${ticket.id} --yes after reviewing ${COMMAND_NAME} deployments ${ticket.id}`);

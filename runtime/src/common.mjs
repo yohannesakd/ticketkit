@@ -29,10 +29,6 @@ export function runtimeRoot() {
   return fileURLToPath(new URL('..', import.meta.url));
 }
 
-export function managerRoot() {
-  return path.resolve(runtimeRoot(), '..', '..');
-}
-
 export function defaultStateDir() {
   const home = process.env.HOME || os.homedir();
   if (process.platform === 'darwin') {

@@ -9,6 +9,7 @@ import { PhaseHistory } from '../src/phase-history.mjs';
 import { T3Threads } from '../src/t3-threads.mjs';
 import { RuntimeManager } from '../src/daemon.mjs';
 import { startUiServer } from '../src/ui-server.mjs';
+import { writeWorkspace } from './workspace-fixture.mjs';
 
 const fields = (value) => ({ ...discussionFields(''), ...value });
 const worker = (value) => [{ t3: { state: 'found', archivedAt: null, deletedAt: null, openRequests: [], latestTurn: null, ...value } }];
@@ -123,7 +124,7 @@ test('T3 distinguishes missing databases, invalid schema, locks, and absent thre
 });
 
 async function ticket(root, id, content = '## Current progress\n- Status: delivered for user review') {
-  const folder = path.join(root, 'acelab-worktrees', id);
+  const folder = path.join(root, 'workspace', id);
   await fs.mkdir(path.join(folder, 'docs/evidence/nested'), { recursive: true });
   await fs.writeFile(path.join(folder, '.ticket-workspace.json'), JSON.stringify({ schema: 2, ticket_id: id, title: id, repos: [], worker: { sessions: [{ ref: { thread_id: 'registered' }, display_name: 'Worker', model: 'test-model' }] } }));
   await fs.writeFile(path.join(folder, 'docs/discussion.md'), content);
@@ -168,7 +169,7 @@ test('status and show retain factory data when a sibling has damaged records', a
   await fs.writeFile(path.join(bad.root, 'docs/discussion.md'), 'x'.repeat(1024 * 1024 + 1));
   const dbFile = path.join(root, 'state.sqlite');
   database(dbFile).close();
-  const manager = await new RuntimeManager({ stateDir: path.join(root, 'runtime-state'), repoRoot: root, config: { dependencyCheck: async () => ({ ok: true }), t3StateDb: dbFile } }).init();
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'runtime-state'), workspace: writeWorkspace(path.join(root, 'workspace')), config: { dependencyCheck: async () => ({ ok: true }), t3StateDb: dbFile } }).init();
   const status = await manager.status();
   assert.equal(status.schemaVersion, '1');
   assert.equal(status.tickets.length, 2);
@@ -179,7 +180,7 @@ test('status and show retain factory data when a sibling has damaged records', a
   const damaged = await manager.status();
   assert.equal(damaged.tickets.find((entry) => entry.id === bad.id).factory.sources.workspace.state, 'unavailable');
   assert.equal(damaged.tickets.find((entry) => entry.id === good.id).factory.station, 'delivery');
-  const ui = await startUiServer({ manager, repoRoot: root, stateDir: manager.stateDir, preferredPort: 0 });
+  const ui = await startUiServer({ manager, workspace: manager.workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
   const apiStatus = await (await fetch(`${ui.url}/api/status`)).json();
   assert.equal(apiStatus.schemaVersion, '1');
@@ -283,12 +284,12 @@ INSERT INTO orchestration_v2_projection_subagents VALUES
   assert.deepEqual(facts.runs.map((run) => run.title), ['ACT plan review round 1', null]);
   assert.deepEqual(await fs.readFile(dbFile), before);
 
-  const manager = await new RuntimeManager({ stateDir: path.join(root, 'runtime-state'), repoRoot: root, config: { dependencyCheck: async () => ({ ok: true }), t3StateDb: dbFile } }).init();
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'runtime-state'), workspace: writeWorkspace(path.join(root, 'workspace')), config: { dependencyCheck: async () => ({ ok: true }), t3StateDb: dbFile } }).init();
   const status = await manager.status();
   const pipeline = status.tickets.find((entry) => entry.id === record.id).factory.pipeline;
   assert.equal(pipeline.step, 3);
   assert.deepEqual(pipeline.history.map((entry) => entry.phase), ['build']);
-  const ui = await startUiServer({ manager, repoRoot: root, stateDir: manager.stateDir, preferredPort: 0 });
+  const ui = await startUiServer({ manager, workspace: manager.workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
   const activity = await (await fetch(`${ui.url}/api/activity?ticket=${record.id}`)).json();
   assert.equal(activity.ticket, record.id);

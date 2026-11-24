@@ -51,6 +51,7 @@ async function createGitFixture() {
     config: {
       remote: 'origin',
       baseRef: 'staging',
+      workspaceBaseRef: 'staging',
       roles: [
         { role: 'api', root: api, branch: 'ticket/api' },
         { role: 'frontend', root: frontend, branch: 'ticket/frontend' },

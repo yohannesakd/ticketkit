@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { closeWorkspace, previewClose } from '../src/close-workspace.mjs';
+import { writeWorkspace } from './workspace-fixture.mjs';
 
-const REPO_ROOT = '/repo';
-const ROOT = '/repo/acelab-worktrees/T-1';
+const WORKSPACE = { configFile: '/repo/ticketkit.json', root: '/repo', baseRef: 'staging', remote: 'origin', archiveDir: 'archive' };
+const ROOT = '/repo/T-1';
 const PROCESS_MESSAGE = 'archive-ticket-workspace: ticket-owned processes still have a working directory inside the workspace; stop them before cleanup:';
 
 function ticket() {
@@ -31,9 +35,9 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}
         error.stderr = `${PROCESS_MESSAGE}\n${state.holders.map(([pid]) => `${pid}\t${ROOT}/frontend`).join('\n')}`;
         throw error;
       }
-      return { stdout: `Would archive tracked files and local Git history to ${REPO_ROOT}/acelab-worktrees/archive/T-1-x\n` };
+      return { stdout: `Would archive tracked files and local Git history to ${WORKSPACE.root}/archive/T-1-x\n` };
     }
-    return { stdout: `Archived T-1 to ${REPO_ROOT}/acelab-worktrees/archive/T-1-x and removed the live ticket root.\n` };
+    return { stdout: `Archived T-1 to ${WORKSPACE.root}/archive/T-1-x and removed the live ticket root.\n` };
   };
   const git = async (_cwd, args) => {
     if (args[0] === 'rev-parse') return head;
@@ -57,20 +61,20 @@ const MERGED = [{ number: 12, state: 'MERGED', url: 'https://github.com/x/y/pull
 
 test('close preview treats only the merged branch head as merged', async () => {
   const merged = harness({ pulls: MERGED });
-  const exact = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...merged });
+  const exact = await previewClose({ ticket: ticket(), workspace: WORKSPACE, ...merged });
   assert.equal(exact.branches[0].status, 'merged');
   assert.equal(exact.needsAbandon, false);
   assert.deepEqual(exact.blockers, []);
 
   const later = harness({ pulls: MERGED, head: 'head-2', ahead: '1' });
-  const changed = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...later });
+  const changed = await previewClose({ ticket: ticket(), workspace: WORKSPACE, ...later });
   assert.equal(changed.branches[0].status, 'changed-after-merge');
   assert.equal(changed.needsAbandon, true);
 });
 
 test('close preview reports an unreadable workspace state as unknown', async () => {
   const h = harness({ pulls: MERGED });
-  const preview = await previewClose({ ticket: ticket(), repoRoot: REPO_ROOT, ...h, readFile: async () => { throw new Error('ENOENT'); } });
+  const preview = await previewClose({ ticket: ticket(), workspace: WORKSPACE, ...h, readFile: async () => { throw new Error('ENOENT'); } });
   assert.equal(preview.branches[0].status, 'unknown');
   assert.equal(preview.needsAbandon, true);
 });
@@ -78,7 +82,7 @@ test('close preview reports an unreadable workspace state as unknown', async () 
 test('close refuses unmerged work without the abandon confirmation', async () => {
   const h = harness();
   await assert.rejects(
-    closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h }),
+    closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...h }),
     (error) => error.code === 'unmerged-work',
   );
   assert.equal(h.calls.some((call) => call.startsWith('stop') || / --confirm-delete \/repo/.test(call) && !call.includes('--dry-run')), false);
@@ -87,7 +91,7 @@ test('close refuses unmerged work without the abandon confirmation', async () =>
 test('close is blocked by a process that is not a ticket service', async () => {
   const h = harness({ pulls: MERGED, holders: [[500, 500, 'node'], [777, 777, 'zsh']] });
   await assert.rejects(
-    closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h }),
+    closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...h }),
     (error) => error.code === 'close-blocked' && error.message.includes('zsh (PID 777)'),
   );
   assert.equal(h.calls.some((call) => call.startsWith('stop')), false);
@@ -95,9 +99,33 @@ test('close is blocked by a process that is not a ticket service', async () => {
 
 test('close stops the ticket services before the script deletes the workspace', async () => {
   const h = harness({ pulls: MERGED, holders: [[500, 500, 'node'], [501, 500, 'node']] });
-  const result = await closeWorkspace({ ticketId: 'T-1', repoRoot: REPO_ROOT, ...h });
-  assert.equal(result.archivePath, `${REPO_ROOT}/acelab-worktrees/archive/T-1-x`);
+  const result = await closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...h });
+  assert.equal(result.archivePath, `${WORKSPACE.root}/archive/T-1-x`);
   const stop = h.calls.indexOf('stop T-1');
   const remove = h.calls.findIndex((call) => call.endsWith(`--confirm-delete ${ROOT}`) && !call.includes('--dry-run'));
   assert.ok(stop >= 0 && remove > stop, h.calls.join('\n'));
+});
+
+test('close runs the archive script with the daemon config from any working folder', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-close-')));
+  const workspace = writeWorkspace(path.join(root, 'workspace'));
+  await fs.mkdir(path.join(workspace.root, 'T-1'));
+  const previousCwd = process.cwd();
+  const previousConfig = process.env.TICKETKIT_CONFIG;
+  // launchd starts the daemon in /, where no ticketkit.json can be found.
+  process.chdir('/');
+  delete process.env.TICKETKIT_CONFIG;
+  t.after(async () => {
+    process.chdir(previousCwd);
+    if (previousConfig !== undefined) process.env.TICKETKIT_CONFIG = previousConfig;
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const preview = await previewClose({
+    ticket: { id: 'T-1', root: path.join(workspace.root, 'T-1'), roles: {} },
+    workspace,
+    readFile: async () => { throw new Error('ENOENT'); },
+  });
+  // The script found the workspace and reached its own ticket checks.
+  assert.match(preview.blockers.join('\n'), /missing .ticket-workspace.json/);
+  assert.equal(preview.archiveDir, path.join(workspace.root, 'archive'));
 });

@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { startUiServer } from '../src/ui-server.mjs';
 import { RuntimeManager } from '../src/daemon.mjs';
+import { writeWorkspace } from './workspace-fixture.mjs';
 
 function listen(handler) {
   const server = http.createServer(handler);
@@ -29,8 +30,10 @@ async function readResponse(response) {
 }
 
 test('dashboard serves a compact read model and safe lifecycle boundaries', async () => {
-  const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-ui-'));
-  const fixtureWorktree = path.join(repoRoot, 'acelab-worktrees', 'FIXTURE');
+  const fixtureRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-ui-'));
+  const workspace = writeWorkspace(path.join(fixtureRoot, 'workspace'));
+  const factoryMapFile = path.join(fixtureRoot, 'factory-map.json');
+  const fixtureWorktree = path.join(workspace.root, 'FIXTURE');
   const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-outside-'));
   await fs.mkdir(path.join(fixtureWorktree, 'docs'), { recursive: true });
   await fs.writeFile(path.join(fixtureWorktree, 'ticket.md'), '# Fixture\n');
@@ -117,7 +120,8 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   const ui = await startUiServer({
     manager,
     stateDir: '/tmp/acelab/runtime',
-    repoRoot,
+    workspace,
+    factoryMapFile,
     preferredPort: 0,
     openPath: async (filePath) => { calls.opened = filePath; },
   });
@@ -128,7 +132,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
 
     const missingMap = await readResponse(await fetch(`${ui.url}/api/factory-map`));
     assert.equal(missingMap.value.error.code, 'factory-map-missing');
-    await fs.writeFile(path.join(repoRoot, 'acelab-worktrees', 'factory-map.json'), JSON.stringify({
+    await fs.writeFile(factoryMapFile, JSON.stringify({
       lanes: ['Worker'],
       rows: [{ stage: 'build', tiles: [{ id: 'build', lane: 'Worker', title: 'Build' }] }],
     }));
@@ -282,14 +286,14 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     await ui.close();
     await close(app.server);
     await fs.rm(outsideRoot, { recursive: true, force: true });
-    await fs.rm(repoRoot, { recursive: true, force: true });
+    await fs.rm(fixtureRoot, { recursive: true, force: true });
   }
 });
 
 
 test('dashboard preloads hashed assets and refuses unknown or traversal paths', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-assets-'));
-  const ui = await startUiServer({ manager: {}, stateDir: root, repoRoot: root, preferredPort: 0 });
+  const ui = await startUiServer({ manager: {}, stateDir: root, workspace: writeWorkspace(root), preferredPort: 0 });
   t.after(async () => { await ui.close(); await fs.rm(root, { recursive: true, force: true }); });
   const home = await fetch(`${ui.url}/`);
   const index = await home.text();
@@ -332,7 +336,7 @@ test('dashboard preloads hashed assets and refuses unknown or traversal paths', 
 test('dashboard starts and stops the shared databases, and stopping needs confirmation', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-db-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  await fs.mkdir(path.join(root, 'acelab-worktrees'), { recursive: true });
+  const workspace = writeWorkspace(path.join(root, 'workspace'));
   const calls = path.join(root, 'docker-calls'), up = path.join(root, 'databases-up');
   const docker = path.join(root, 'docker');
   await fs.writeFile(docker, `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$1" = start ]; then touch "${up}"; else rm -f "${up}"; fi\n`, { mode: 0o755 });
@@ -341,8 +345,8 @@ test('dashboard starts and stops the shared databases, and stopping needs confir
     const reachable = await fs.access(up).then(() => true, () => false);
     return { ok: reachable, postgres: { reachable }, mongo: { reachable } };
   };
-  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), repoRoot: root, config: { dependencyCheck, dockerCommand: docker } }).init();
-  const ui = await startUiServer({ manager, repoRoot: root, stateDir: manager.stateDir, preferredPort: 0 });
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace, config: { dependencyCheck, dockerCommand: docker } }).init();
+  const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
   const action = async (body) => readResponse(await fetch(`${ui.url}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   const refused = await action({ action: 'databases-stop' });

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWrite, ensureDir, managerRoot, runtimeRoot, readJson, randomId, sleep, RuntimeError, LAUNCHD_LABEL } from './common.mjs';
+import { atomicWrite, ensureDir, runtimeRoot, readJson, randomId, sleep, RuntimeError, LAUNCHD_LABEL } from './common.mjs';
 import { execFileBounded, processInspectionAsync } from './process-utils.mjs';
 import { requestSocket } from './client.mjs';
 import { RuntimeLogger } from './logger.mjs';
@@ -25,10 +25,10 @@ export function plistPath() {
   return path.join(process.env.HOME || process.env.USERPROFILE || '', 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
 }
 
-export function plistContents({ cliPath, stateDir, repoRoot = managerRoot(), pathValue = process.env.PATH || '' }) {
+export function plistContents({ cliPath, stateDir, configFile, pathValue = process.env.PATH || '' }) {
   const stdout = path.join(stateDir, 'logs', 'daemon.stdout.log');
   const stderr = path.join(stateDir, 'logs', 'daemon.stderr.log');
-  const args = [process.execPath, cliPath, 'daemon', '--state-dir', stateDir, '--repo-root', repoRoot];
+  const args = [process.execPath, cliPath, 'daemon', '--state-dir', stateDir, '--config', configFile];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -39,7 +39,7 @@ export function plistContents({ cliPath, stateDir, repoRoot = managerRoot(), pat
   <array>${args.map((arg) => `<string>${xml(arg)}</string>`).join('')}</array>
   <key>WorkingDirectory</key><string>${xml(runtimeRoot())}</string>
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${xml(pathValue)}</string><key>ACELAB_RUNTIME_REPO_ROOT</key><string>${xml(repoRoot)}</string></dict>
+  <dict><key>PATH</key><string>${xml(pathValue)}</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -60,7 +60,7 @@ async function launchctl(args) {
   }
 }
 
-async function performInstallService({ cliPath, stateDir, repoRoot = managerRoot(), load = true } = {}) {
+async function performInstallService({ cliPath, stateDir, configFile, load = true } = {}) {
   if (process.platform !== 'darwin') return { installed: false, loaded: false, path: null, detail: 'macOS launchd is only available on macOS' };
   const file = plistPath();
   await ensureDir(path.dirname(file));
@@ -76,7 +76,7 @@ async function performInstallService({ cliPath, stateDir, repoRoot = managerRoot
   if (loadedBefore.ok && existing && !existing.includes(`<string>${xml(stateDir)}</string>`)) {
     throw new Error(`Refusing to replace the loaded Acelab runtime with another state directory: ${file}`);
   }
-  const plist = plistContents({ cliPath, stateDir, repoRoot, pathValue: process.env.PATH || '' });
+  const plist = plistContents({ cliPath, stateDir, configFile, pathValue: process.env.PATH || '' });
   if (loadedBefore.ok && !load && existing !== plist) throw new RuntimeError('service-loaded', 'Refusing to rewrite a loaded service without applying its configuration');
   // Reinstalling the same launchd configuration must still reload the daemon:
   // the CLI path points at mutable source, so an unchanged plist can otherwise
@@ -175,16 +175,16 @@ function serviceResultDetails(result) {
 export { LAUNCHD_LABEL };
 
 export async function installService(options = {}) {
-  const { cliPath, stateDir, repoRoot = managerRoot(), load = true, requestId: suppliedRequestId = null } = options;
+  const { cliPath, stateDir, configFile, load = true, requestId: suppliedRequestId = null } = options;
   const logger = stateDir ? new RuntimeLogger(stateDir, { component: 'service' }) : null;
   const requestId = suppliedRequestId || randomId('service');
-  await logger?.info('service.install.requested', { requestId, cliPath, stateDir, repoRoot, load });
+  await logger?.info('service.install.requested', { requestId, cliPath, stateDir, configFile, load });
   try {
     const result = await performInstallService(options);
     await logger?.info('service.install.succeeded', { requestId, ...serviceResultDetails(result) });
     return result;
   } catch (error) {
-    await logger?.error('service.install.failed', error, { requestId, cliPath, stateDir, repoRoot, load });
+    await logger?.error('service.install.failed', error, { requestId, cliPath, stateDir, configFile, load });
     throw error;
   }
 }

@@ -13,6 +13,12 @@ import { RuntimeManager } from '../src/daemon.mjs';
 import { discoverTickets, StateStore } from '../src/registry.mjs';
 import { RuntimeLogger } from '../src/logger.mjs';
 import { allocatePort, classifyConsoleFailure, classifyFailure, execFileBounded, httpProbe, processGroupId, processGroupPids, processInspectionAsync, processMatches, processInfo, signalOwnedGroup, waitForGroupExit } from '../src/process-utils.mjs';
+import { loadWorkspace } from '../src/config.mjs';
+import { writeWorkspace } from './workspace-fixture.mjs';
+
+// Each fixture keeps its workspace (ticket folders and ticketkit.json) in <root>/workspace.
+const configOf = (root) => path.join(root, 'workspace', 'ticketkit.json');
+const workspaceOf = (root) => loadWorkspace({ configPath: configOf(root), env: {} });
 
 const fixture = new URL('../fixtures/fixture-server.mjs', import.meta.url).pathname;
 const cli = path.resolve('bin/ticketkit');
@@ -26,7 +32,8 @@ function fixtureTempRoot(stateDir) {
 
 async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-'));
-  const worktree = path.join(root, 'acelab-worktrees', 'FIXTURE');
+  writeWorkspace(path.join(root, 'workspace'));
+  const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
   await fs.mkdir(backend, { recursive: true });
@@ -44,7 +51,7 @@ async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true
   }
   const manager = await new RuntimeManager({
     stateDir,
-    repoRoot: root,
+    workspace: workspaceOf(root),
     config: {
       apiLauncher: process.execPath,
       apiArgs: [fixture, 'api'],
@@ -188,7 +195,7 @@ test('discovers ticket notes, Linear, and docs links from ticket metadata', asyn
     '- Docs: docs',
   ].join('\n'));
 
-  const [ticket] = await discoverTickets(root);
+  const [ticket] = await discoverTickets(workspaceOf(root));
   assert.deepEqual(ticket.links, {
     linear: 'https://linear.app/example/issue/FIXTURE',
     ticket: pathToFileURL(path.join(worktree, 'ticket.md')).href,
@@ -489,7 +496,7 @@ test('normalizes legacy startup deadlines to the current defaults on manager boo
 
   const reloaded = await new RuntimeManager({
     stateDir,
-    repoRoot: root,
+    workspace: workspaceOf(root),
     config: {
       apiLauncher: process.execPath,
       apiArgs: [fixture, 'api'],
@@ -514,7 +521,7 @@ test('preserves an explicit startup deadline across manager boot', async () => {
 
   const reloaded = await new RuntimeManager({
     stateDir,
-    repoRoot: root,
+    workspace: workspaceOf(root),
     config: {
       dependencyCheck: async () => ({ ok: true }),
       startupDeadlineMs: 2_000,
@@ -989,7 +996,7 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
     ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
-  const started = await run(['start', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--timeout', '5', '--json']);
+  const started = await run(['start', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--timeout', '5', '--json']);
   const startedJson = JSON.parse(started.stdout);
   assert.equal(startedJson.ready, true);
   assert.match(startedJson.urls.api, /^http:\/\//);
@@ -1002,25 +1009,25 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
   assert.equal(startedJson.roles.api.log, undefined);
   assert.equal(startedJson.root, undefined);
   assert.equal(startedJson.roles.api.process.identity, undefined);
-  const frontendLogs = JSON.parse((await run(['logs', 'FIXTURE', 'fe', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
+  const frontendLogs = JSON.parse((await run(['logs', 'FIXTURE', 'fe', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(frontendLogs.role, 'frontend');
-  const status = await run(['status', '--state-dir', stateDir, '--repo-root', root, '--json']);
+  const status = await run(['status', '--state-dir', stateDir, '--config', configOf(root), '--json']);
   const statusJson = JSON.parse(status.stdout);
   assert.equal(statusJson.tickets[0].roles.frontend.state, 'ready');
   assert.equal(statusJson.tickets[0].root, undefined);
   assert.equal(statusJson.tickets[0].factory.station, 'workspace');
   assert.equal(statusJson.tickets[0].factory.sources.workspace.state, 'available');
-  const ticketStatus = JSON.parse((await run(['status', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
+  const ticketStatus = JSON.parse((await run(['status', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(ticketStatus.tickets.length, 1);
   assert.equal(ticketStatus.tickets[0].id, 'FIXTURE');
-  const shown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
-  assert.equal(shown.ticket.worktrees.backend, path.join(root, 'acelab-worktrees', 'FIXTURE', 'backend'));
+  const shown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
+  assert.equal(shown.ticket.worktrees.backend, path.join(root, 'workspace', 'FIXTURE', 'backend'));
   assert.equal(shown.ticket.metadata, undefined);
   assert.equal(shown.ticket.factory.station, 'workspace');
-  const verboseShown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json', '--verbose'])).stdout);
+  const verboseShown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json', '--verbose'])).stdout);
   assert.ok(verboseShown.ticket.metadata);
   assert.ok(verboseShown.ticket.roles.api.process.identity);
-  await run(['stop', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json']);
+  await run(['stop', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json']);
   const daemon = JSON.parse(await fs.readFile(path.join(stateDir, 'daemon.json'), 'utf8'));
   process.kill(daemon.pid, 'SIGTERM');
   await sleep(250);
@@ -1030,7 +1037,7 @@ test('CLI rejects unknown options with a usage exit code', async () => {
   const { root, stateDir } = await makeFixture({ createManager: false });
   const env = { ...process.env };
   await assert.rejects(
-    execFileAsync(process.execPath, [cli, 'status', '--nope', '--state-dir', stateDir, '--repo-root', root, '--json'], {
+    execFileAsync(process.execPath, [cli, 'status', '--nope', '--state-dir', stateDir, '--config', configOf(root), '--json'], {
       cwd: path.dirname(cli),
       env,
       timeout: 5_000,
@@ -1045,6 +1052,22 @@ test('CLI rejects unknown options with a usage exit code', async () => {
   );
 });
 
+test('CLI refuses a daemon that serves another workspace config', async () => {
+  const { root, stateDir } = await makeFixture({ createManager: false });
+  const other = writeWorkspace(path.join(root, 'other'));
+  const run = (config) => execFileAsync(process.execPath, [cli, 'status', '--state-dir', stateDir, '--config', config, '--json'], {
+    cwd: path.dirname(cli),
+    env: { ...process.env },
+    timeout: 15_000,
+    maxBuffer: 64 * 1024,
+  });
+  assert.equal(JSON.parse((await run(configOf(root))).stdout).tickets[0].id, 'FIXTURE');
+  await assert.rejects(run(other.configFile), (error) => {
+    assert.equal(JSON.parse(error.stdout).error.code, 'daemon-config-mismatch');
+    return true;
+  });
+});
+
 test('CLI start JSON includes one bounded actionable startup diagnostic', async () => {
   const { root, stateDir } = await makeFixture({ createManager: false, includeFrontend: false });
   const env = {
@@ -1057,7 +1080,7 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
 
   await assert.rejects(
-    run(['start', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--timeout', '1', '--json']),
+    run(['start', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--timeout', '1', '--json']),
     (error) => {
       const response = JSON.parse(error.stdout);
       const details = response.error.details;
@@ -1072,7 +1095,7 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
       return true;
     },
   );
-  const shown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
+  const shown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(shown.diagnostic.role, 'api');
   assert.equal(shown.diagnostic.kind, 'build-failed');
   assert.match(shown.diagnostic.excerpt, /MSB4166/);
@@ -1094,7 +1117,7 @@ test('CLI adopt JSON includes the startup diagnostic without a log follow-up', a
   await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
 
   await assert.rejects(
-    run(['adopt', 'FIXTURE', '--yes', '--timeout', '1', '--state-dir', stateDir, '--repo-root', root, '--json']),
+    run(['adopt', 'FIXTURE', '--yes', '--timeout', '1', '--state-dir', stateDir, '--config', configOf(root), '--json']),
     (error) => {
       const response = JSON.parse(error.stdout);
       const details = response.error.details;
@@ -1123,7 +1146,7 @@ test('CLI archives, lists, restores, and removes a ticket record', async () => {
     timeout: 15_000,
     maxBuffer: 128 * 1024,
   });
-  const common = ['--state-dir', stateDir, '--repo-root', root, '--json'];
+  const common = ['--state-dir', stateDir, '--config', configOf(root), '--json'];
 
   const archived = JSON.parse((await run(['archive', 'FIXTURE', '--yes', ...common])).stdout);
   assert.equal(archived.id, 'FIXTURE');
@@ -1161,7 +1184,7 @@ test('records structured lifecycle events and exposes the runtime log through th
     ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 256 * 1024 });
-  const common = ['--state-dir', stateDir, '--repo-root', root, '--json'];
+  const common = ['--state-dir', stateDir, '--config', configOf(root), '--json'];
   await run(['start', 'FIXTURE', '--timeout', '5', ...common]);
   await run(['stop', 'FIXTURE', ...common]);
   await run(['status', 'FIXTURE', ...common]);
@@ -1209,7 +1232,7 @@ test('treats a closed stdout pipe as a successful non-following read', async () 
   const logger = new RuntimeLogger(stateDir, { component: 'pipe-test' });
   for (let index = 0; index < 400; index += 1) await logger.info('test.pipe-output', { index, payload: 'x'.repeat(3_500) });
   await logger.flush();
-  const producer = spawn(process.execPath, [cli, 'logs', 'runtime', '--bytes', '1048576', '--state-dir', stateDir, '--repo-root', root, '--json'], {
+  const producer = spawn(process.execPath, [cli, 'logs', 'runtime', '--bytes', '1048576', '--state-dir', stateDir, '--config', configOf(root), '--json'], {
     cwd: path.dirname(cli),
     env: process.env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1233,12 +1256,12 @@ test('logs follow emits only new role output', async () => {
     ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
-  const common = ['--state-dir', stateDir, '--repo-root', root, '--json'];
+  const common = ['--state-dir', stateDir, '--config', configOf(root), '--json'];
   await run(['start', 'FIXTURE', '--timeout', '5', ...common]);
   const roleLog = path.join(stateDir, 'logs', 'FIXTURE', 'api.log');
   await fs.appendFile(roleLog, 'initial fixture output\n');
 
-  const follow = spawn(process.execPath, [cli, 'logs', 'FIXTURE', 'api', '--state-dir', stateDir, '--repo-root', root, '--json', '--bytes', '1024', '--follow'], {
+  const follow = spawn(process.execPath, [cli, 'logs', 'FIXTURE', 'api', '--state-dir', stateDir, '--config', configOf(root), '--json', '--bytes', '1024', '--follow'], {
     cwd: path.dirname(cli),
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1302,19 +1325,19 @@ test('CLI adopts verified external services through the daemon handoff', async (
   await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
   await waitForFixture(`http://127.0.0.1:${frontendPort}/`);
 
-  const observedJson = JSON.parse((await run(['status', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
+  const observedJson = JSON.parse((await run(['status', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(observedJson.tickets[0].roles.api.observedUrl, `http://localhost:${apiPort}`);
   assert.equal(observedJson.tickets[0].roles.api.port, undefined);
   assert.equal(observedJson.tickets[0].roles.api.url, undefined);
 
-  const adopted = JSON.parse((await run(['adopt', 'FIXTURE', '--yes', '--timeout', '5', '--state-dir', stateDir, '--repo-root', root, '--json'])).stdout);
+  const adopted = JSON.parse((await run(['adopt', 'FIXTURE', '--yes', '--timeout', '5', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(adopted.ports.api, apiPort);
   assert.equal(adopted.ports.frontend, frontendPort);
   assert.equal(adopted.roles.api.state, 'ready');
   assert.equal(adopted.roles.frontend.state, 'ready');
   assert.notEqual(adopted.roles.api.process.pid, apiExternal.pid);
   assert.notEqual(adopted.roles.frontend.process.pid, frontendExternal.pid);
-  await run(['stop', 'FIXTURE', '--state-dir', stateDir, '--repo-root', root, '--json']);
+  await run(['stop', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json']);
 });
 
 test('transient health failure and shared dependency outage leave existing servers running', async () => {

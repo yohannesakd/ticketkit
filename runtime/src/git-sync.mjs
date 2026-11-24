@@ -101,13 +101,13 @@ function roleFailure(result, error, fallbackCode = 'sync-staging-failed') {
 
 function ensureRepositoryConfig(config) {
   const remote = safeGitRef(config?.remote || 'origin', 'remote');
-  const configuredBase = sourceBranch(config?.baseRef || 'staging');
-  const baseRef = safeGitRef(configuredBase, 'base_ref');
-  if (baseRef !== 'staging') {
+  const expected = sourceBranch(config?.workspaceBaseRef);
+  const baseRef = safeGitRef(sourceBranch(config?.baseRef || expected), 'base_ref');
+  if (baseRef !== expected) {
     throw new RuntimeError(
       'unsupported-sync-source',
-      `Sync staging only accepts base_ref staging; manifest declares ${baseRef}`,
-      { expected: 'staging', actual: baseRef },
+      `Sync only accepts the workspace base_ref ${expected}; manifest declares ${baseRef}`,
+      { expected, actual: baseRef },
     );
   }
   const repositories = (config?.roles || [])
@@ -176,13 +176,14 @@ function syncSummary({ ticket, remote, baseRef, roles, status }) {
   };
 }
 
-export function buildGitSyncConfig(ticket) {
+export function buildGitSyncConfig(ticket, workspaceBaseRef) {
   const metadata = ticket?.metadata || {};
   const entries = Array.isArray(metadata.repos) ? metadata.repos : [];
   const entryFor = (name) => entries.find((entry) => entry?.name === name);
   return {
     remote: metadata.remote || 'origin',
-    baseRef: ticket?.baseRef || metadata.base_ref || 'staging',
+    baseRef: ticket?.baseRef || metadata.base_ref || workspaceBaseRef,
+    workspaceBaseRef,
     roles: [
       { role: 'api', root: ticket?.backendRoot, branch: entryFor('backend')?.branch || null },
       { role: 'frontend', root: ticket?.frontendRoot, branch: entryFor('frontend')?.branch || null },

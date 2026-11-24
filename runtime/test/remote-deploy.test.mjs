@@ -271,9 +271,9 @@ test('dashboard jobs run the CLI detached, one per ticket, and report its error'
     spawned.push({ file, args, options, child });
     return child;
   };
-  const jobs = new DeployJobs({ stateDir, repoRoot: '/repo', cliPath: '/cli/aceticket', spawnFn });
+  const jobs = new DeployJobs({ stateDir, configFile: '/repo/ticketkit.json', cliPath: '/cli/aceticket', spawnFn });
   const job = jobs.start('DEMO-520', 'deploy', ['--only', 'api']);
-  assert.deepEqual(spawned[0].args, ['/cli/aceticket', 'deploy', 'DEMO-520', '--only', 'api', '--yes', '--json', '--state-dir', stateDir, '--repo-root', '/repo']);
+  assert.deepEqual(spawned[0].args, ['/cli/aceticket', 'deploy', 'DEMO-520', '--only', 'api', '--yes', '--json', '--state-dir', stateDir, '--config', '/repo/ticketkit.json']);
   assert.equal(spawned[0].options.detached, true);
   assert.throws(() => jobs.start('DEMO-520', 'undeploy'), { code: 'deploy-in-progress' });
 

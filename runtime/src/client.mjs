@@ -8,7 +8,6 @@ import {
   DEFAULT_API_START_TIMEOUT_MS,
   RuntimeError,
   ensureDir,
-  managerRoot,
   runtimeRoot,
   randomId,
   sleep, LAUNCHD_LABEL } from './common.mjs';
@@ -40,14 +39,14 @@ async function waitForDaemon(stateDir, timeoutMs) {
   return null;
 }
 
-async function liveDaemonMetadata(stateDir, repoRoot, cliPath) {
+async function liveDaemonMetadata(stateDir, configFile, cliPath) {
   let metadata;
   try {
     metadata = JSON.parse(await fs.readFile(path.join(stateDir, 'daemon.json'), 'utf8'));
   } catch {
     return null;
   }
-  if (!metadata?.pid || metadata.repoRoot && metadata.repoRoot !== repoRoot) return null;
+  if (!metadata?.pid || metadata.configFile !== configFile) return null;
   const inspection = await processInspectionAsync(Number(metadata.pid));
   if (inspection.state === 'indeterminate') {
     throw new RuntimeError('daemon-ownership-uncertain', 'Could not verify whether the recorded runtime daemon is alive', {
@@ -157,20 +156,26 @@ export async function requestSocket(socketPath, request, timeoutMs = 120_000) {
   });
 }
 
-export async function ensureDaemon({ stateDir, repoRoot = managerRoot(), cliPath, logger = null, quiet = false }) {
+// One state directory serves one workspace config; a daemon for another config is never reused.
+function assertSameConfig(daemon, configFile) {
+  if (!daemon || daemon.configFile === configFile) return;
+  throw new RuntimeError('daemon-config-mismatch', `This state directory belongs to the daemon for ${daemon.configFile || 'another workspace'}; stop it or pass --state-dir`, { configFile, actual: daemon.configFile || null });
+}
+
+export async function ensureDaemon({ stateDir, configFile, cliPath, logger = null, quiet = false }) {
   await ensureDir(stateDir);
   const existing = await ping(stateDir);
-  if (existing?.repoRoot && existing.repoRoot !== repoRoot) throw new RuntimeError('daemon-root-mismatch', 'This state directory belongs to another workspace root', {repoRoot, actual:existing.repoRoot});
+  assertSameConfig(existing, configFile);
   if (existing) {
-    if (!quiet) await logger?.debug('client.daemon.reused', { stateDir, repoRoot, pid: existing.pid, identity: existing.identity });
+    if (!quiet) await logger?.debug('client.daemon.reused', { stateDir, configFile, pid: existing.pid, identity: existing.identity });
     return existing;
   }
   // A live daemon can be temporarily busy in an asynchronous inspection or
   // startup transition. Never kickstart or duplicate it merely because a
   // short ping missed its reply; send the real request to that same socket.
-  const live = await liveDaemonMetadata(stateDir, repoRoot, cliPath);
+  const live = await liveDaemonMetadata(stateDir, configFile, cliPath);
   if (live) {
-    if (!quiet) await logger?.warn('client.daemon.busy', { stateDir, repoRoot, pid: live.pid, identity: live.identity });
+    if (!quiet) await logger?.warn('client.daemon.busy', { stateDir, configFile, pid: live.pid, identity: live.identity });
     return live;
   }
   if (process.platform === 'darwin') {
@@ -182,14 +187,16 @@ export async function ensureDaemon({ stateDir, repoRoot = managerRoot(), cliPath
     if (launchdOwnsState) {
       const ready = await waitForDaemon(stateDir, 15000);
       if (ready) {
-        await logger?.info('client.daemon.launchd-ready', { stateDir, repoRoot, pid: ready.pid, identity: ready.identity });
+        assertSameConfig(ready, configFile);
+        await logger?.info('client.daemon.launchd-ready', { stateDir, configFile, pid: ready.pid, identity: ready.identity });
         return ready;
       }
       const recovery = await kickstartLaunchdService(stateDir, logger);
       if (recovery.ok) {
         const recovered = await waitForDaemon(stateDir, 15000);
         if (recovered) {
-          await logger?.info('client.daemon.launchd-recovered', { stateDir, repoRoot, pid: recovered.pid, identity: recovered.identity });
+          assertSameConfig(recovered, configFile);
+          await logger?.info('client.daemon.launchd-recovered', { stateDir, configFile, pid: recovered.pid, identity: recovered.identity });
           return recovered;
         }
       }
@@ -204,14 +211,14 @@ export async function ensureDaemon({ stateDir, repoRoot = managerRoot(), cliPath
   const release = await acquireLock(stateDir, 'daemon-start');
   try {
     const afterLock = await ping(stateDir);
+    assertSameConfig(afterLock, configFile);
     if (afterLock) return afterLock;
     const daemonCli = cliPath || path.join(runtimeRoot(), 'bin', 'ticketkit');
-    await logger?.info('client.daemon.spawn-requested', { stateDir, repoRoot, executable: daemonCli });
+    await logger?.info('client.daemon.spawn-requested', { stateDir, configFile, executable: daemonCli });
     const logFile = path.join(stateDir, 'daemon.log');
     const logFd = fsSync.openSync(logFile, 'a', 0o600);
-    const child = spawn(process.execPath, [daemonCli, 'daemon', '--state-dir', stateDir, '--repo-root', repoRoot], {
+    const child = spawn(process.execPath, [daemonCli, 'daemon', '--state-dir', stateDir, '--config', configFile], {
       cwd: runtimeRoot(),
-      env: { ...process.env, ACELAB_RUNTIME_REPO_ROOT: repoRoot },
       detached: true,
       stdio: ['ignore', logFd, logFd],
     });
@@ -222,7 +229,7 @@ export async function ensureDaemon({ stateDir, repoRoot = managerRoot(), cliPath
     while (Date.now() < deadline) {
       const ready = await ping(stateDir, 1_000);
       if (ready) {
-        await logger?.info('client.daemon.spawned', { stateDir, repoRoot, pid: ready.pid, identity: ready.identity });
+        await logger?.info('client.daemon.spawned', { stateDir, configFile, pid: ready.pid, identity: ready.identity });
         return ready;
       }
       await sleep(100);
@@ -237,7 +244,7 @@ export async function ensureDaemon({ stateDir, repoRoot = managerRoot(), cliPath
   }
 }
 
-export async function daemonRequest({ stateDir, repoRoot = managerRoot(), cliPath, ...request }) {
+export async function daemonRequest({ stateDir, configFile, cliPath, ...request }) {
   const logger = new RuntimeLogger(stateDir, { component: 'client' });
   const requestId = request.requestId || randomId('request');
   const payload = { ...request, requestId };
@@ -258,7 +265,7 @@ export async function daemonRequest({ stateDir, repoRoot = managerRoot(), cliPat
   let connectedDaemon = null;
   if (!readOnly) await logger.info('client.request.started', fields);
   try {
-    const daemon = await ensureDaemon({ stateDir, repoRoot, cliPath, logger, quiet: readOnly });
+    const daemon = await ensureDaemon({ stateDir, configFile, cliPath, logger, quiet: readOnly });
     connectedDaemon = daemon;
     const configuredAttemptDeadline = request.timeoutMs
       || Math.max(
@@ -286,7 +293,7 @@ export async function daemonRequest({ stateDir, repoRoot = managerRoot(), cliPat
     }
     await logger.warn('client.request.retrying', { ...fields, durationMs: Date.now() - startedAt, reason: error.code });
     try {
-      await ensureDaemon({ stateDir, repoRoot, cliPath, logger, quiet: true });
+      await ensureDaemon({ stateDir, configFile, cliPath, logger, quiet: true });
       const result = (await requestSocket(daemonSocket(stateDir), payload)).result;
       await logger.info('client.request.retry-succeeded', { ...fields, durationMs: Date.now() - startedAt });
       return result;

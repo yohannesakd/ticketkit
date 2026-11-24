@@ -33,6 +33,25 @@ test('finds the nearest config above the working folder unless one is named', ()
   assert.throws(() => findConfigPath({ env: {}, cwd: '/' }), { code: 'config-missing' });
 });
 
+test('gives one config path for a symlinked and a real workspace folder', () => {
+  const real = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ticketkit-config-')));
+  try {
+    fs.writeFileSync(path.join(real, 'ticketkit.json'), '{}');
+    const link = `${real}-link`;
+    fs.symlinkSync(real, link);
+    try {
+      const expected = path.join(real, 'ticketkit.json');
+      assert.equal(findConfigPath({ env: {}, cwd: real }), expected);
+      assert.equal(findConfigPath({ configPath: path.join(link, 'ticketkit.json'), env: {}, cwd: '/' }), expected);
+      assert.equal(findConfigPath({ env: { TICKETKIT_CONFIG: path.join(link, 'ticketkit.json') }, cwd: '/' }), expected);
+    } finally {
+      fs.rmSync(link);
+    }
+  } finally {
+    fs.rmSync(real, { recursive: true, force: true });
+  }
+});
+
 test('rejects unknown settings, bad values, and inconsistent repositories with their path', () => {
   const repos = [{ name: 'app', source: '.' }];
   const cases = [

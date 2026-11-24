@@ -5,7 +5,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RuntimeError } from './common.mjs';
+import { RuntimeError, runtimeRoot } from './common.mjs';
 import { execFileBounded } from './process-utils.mjs';
 import { createGh, createGit, githubRepository } from './remote-deploy.mjs';
 
@@ -19,13 +19,11 @@ const SAFE_STATUSES = new Set(['merged', 'no-changes']);
 
 const closing = new Set();
 
-function scriptPath(repoRoot) {
-  return path.join(path.resolve(repoRoot), 'acelab-worktrees', 'scripts', 'archive-ticket-workspace.sh');
-}
+const ARCHIVE_SCRIPT = path.join(runtimeRoot(), '..', 'scripts', 'archive-ticket-workspace.sh');
 
-function workspaceRoot(ticket, repoRoot) {
+function ticketRoot(ticket, workspace) {
   const root = path.resolve(String(ticket?.root || ''));
-  if (!ticket?.root || path.dirname(root) !== path.join(path.resolve(repoRoot), 'acelab-worktrees') || path.basename(root) === 'archive') {
+  if (!ticket?.root || path.dirname(root) !== path.resolve(workspace.root) || path.basename(root) === workspace.archiveDir) {
     throw new RuntimeError('close-unsupported-root', `${ticket?.id || 'The ticket'} has no closable workspace folder`, { root: ticket?.root || null });
   }
   return root;
@@ -35,9 +33,15 @@ function outputText(value) {
   return String(value || '').replace(/^archive-ticket-workspace: /gm, '').trim();
 }
 
-async function runArchiveScript(exec, repoRoot, args, timeout) {
+// The daemon may run from any folder (launchd uses /), so the script gets the
+// daemon's config file instead of searching for one.
+async function runArchiveScript(exec, workspace, args, timeout) {
   try {
-    const { stdout } = await exec('/bin/bash', [scriptPath(repoRoot), ...args], { timeout, maxBuffer: MAX_OUTPUT_BYTES });
+    const { stdout } = await exec('/bin/bash', [ARCHIVE_SCRIPT, ...args], {
+      timeout,
+      maxBuffer: MAX_OUTPUT_BYTES,
+      env: { ...process.env, TICKETKIT_CONFIG: workspace.configFile },
+    });
     return { ok: true, output: outputText(stdout) };
   } catch (error) {
     return { ok: false, output: outputText(error?.stderr || error?.stdout || error?.message) };
@@ -67,9 +71,9 @@ function ticketGroups(ticket) {
 
 // Runs the dry run and separates the ticket's own services, which the close
 // stops first, from every other blocker.
-async function inspectArchive({ ticket, repoRoot, exec }) {
-  const root = workspaceRoot(ticket, repoRoot);
-  const dryRun = await runArchiveScript(exec, repoRoot, ['--dry-run', '--confirm-delete', root], PREVIEW_TIMEOUT_MS);
+async function inspectArchive({ ticket, workspace, exec }) {
+  const root = ticketRoot(ticket, workspace);
+  const dryRun = await runArchiveScript(exec, workspace, ['--dry-run', '--confirm-delete', root], PREVIEW_TIMEOUT_MS);
   if (dryRun.ok) return { root, plan: dryRun.output.split('\n').filter(Boolean), blockers: [], servicesToStop: false };
   const pids = blockingPids(dryRun.output);
   if (!pids.length) return { root, plan: [], blockers: [dryRun.output], servicesToStop: false };
@@ -109,7 +113,7 @@ async function branchStatus({ role, root, branch, remote, baseRef, git, gh }) {
 
 // Branches come from the workspace state file that the archive script also
 // reads. An unreadable file is reported as unknown, never as safe.
-async function inspectBranches({ root, git, gh, readFile }) {
+async function inspectBranches({ root, baseRef: defaultBaseRef, git, gh, readFile }) {
   let state;
   try {
     state = JSON.parse(await readFile(path.join(root, '.ticket-workspace.json'), 'utf8'));
@@ -117,7 +121,7 @@ async function inspectBranches({ root, git, gh, readFile }) {
     return [{ role: 'workspace', branch: '.ticket-workspace.json', status: 'unknown', error: error.message }];
   }
   const remote = state.remote || 'origin';
-  const baseRef = String(state.base_ref || 'staging').replace(/^refs\/heads\//, '');
+  const baseRef = String(state.base_ref || defaultBaseRef).replace(/^refs\/heads\//, '');
   return Promise.all((state.repos || []).map((repo) => branchStatus({
     role: repo.name === 'backend' ? 'api' : repo.name,
     root: path.join(root, repo.target || repo.name),
@@ -129,17 +133,17 @@ async function inspectBranches({ root, git, gh, readFile }) {
   })));
 }
 
-export async function previewClose({ ticket, repoRoot, exec = execFileBounded, git = createGit(), gh = createGh(), readFile = fs.readFile }) {
-  const root = workspaceRoot(ticket, repoRoot);
+export async function previewClose({ ticket, workspace, exec = execFileBounded, git = createGit(), gh = createGh(), readFile = fs.readFile }) {
+  const root = ticketRoot(ticket, workspace);
   const [archive, branches] = await Promise.all([
-    inspectArchive({ ticket, repoRoot, exec }),
-    inspectBranches({ root, git, gh, readFile }),
+    inspectArchive({ ticket, workspace, exec }),
+    inspectBranches({ root, baseRef: workspace.baseRef, git, gh, readFile }),
   ]);
   return {
     schemaVersion: '1',
     ticket: ticket.id,
     root: archive.root,
-    archiveDir: path.join(path.resolve(repoRoot), 'acelab-worktrees', 'archive'),
+    archiveDir: path.join(path.resolve(workspace.root), workspace.archiveDir),
     plan: archive.plan,
     blockers: archive.blockers,
     servicesToStop: archive.servicesToStop,
@@ -148,10 +152,10 @@ export async function previewClose({ ticket, repoRoot, exec = execFileBounded, g
   };
 }
 
-async function waitForServicesToStop({ ticket, repoRoot, exec, sleep }) {
+async function waitForServicesToStop({ ticket, workspace, exec, sleep }) {
   const deadline = Date.now() + STOP_WAIT_MS;
   for (;;) {
-    const archive = await inspectArchive({ ticket, repoRoot, exec });
+    const archive = await inspectArchive({ ticket, workspace, exec });
     if (archive.blockers.length) throw new RuntimeError('close-blocked', archive.blockers[0], { blockers: archive.blockers });
     if (!archive.servicesToStop) return;
     if (Date.now() >= deadline) throw new RuntimeError('close-blocked', 'The ticket services did not stop in time; the workspace was not changed');
@@ -163,7 +167,7 @@ async function waitForServicesToStop({ ticket, repoRoot, exec, sleep }) {
 export async function closeWorkspace({
   manager,
   ticketId,
-  repoRoot,
+  workspace,
   abandonUnmerged = false,
   requestId = null,
   exec = execFileBounded,
@@ -176,16 +180,16 @@ export async function closeWorkspace({
   closing.add(ticketId);
   try {
     const { ticket } = await manager.show(ticketId, { requestId });
-    const preview = await previewClose({ ticket, repoRoot, exec, git, gh, readFile });
+    const preview = await previewClose({ ticket, workspace, exec, git, gh, readFile });
     if (preview.blockers.length) throw new RuntimeError('close-blocked', preview.blockers[0], { blockers: preview.blockers });
     if (preview.needsAbandon && abandonUnmerged !== true) {
       throw new RuntimeError('unmerged-work', `${ticket.id} has branches that are not merged; confirm abandoning that work to close it`);
     }
     if (preview.servicesToStop) {
       await manager.stopTicket(ticket.id, null, { requestId });
-      await waitForServicesToStop({ ticket, repoRoot, exec, sleep });
+      await waitForServicesToStop({ ticket, workspace, exec, sleep });
     }
-    const result = await runArchiveScript(exec, repoRoot, ['--confirm-delete', preview.root], CLOSE_TIMEOUT_MS);
+    const result = await runArchiveScript(exec, workspace, ['--confirm-delete', preview.root], CLOSE_TIMEOUT_MS);
     if (!result.ok) throw new RuntimeError('close-failed', result.output || 'The archive script failed', { output: result.output });
     const archivePath = result.output.match(/^Archived \S+ to (.+?) and removed the live ticket root\.$/m)?.[1] || null;
     return { ticket: ticket.id, root: preview.root, archivePath, output: result.output };

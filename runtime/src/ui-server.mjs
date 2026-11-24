@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath, URL } from 'node:url';
 import { closeWorkspace, previewClose } from './close-workspace.mjs';
-import { loadFactoryMap } from './factory-map.mjs';
+import { FACTORY_MAP_PATH, loadFactoryMap } from './factory-map.mjs';
 import { canonicalRole, nowIso, randomId, RuntimeError } from './common.mjs';
 import {
   DeployJobs,
@@ -291,13 +291,13 @@ function requiredTicket(value) {
   return ticket;
 }
 
-async function localTicketPath(value, repoRoot) {
+async function localTicketPath(value, workspaceRoot) {
   if (typeof value !== 'string' || !value) return null;
   try {
     const parsed = new URL(value);
     if (parsed.protocol !== 'file:') return null;
     const filePath = path.resolve(fileURLToPath(parsed));
-    const worktreesRoot = `${path.resolve(path.join(repoRoot, 'acelab-worktrees'))}${path.sep}`;
+    const worktreesRoot = `${path.resolve(workspaceRoot)}${path.sep}`;
     const [resolvedPath, resolvedRoot] = await Promise.all([
       fs.realpath(filePath),
       fs.realpath(worktreesRoot),
@@ -318,14 +318,14 @@ async function openLocalPath(filePath) {
   await execFileAsync(command, [filePath], { timeout: 5_000 });
 }
 
-async function openTicketLink(manager, ticketInput, linkKind, repoRoot, opener) {
+async function openTicketLink(manager, ticketInput, linkKind, workspaceRoot, opener) {
   const ticket = requiredTicket(ticketInput);
   if (!['ticket', 'docs'].includes(linkKind)) {
     throw new RuntimeError('invalid-link', 'Only ticket notes and the docs folder can be opened locally');
   }
   const shown = await manager.show(ticket, { requestId: randomId('ui-open') });
   const target = shown.ticket?.links?.[linkKind];
-  const filePath = await localTicketPath(target, repoRoot);
+  const filePath = await localTicketPath(target, workspaceRoot);
   if (!filePath) {
     throw new RuntimeError('link-not-found', `No local ${linkKind === 'ticket' ? 'ticket notes' : 'docs folder'} link is available`);
   }
@@ -458,13 +458,13 @@ function validateMutationRequest(request, port) {
 // Cloud Run deploys reuse the CLI: the dashboard previews the plan, then runs the
 // confirmed command as a background job and polls the recorded deployment.
 async function planTicketDeploy(deploy, ticketInput, role) {
-  const ticket = await findDeployTicket(deploy.repoRoot, ticketInput);
+  const ticket = await findDeployTicket(deploy.workspace, ticketInput);
   const roles = normalizeRoles(role);
   return { ticket, roles, plan: await planDeployment({ ticket, roles, git: createGit(), gh: createGh(), store: deploy.store }) };
 }
 
 async function describeTicketDeploys(deploy, ticketInput, live) {
-  const ticket = await findDeployTicket(deploy.repoRoot, ticketInput);
+  const ticket = await findDeployTicket(deploy.workspace, ticketInput);
   const value = await describeDeployments({ store: deploy.store, ticketId: ticket.id, gh: live ? createGh() : null, live });
   return {
     schemaVersion: '1',
@@ -526,7 +526,7 @@ async function performAction(manager, body, deploy) {
 
   if (action === 'undeploy') {
     if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Confirm before deleting the deployed frontend');
-    const ticket = await findDeployTicket(deploy.repoRoot, requiredTicket(body.ticket));
+    const ticket = await findDeployTicket(deploy.workspace, requiredTicket(body.ticket));
     if ((await deploy.store.read(ticket.id)).roles.frontend?.status !== 'deployed') throw new RuntimeError('not-deployed', `No deployed frontend is recorded for ${ticket.id}`);
     return { action, job: deploy.jobs.start(ticket.id, 'undeploy', ['--only', 'frontend']) };
   }
@@ -556,7 +556,7 @@ async function performAction(manager, body, deploy) {
     if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Review the close preview before archiving and deleting the workspace');
     return {
       action,
-      close: await closeWorkspace({ manager, ticketId: ticket, repoRoot: deploy.repoRoot, abandonUnmerged: body.abandonUnmerged === true, requestId }),
+      close: await closeWorkspace({ manager, ticketId: ticket, workspace: deploy.workspace, abandonUnmerged: body.abandonUnmerged === true, requestId }),
     };
   }
 
@@ -588,7 +588,8 @@ function listen(server, port) {
 export async function startUiServer({
   manager,
   stateDir,
-  repoRoot,
+  workspace,
+  factoryMapFile = FACTORY_MAP_PATH,
   logger = null,
   getManagerReady = () => manager,
   getManagerStatus = () => 'ready',
@@ -596,7 +597,7 @@ export async function startUiServer({
   preferredPort = Number(process.env.ACELAB_RUNTIME_UI_PORT || DEFAULT_UI_PORT),
 } = {}) {
   if (!manager) throw new Error('UI server requires the runtime manager');
-  const deploy = { repoRoot, store: new DeploymentStore(stateDir), jobs: new DeployJobs({ stateDir, repoRoot }) };
+  const deploy = { workspace, store: new DeploymentStore(stateDir), jobs: new DeployJobs({ stateDir, configFile: workspace.configFile }) };
   const assetRoot = new URL('../ui/', import.meta.url);
   const assets = new Map();
   const index = { content: await fs.readFile(new URL('index.html', assetRoot)), contentType: 'text/html; charset=utf-8' };
@@ -633,7 +634,7 @@ export async function startUiServer({
         return;
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/factory-map') {
-        json(response, 200, { schemaVersion: '1', map: await loadFactoryMap(repoRoot) });
+        json(response, 200, { schemaVersion: '1', map: await loadFactoryMap(factoryMapFile) });
         return;
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/status') {
@@ -698,7 +699,7 @@ export async function startUiServer({
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/close-preview') {
         const { ticket } = await manager.show(requiredTicket(requestUrl.searchParams.get('ticket')));
-        json(response, 200, await previewClose({ ticket, repoRoot }));
+        json(response, 200, await previewClose({ ticket, workspace }));
         return;
       }
       if (request.method === 'POST' && requestUrl.pathname === '/api/action') {
@@ -730,7 +731,7 @@ export async function startUiServer({
         const initialized = await getManagerReady();
         if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager is not ready');
         const body = await readJsonBody(request);
-        const opened = await openTicketLink(manager, body.ticket, String(body.link || '').trim(), repoRoot, openPath);
+        const opened = await openTicketLink(manager, body.ticket, String(body.link || '').trim(), workspace.root, openPath);
         json(response, 200, { schemaVersion: '1', opened: true, ...opened });
         return;
       }
@@ -763,8 +764,8 @@ export async function startUiServer({
   }
   actualPort = server.address().port;
   const url = `http://127.0.0.1:${actualPort}`;
-  if (fallback) await logger?.warn('ui.server.port-fallback', { stateDir, repoRoot, preferredPort: port, port: actualPort });
-  await logger?.info('ui.server.started', { stateDir, repoRoot, port: actualPort, url });
+  if (fallback) await logger?.warn('ui.server.port-fallback', { stateDir, workspaceRoot: workspace.root, preferredPort: port, port: actualPort });
+  await logger?.info('ui.server.started', { stateDir, workspaceRoot: workspace.root, port: actualPort, url });
   return {
     server,
     port: actualPort,
@@ -772,7 +773,7 @@ export async function startUiServer({
     async close() {
       if (!server.listening) return;
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-      await logger?.info('ui.server.stopped', { stateDir, repoRoot, port: actualPort });
+      await logger?.info('ui.server.stopped', { stateDir, workspaceRoot: workspace.root, port: actualPort });
     },
   };
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { loadWorkspace } from '../src/config.mjs';
 
 const execFileAsync = promisify(execFile);
 const runtimeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,6 +13,9 @@ const installRoot = path.join(os.homedir(), 'Applications');
 const appPath = path.join(installRoot, 'ticketkit.app');
 const appRoot = path.join(appPath, 'Contents', 'Resources', 'app');
 const markerPath = path.join(appRoot, 'desktop', 'runtime-config.json');
+// The app serves the workspace whose config is found from here (--config, TICKETKIT_CONFIG, or the nearest ticketkit.json).
+const configFlag = process.argv.indexOf('--config');
+const workspace = loadWorkspace({ configPath: configFlag >= 0 ? process.argv[configFlag + 1] : null });
 
 const copiedPaths = [
   'bin',
@@ -89,7 +93,8 @@ async function install() {
   }
 
   await fs.writeFile(markerPath, `${JSON.stringify({
-    repoRoot: path.resolve(runtimeRoot, '..', '..'),
+    configFile: workspace.configFile,
+    workspaceRoot: workspace.root,
     installedFrom: runtimeRoot,
     installedAt: new Date().toISOString(),
   }, null, 2)}\n`);
@@ -98,7 +103,7 @@ async function install() {
   await replacePlistValue(plistPath, 'CFBundleName', 'ticketkit');
   await replacePlistValue(plistPath, 'CFBundleIdentifier', 'dev.ticketkit.desktop');
   const signed = await signBundle();
-  return { appPath, repoRoot: path.resolve(runtimeRoot, '..', '..'), signed };
+  return { appPath, configFile: workspace.configFile, signed };
 }
 
 try {

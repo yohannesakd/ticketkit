@@ -182,8 +182,8 @@ export class DeploymentStore {
   }
 }
 
-export async function findDeployTicket(repoRoot, input) {
-  const tickets = await discoverTickets(repoRoot);
+export async function findDeployTicket(workspace, input) {
+  const tickets = await discoverTickets(workspace);
   const wanted = String(input).toLowerCase();
   const ticket = tickets.find((item) => item.id.toLowerCase() === wanted || path.basename(item.root).toLowerCase() === wanted);
   if (!ticket) throw new RuntimeError('ticket-not-found', `No ticket workspace named ${input}`, { ticket: input });
@@ -498,10 +498,10 @@ export async function describeDeployments({ store, ticketId = null, gh = null, h
 // <state-dir>/deployments/<TICKET>.log, so a daemon reload does not stop a deploy.
 // One job runs per ticket; the last finished job stays visible until the next one.
 export class DeployJobs {
-  constructor({ stateDir, repoRoot, cliPath = path.join(runtimeRoot(), 'bin', 'ticketkit'), spawnFn = spawn }) {
+  constructor({ stateDir, configFile, cliPath = path.join(runtimeRoot(), 'bin', 'ticketkit'), spawnFn = spawn }) {
     this.store = new DeploymentStore(stateDir);
     this.stateDir = stateDir;
-    this.repoRoot = repoRoot;
+    this.configFile = configFile;
     this.cliPath = cliPath;
     this.spawnFn = spawnFn;
     this.jobs = new Map();
@@ -519,7 +519,7 @@ export class DeployJobs {
     fs.writeSync(fd, `\n# ${nowIso()} ${command} ${ticketId} ${flags.join(' ')}\n`);
     let child;
     try {
-      child = this.spawnFn(process.execPath, [this.cliPath, command, ticketId, ...flags, '--yes', '--json', '--state-dir', this.stateDir, '--repo-root', this.repoRoot], {
+      child = this.spawnFn(process.execPath, [this.cliPath, command, ticketId, ...flags, '--yes', '--json', '--state-dir', this.stateDir, '--config', this.configFile], {
         cwd: runtimeRoot(),
         detached: true,
         stdio: ['ignore', fd, fd],
