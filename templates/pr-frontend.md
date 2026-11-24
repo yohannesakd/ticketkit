@@ -1,7 +1,5 @@
 <Linear ticket link>
 
-<One or two sentences explaining what changed and why.>
+<One or two sentences or a few bullets about the code changes and why.>
 
-CI: <result>
-
-<!-- Add before/after screenshots for visual changes and material risks only when applicable. Use links reviewers can open. Remove placeholders and this comment before publishing. -->
+<!-- Describe only the code changes. Add material risks of the change only when applicable. Do not mention CI, test runs, local artifacts, or screenshots. Remove placeholders and this comment before publishing. -->

@@ -143,7 +143,9 @@ def v2_thread(connection: sqlite3.Connection, thread_id: str):
     return rows, message
 
 
-def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_root: Path, launch_id: str) -> dict:
+def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_root: Path, launch_id: str,
+           prompt_file=None) -> dict:
+    expected_prompt = prompt_file.read_text().strip() if prompt_file else None
     with closing(connect()) as connection:
         load = v2_thread if has_table(connection, "orchestration_v2_projection_threads") else legacy_thread
         deadline = time.monotonic() + 30
@@ -169,6 +171,8 @@ def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_ro
                 raise ValueError("T3 thread started with a different model")
             if first_message and f"Launch ID: `{launch_id}`" not in first_message["text"]:
                 raise ValueError("T3 thread first prompt does not match the prepared launch")
+            if first_message and expected_prompt is not None and first_message["text"].strip() != expected_prompt:
+                raise ValueError("T3 thread first prompt differs from the prepared launch prompt")
             if first_message and row["latest_turn_id"] and row["provider_name"] == ("claudeAgent" if provider == "claude" else provider):
                 return {"thread_id": thread_id, "project_id": project_id, "provider": provider,
                         "workspace_root": str(root), "status": row["status"]}
@@ -185,13 +189,15 @@ def main() -> None:
     check = subcommands.add_parser("verify")
     check.add_argument("--thread-id", required=True)
     check.add_argument("--project-id", required=True)
-    check.add_argument("--provider", choices=("codex", "claude"), required=True)
+    check.add_argument("--provider", choices=("codex", "claude", "antigravity"), required=True)
     check.add_argument("--model", required=True)
     check.add_argument("--ticket-root", type=Path, required=True)
     check.add_argument("--launch-id", required=True)
+    check.add_argument("--prompt-file", type=Path)
     args = parser.parse_args()
     result = find_current(args.ticket_root.resolve()) if args.command == "detect" else verify(
-        args.thread_id, args.project_id, args.provider, args.model, args.ticket_root.resolve(), args.launch_id
+        args.thread_id, args.project_id, args.provider, args.model, args.ticket_root.resolve(), args.launch_id,
+        args.prompt_file
     )
     print(json.dumps(result))
 

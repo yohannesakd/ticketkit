@@ -3,7 +3,7 @@
   "title": "Original issue or project title",
   "source_url": "https://issues.example.com/DEMO-18",
   "description": "Original ticket/request text, with relevant user constraints and corrections preserved without manager analysis.",
-  "discussion_prompt": "Start in planning-only Phase 1. Invoke the grill-with-docs skill before investigating and apply it through product and implementation planning. Read ticket-root guidance before ticket.md. Follow the current Workflow settings in ticket.md and the shared worker guidance for all four phases, planning locks, independent review, QA, evidence, and delivery. Start the ticket runtime only when permitted evidence requires it. Commit, push, and open pull requests only with explicit ticket authority; never merge without separate authority.",
+  "discussion_prompt": "Start with the ticket request below.",
   "folder_name": "DEMO-18",
   "worker": {
     "launch_profile": {

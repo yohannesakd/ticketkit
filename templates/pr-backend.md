@@ -1,7 +1,5 @@
 <Linear ticket link>
 
-<One or two sentences explaining what changed and why.>
+<One or two sentences or a few bullets about the code changes and why.>
 
-CI: <result>
-
-<!-- Add migration, compatibility, or rollout risks only when applicable. Remove placeholders and this comment before publishing. -->
+<!-- Describe only the code changes. Add migration, compatibility, or rollout risks only when applicable. Do not mention CI, test runs, or local artifacts. Remove placeholders and this comment before publishing. -->

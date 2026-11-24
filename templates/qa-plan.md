@@ -11,7 +11,7 @@
 
 - Baseline: <when comparison is needed>
 - Fixed target: <local URL, branch, or deployment>
-- Account/role: <reference CODEBASE.md without copying credentials>
+- Account/role: <reference codebase/browser-and-evidence.md without copying credentials>
 - Preconditions: <route, data, browser, or service state>
 - Viewport: <match the baseline when comparison matters>
 
@@ -22,6 +22,12 @@ Tie each accepted outcome to the strongest practical check that distinguishes su
 | Behavior to prove | Role or boundary | Check | Expected result | Required evidence |
 | --- | --- | --- | --- | --- |
 |  |  |  |  | Screenshot; video for a flow |
+
+## Formal verification
+
+- Decision: required | not required
+- Reason: <critical path and why a model adds value, or why ordinary checks suffice>
+- Checks: <for each required path: property, check location, rerun command; otherwise "None">
 
 ## Visual evidence
 

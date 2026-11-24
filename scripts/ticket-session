@@ -16,13 +16,13 @@ Usage:
   ticket-session recover <ticket-root> [--days N]
   ticket-session adopt <ticket-root> --ref codex:UUID|claude:UUID --launched-at ISO-8601 --ticket-root-at-launch PATH [--purpose PURPOSE] [--predecessor REF...]
   ticket-session detect-surface <ticket-root>
-  ticket-session prepare <ticket-root> [--to codex|claude] [--via native|t3] [--model MODEL] [--effort LEVEL] [--permission-mode MODE] [--purpose initial-worker|takeover-worker|restored-continuation] [--name NAME]
+  ticket-session prepare <ticket-root> [--to codex|claude|antigravity] [--via native|t3] [--model MODEL] [--effort LEVEL] [--permission-mode MODE] [--purpose initial-worker|takeover-worker|restored-continuation] [--name NAME]
   ticket-session register <ticket-root> --launch-id UUID --harness codex|claude|t3 --session-id UUID [options]
 
 register options:
   --host-id ID                  Codex host returned by task creation
   --project-id ID               Codex saved-project or T3 project id
-  --provider codex|claude        Provider inside a T3 thread
+  --provider codex|claude|antigravity  Provider inside a T3 thread
   --agent-id ID                 Claude short attach handle (presentation only)
   --verification-source SOURCE  codex-create-thread-result, claude-agents, or t3-thread-create-result
   --predecessors-inactive-at ISO-8601
@@ -118,7 +118,7 @@ migrate_locked() {
     --arg generation "$generation" \
     'include "ticket-session-state"; migrate($lifecycle; $generation)' \
     "$state" > "$tmp"
-  jq -e '.schema_version == 2 and (.worker.launch_profile.harness == "codex" or .worker.launch_profile.harness == "claude") and ((.worker.launch_profile.surface // "native") == "native" or .worker.launch_profile.surface == "t3") and (.worker.sessions | type == "array")' "$tmp" >/dev/null \
+  jq -e '.schema_version == 2 and (.worker.launch_profile.harness == "codex" or .worker.launch_profile.harness == "claude" or .worker.launch_profile.harness == "antigravity") and ((.worker.launch_profile.surface // "native") == "native" or .worker.launch_profile.surface == "t3") and (.worker.sessions | type == "array")' "$tmp" >/dev/null \
     || die "migration produced invalid state"
   chmod "$(stat -f '%Lp' "$state")" "$tmp"
   mv "$tmp" "$state"
@@ -277,7 +277,7 @@ command_prepare() {
   state="$(state_path "$root")"
   ticket_id="$(jq -r '.ticket_id' "$state")"
   [[ -n "$harness" ]] || harness="$(jq -r '.worker.launch_profile.harness' "$state")"
-  case "$harness" in codex|claude) ;; *) die "target harness must be codex or claude" ;; esac
+  case "$harness" in codex|claude|antigravity) ;; *) die "target harness must be codex, claude, or antigravity" ;; esac
   profile_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$state")"
   if [[ -z "$surface" ]]; then
     surface="$profile_surface"
@@ -289,6 +289,7 @@ command_prepare() {
     fi
   fi
   case "$surface" in native|t3) ;; *) die "target surface must be native or t3" ;; esac
+  [[ "$harness" != "antigravity" || "$surface" == "t3" ]] || die "antigravity workers require --via t3"
   if [[ "$surface" == "t3" && "$profile_surface" != "t3" && -z "$requested_model" ]]; then
     if [[ "$detected_surface" == "t3" ]] && jq -e --arg provider "$harness" '.provider == $provider and (.model | type == "string" and length > 0)' <<< "$detected_context" >/dev/null; then
       requested_model="$(jq -r '.model' <<< "$detected_context")"
@@ -438,7 +439,8 @@ command_register() {
     [[ -n "$project_id" ]] || die "T3 registration requires --project-id"
     python3 "$T3_STATE" verify --thread-id "$session_id" --project-id "$project_id" \
       --provider "$provider" --model "$(jq -r '.target.model' "$attempt_file")" \
-      --ticket-root "$root" --launch-id "$launch_id" >/dev/null || die "T3 thread readiness or identity verification failed"
+      --ticket-root "$root" --launch-id "$launch_id" \
+      --prompt-file "$(jq -r '.prompt_file' "$attempt_file")" >/dev/null || die "T3 thread readiness or identity verification failed"
   elif [[ "$harness" == "claude" ]]; then
     [[ "$verification_source" == "claude-agents" ]] || die "Claude registration requires --verification-source claude-agents"
     command -v claudew >/dev/null 2>&1 || die "claudew is required to verify Claude work-account registration"

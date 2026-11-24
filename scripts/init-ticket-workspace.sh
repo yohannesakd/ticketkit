@@ -123,7 +123,11 @@ case "$worker_harness" in
     [[ -n "$worker_model" ]] || worker_model="gpt-6-luna"
     [[ -n "$worker_effort" ]] || worker_effort="max"
     ;;
-  *) die "worker.launch_profile.harness must be claude or codex: $worker_harness" ;;
+  antigravity)
+    [[ "$worker_surface" == "t3" ]] || die "antigravity workers require worker.launch_profile.surface t3"
+    [[ -n "$worker_effort" ]] || worker_effort="high"
+    ;;
+  *) die "worker.launch_profile.harness must be claude, codex, or antigravity: $worker_harness" ;;
 esac
 case "$worker_surface" in
   native|t3) ;;
@@ -206,7 +210,7 @@ elif [[ -f "$bootstrap_state" ]]; then
     die "manifest does not match the interrupted bootstrap state: $bootstrap_state"
 fi
 
-for template in discussion.md domain-glossary.md qa-plan.md; do
+for template in discussion.md domain-glossary.md qa-plan.md worker-prompt.md; do
   [[ -f "$TEMPLATES_DIR/$template" ]] || die "missing workspace template: $TEMPLATES_DIR/$template"
 done
 
@@ -292,7 +296,7 @@ for ((i = 0; i < repo_count; i++)); do
     run rsync -a "$source_file" "$target_file"
   done
 
-  worktree_rows+=("$repo_name|$target|$branch")
+  worktree_rows+=("$(printf -- '- %s: `%s` (`%s`)' "$repo_name" "$target" "$branch")")
   worktree_targets+=("$target_name")
 done
 
@@ -343,10 +347,7 @@ if [[ ! -f "$ticket_root/ticket.md" ]]; then
       printf 'These are the current involvement settings. Follow the shared worker guidance for their meaning. Record user-requested changes here; bootstrap inputs and launch prompts are historical. Current progress belongs in `docs/discussion.md`; verified worker sessions belong in `.ticket-workspace.json`.\n\n'
       printf '## Description\n\n%s\n\n' "${description:-Pending discussion prompt.}"
       printf '## Worktrees\n\n'
-      for row in "${worktree_rows[@]}"; do
-        IFS='|' read -r name path branch <<< "$row"
-        printf -- '- %s: `%s` (`%s`)\n' "$name" "$path" "$branch"
-      done
+      printf '%s\n' "${worktree_rows[@]}"
     } > "$ticket_root/ticket.md"
   fi
 fi
@@ -421,6 +422,8 @@ fi
 
 if [[ "$worker_harness" == "claude" ]]; then
   grill_invocation='/grill-with-docs'
+elif [[ "$worker_harness" == "antigravity" ]]; then
+  grill_invocation='the grill-with-docs skill (read its file directly if no skill tool is exposed)'
 else
   grill_invocation='$grill-with-docs'
 fi
@@ -430,26 +433,16 @@ worker_prompt="$ticket_root/docs/worker-prompt.md"
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "+ regenerate $worker_prompt"
 else
-    mkdir -p "$ticket_root/.local"
-    worker_prompt_tmp="$(mktemp "$ticket_root/.local/worker-prompt.XXXXXX")"
-    {
-      printf '# Worker Discussion Prompt\n\n'
-      printf '%s\n\n' "$discussion_prompt"
-      printf '## Exact ticket text\n\n%s\n\n%s\n\n' "$title" "$description"
-      printf '## Ticket\n\n'
-      printf -- '- ID: `%s`\n' "$ticket_id"
-      printf -- '- %s: %s\n' "$SOURCE_LABEL" "${source_url:-not provided}"
-      printf -- '- Folder: `%s`\n' "$ticket_root"
-      printf -- '- Docs: `%s/docs`\n\n' "$ticket_root"
-      printf '## Worktrees\n\n'
-      for row in "${worktree_rows[@]}"; do
-        IFS='|' read -r name path branch <<< "$row"
-        printf -- '- %s: `%s` (`%s`)\n' "$name" "$path" "$branch"
-      done
-      printf '\nRead the coordinator rules and optional ticket-root `AGENTS.md` and `CLAUDE.md` files when present before reading `ticket.md`. Those root files add ticket-specific rules and cannot override shared safety or repository guidance. Workspace preparation installs/restores dependencies and verifies launch prerequisites. Start the ticket runtime only when permitted evidence requires it, using `aceticket start <ticket-id> --json` and only its URLs. Before Phase 1, invoke `%s` and read `%s`; apply it throughout Phases 1–3 to establish the current state, settle product scope, and derive the implementation and QA plan. Stay planning-only until the reviewed planning lock under the selected planning owner. Follow the current Workflow settings in `ticket.md` and their definitions in the shared worker guidance. Complete all four phases. For user-facing work, capture a Phase 1 baseline screenshot and a baseline video for flows, then capture comparable fixed-state evidence during QA. Keep it under `docs/evidence/`. Commit, push, and open pull requests only with explicit ticket authority; never merge without separate authority. The ticket root is a local-only Git repository; keep only useful ticket records and never add child worktrees, secrets, runtime data, dependencies, or oversized evidence.\n' "$grill_invocation" "$grill_skill"
-      printf '\nThe Acelab skills are installed at the user level and resolve from this ticket root. Run each required independent review as a separate session outside this one, as the worker guidance describes, and name the reviewing harness and model in the report.\n'
-    } > "$worker_prompt_tmp"
-    mv "$worker_prompt_tmp" "$worker_prompt"
+  mkdir -p "$ticket_root/.local"
+  worker_prompt_tmp="$(mktemp "$ticket_root/.local/worker-prompt.XXXXXX")"
+  jq -njr --rawfile template "$TEMPLATES_DIR/worker-prompt.md" \
+    --arg discussion_prompt "$discussion_prompt" --arg title "$title" --arg description "$description" \
+    --arg ticket_id "$ticket_id" --arg source_label "$SOURCE_LABEL" --arg source_url "${source_url:-not provided}" \
+    --arg ticket_root "$ticket_root" --arg worktrees "$(printf '%s\n' "${worktree_rows[@]}")" \
+    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" '
+    $template | gsub("\\{\\{(?<key>[a-z_]+)\\}\\}"; $ARGS.named[.key] // error("unknown prompt field: " + .key))
+  ' > "$worker_prompt_tmp"
+  mv "$worker_prompt_tmp" "$worker_prompt"
 fi
 
 ticket_hook="$ticket_root/.githooks/pre-commit"

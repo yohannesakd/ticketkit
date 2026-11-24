@@ -233,6 +233,20 @@ import sqlite3
 import sys
 with sqlite3.connect(sys.argv[1]) as connection:
     connection.execute("UPDATE projection_thread_messages SET text = ? WHERE thread_id = ?",
+                       (Path(sys.argv[3]).read_text() + "\nEdited by hand.", sys.argv[2]))
+PY
+if "$TICKET_SESSION" register "$t3_root" --launch-id "$t3_launch" --harness t3 \
+  --provider codex --session-id "$t3_thread" --project-id "$t3_project" \
+  --verification-source t3-thread-create-result > "$TEST_ROOT/t3-edited-prompt.txt" 2>&1; then
+  echo "T3 registration accepted a hand-edited prompt that kept the launch ID" >&2
+  exit 1
+fi
+python3 - "$T3_STATE_DB" "$t3_thread" "$(jq -r '.prompt_file' <<< "$t3_plan")" <<'PY'
+from pathlib import Path
+import sqlite3
+import sys
+with sqlite3.connect(sys.argv[1]) as connection:
+    connection.execute("UPDATE projection_thread_messages SET text = ? WHERE thread_id = ?",
                        (Path(sys.argv[3]).read_text(), sys.argv[2]))
 PY
 python3 - "$T3_STATE_DB" "$t3_thread" <<'PY'
