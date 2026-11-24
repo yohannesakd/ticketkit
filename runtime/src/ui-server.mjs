@@ -262,13 +262,13 @@ function projectSync(value) {
     remote: value.remote,
     baseRef: value.baseRef,
     status: value.status,
-    roles: (value.roles || []).map((role) => ({
-      role: role.role,
-      branch: role.branch,
-      status: role.status,
-      ...(role.fetchedCommit ? { fetchedCommit: role.fetchedCommit } : {}),
-      ...(role.commit ? { commit: role.commit } : {}),
-      ...(role.conflictFiles?.length ? { conflictFiles: role.conflictFiles } : {}),
+    repos: (value.repos || []).map((item) => ({
+      repo: item.repo,
+      branch: item.branch,
+      status: item.status,
+      ...(item.fetchedCommit ? { fetchedCommit: item.fetchedCommit } : {}),
+      ...(item.commit ? { commit: item.commit } : {}),
+      ...(item.conflictFiles?.length ? { conflictFiles: item.conflictFiles } : {}),
     })),
   };
 }

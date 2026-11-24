@@ -246,7 +246,7 @@
             }
           },
           "rebuild": {
-            "description": "The service has a warm start and a full build. {build_mode} gives warm, or build after restart --rebuild. Default: false.",
+            "description": "The service builds from its worktree when it starts, with a warm start and a full build. {build_mode} gives warm, or build after restart --rebuild. start, show, and doctor report when the repository HEAD moves after the start. Default: false.",
             "type": "boolean"
           },
           "port": {

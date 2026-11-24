@@ -1716,6 +1716,8 @@ test('reports a source change for each rebuild service from its own repository',
   await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   await commit('tools', 'later');
   await commit('frontend', 'later');
+  // No docker on the PATH, so doctor reaches no real container.
+  manager.state.environmentPath = path.dirname(process.execPath);
 
   const { ticket } = await manager.show('FIXTURE');
   assert.equal(ticket.roles.tool.sourceChanged.next, 'restart');

@@ -708,7 +708,7 @@ function printHuman(command, value) {
         const endpoint = item.observedUrl || ticket.urls?.[role];
         process.stdout.write(`  ${role}: ${stateLabel(item.state)} (desired ${item.desired}, next ${item.next || 'inspect'})${endpoint ? ` ${endpoint}` : ''}${item.log ? ` log=${item.log}` : ''}\n`);
         if (item.lastFailure) process.stdout.write(`    last failure: ${item.lastFailure.message} (${item.lastFailure.at})\n`);
-        if (item.sourceChanged) process.stdout.write(`    ${colors.yellow('stale')}: launched from ${item.sourceChanged.launchedHead.slice(0, 9)}; backend HEAD is now ${item.sourceChanged.currentHead.slice(0, 9)}. Run ${COMMAND_NAME} restart ${ticket.id} ${role}.\n`);
+        if (item.sourceChanged) process.stdout.write(`    ${colors.yellow('stale')}: launched from ${item.sourceChanged.launchedHead.slice(0, 9)}; HEAD is now ${item.sourceChanged.currentHead.slice(0, 9)}. Run ${COMMAND_NAME} restart ${ticket.id} ${role}.\n`);
       }
     }
     return;

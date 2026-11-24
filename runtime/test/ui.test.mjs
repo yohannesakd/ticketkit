@@ -206,6 +206,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     }));
     assert.equal(synced.status, 200);
     assert.equal(synced.value.sync.status, 'merged');
+    assert.deepEqual(synced.value.sync.repos.map((item) => [item.repo, item.status]), [['backend', 'merged'], ['frontend', 'up-to-date']]);
     assert.equal(calls.sync.confirmed, true);
 
     const unsafeClose = await readResponse(await fetch(`${ui.url}/api/action`, {
