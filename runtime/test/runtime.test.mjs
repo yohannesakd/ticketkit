@@ -256,7 +256,8 @@ test('a port change restarts that service and the services that read its port, a
 });
 
 test('the background loop starts a service only while the services in its after list are ready', async () => {
-  const { manager } = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, FIXTURE_WORKER] });
+  const { manager, stateDir } = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, FIXTURE_WORKER] });
+  const spawned = async () => (await fs.readFile(path.join(stateDir, 'runtime.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line)).filter((event) => event.event === 'role.spawned').map((event) => event.role);
   await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const record = manager.state.tickets.FIXTURE;
   const reconcileUntil = async (done, attempts = 10) => {
@@ -274,10 +275,9 @@ test('the background loop starts a service only while the services in its after 
   manager.config.extraEnv.FIXTURE_API_OBJECT = '1';
   await manager.stopRole(record, 'worker', { persistDesired: false });
   await manager.stopRole(record, 'api', { persistDesired: false });
+  const earlier = (await spawned()).length;
   await reconcileUntil(() => false, 4);
-  assert.ok(record.roles.api.process, 'api relaunched');
-  assert.equal(record.roles.api.lastProbe.ok, false);
-  assert.equal(record.roles.worker.process, null);
+  assert.deepEqual([...new Set((await spawned()).slice(earlier))], ['api']);
   await manager.stopTicket('FIXTURE');
 });
 
