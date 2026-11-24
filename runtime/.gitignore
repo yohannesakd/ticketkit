@@ -1,6 +1,4 @@
 !/bin/
-!/bin/acelab
-!/bin/aceticket
 /node_modules/
 
 # Local dependencies, diagnostics, and credentials.

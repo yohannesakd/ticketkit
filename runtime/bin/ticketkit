@@ -20,6 +20,7 @@ import { RuntimeLogger, redactArgs, runtimeLogPath } from '../src/logger.mjs';
 import { installService } from '../src/service.mjs';
 import { findDeployTicket, loadDeployer } from '../src/deploy.mjs';
 import { previewClose } from '../src/close-workspace.mjs';
+import { guidanceDrift, placeGuidance, renderGuidance, substitute, writeGuidance } from '../src/guidance.mjs';
 
 const cliPath = fileURLToPath(import.meta.url);
 const COMMAND_NAME = 'ticketkit';
@@ -46,7 +47,7 @@ const USAGE_ERROR_CODES = new Set([
 ]);
 const colors = pc.createColors(Boolean(process.stdout.isTTY && pc.isColorSupported));
 
-// Commands such as `aceticket logs ... | head` are normal shell usage. Once
+// Commands such as `ticketkit logs ... | head` are normal shell usage. Once
 // the reader closes the pipe, treat EPIPE as a clean exit instead of emitting
 // an unhandled exception and making a successful read look broken.
 process.stdout.on('error', (error) => {
@@ -68,6 +69,8 @@ Usage:
   ${COMMAND_NAME} restart TICKET [SERVICE] [--timeout SECONDS] [--rebuild] [--json]
   ${COMMAND_NAME} sync-staging TICKET [--yes] [--json]
   ${COMMAND_NAME} config show [--config PATH]
+  ${COMMAND_NAME} render [--check] [--out DIR] [--config PATH]
+  ${COMMAND_NAME} render --template FILE --fields FILE
   ${COMMAND_NAME} manifest resolve MANIFEST [--with-config] [--config PATH]
   ${COMMAND_NAME} deploy TICKET [--only ROLE] [MODULE OPTIONS] [--timeout MINUTES] [--yes] [--json]
   ${COMMAND_NAME} deployments [TICKET] [--no-live] [--json]
@@ -584,7 +587,7 @@ function printHuman(command, value) {
   }
   if (command === 'ui') {
     if (value.url) {
-      process.stdout.write(`Acelab ticket dashboard: ${value.url}\n`);
+      process.stdout.write(`Ticket dashboard: ${value.url}\n`);
       process.stdout.write('The dashboard is served by the existing runtime daemon on loopback.\n');
     } else {
       process.stdout.write(`${COMMAND_NAME}: dashboard unavailable; inspect runtime logs.\n`);
@@ -750,12 +753,12 @@ async function confirmPrune(preview) {
 
 async function confirmDatabaseStop() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
+    throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} db stop --yes`);
   }
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await prompt.question('Stop the shared Postgres and Mongo? Every ticket API loses its database. [y/N] ');
-    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('db-stop-cancelled', 'Database stop cancelled');
+    const answer = await prompt.question('Stop the shared dependencies? Every ticket service loses them until you start them again. [y/N] ');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('db-stop-cancelled', 'Dependency stop cancelled');
   } finally {
     prompt.close();
   }
@@ -886,14 +889,43 @@ function deploymentCheckLabel(check) {
 
 let activeInvocation = null;
 
+// render takes no action word; config and manifest take one.
+function commandWords(args) {
+  return args[0] === 'render' ? [args.shift(), null] : args.splice(0, 2);
+}
+
 // Config commands run before any state directory exists, so they neither log
 // nor contact the daemon. Scripts call them once per run.
 async function runConfigCommand(argv) {
   const args = [...argv];
-  const [group, action] = args.splice(0, 2);
+  const [group, action] = commandWords(args);
   const configPath = takeFlag(args, '--config');
   try {
-    if (group === 'config' && action === 'show') {
+    if (group === 'render' && args.includes('--template')) {
+      // One ticket file, such as the worker prompt: fields come from a JSON object of strings.
+      const template = takeFlag(args, '--template');
+      const fieldsFile = takeFlag(args, '--fields');
+      assertNoRemaining('render --template', args);
+      if (!fieldsFile) throw new RuntimeError('missing-option-value', '--template requires --fields FILE');
+      const fields = JSON.parse(await fs.readFile(fieldsFile, 'utf8'));
+      const lookup = (name, where) => {
+        if (typeof fields[name] !== 'string') throw new RuntimeError('guidance-invalid', `${where}: unknown field {{${name}}}`, { file: where, field: name });
+        return fields[name];
+      };
+      process.stdout.write(substitute(await fs.readFile(template, 'utf8'), lookup, template));
+    } else if (group === 'render') {
+      const check = takeBoolean(args, '--check');
+      const out = takeFlag(args, '--out');
+      assertNoRemaining('render', args);
+      const files = placeGuidance(renderGuidance(loadConfig({ configPath }).config), out && path.resolve(out));
+      if (check) {
+        const drift = guidanceDrift(files);
+        for (const { status, target } of drift) process.stdout.write(`${status} ${target}\n`);
+        if (drift.length) throw new RuntimeError('guidance-drift', `${drift.length} guidance file${drift.length === 1 ? '' : 's'} differ from the templates; run ${COMMAND_NAME} render`);
+      } else {
+        for (const { status, target } of writeGuidance(files)) process.stdout.write(`${status === 'missing' ? 'created' : 'updated'} ${target}\n`);
+      }
+    } else if (group === 'config' && action === 'show') {
       assertNoRemaining('config show', args);
       printJson(loadConfig({ configPath }).config, { pretty: true });
     } else if (group === 'manifest' && action === 'resolve') {
@@ -921,7 +953,7 @@ async function runConfigCommand(argv) {
 }
 
 async function main(argv = process.argv.slice(2)) {
-  if (argv[0] === 'config' || argv[0] === 'manifest') return runConfigCommand(argv);
+  if (['config', 'manifest', 'render'].includes(argv[0])) return runConfigCommand(argv);
   const parsed = parseOptions(argv);
   const [command, ...rest] = parsed.args;
   if (!command || command === 'help' || command === '--help' || command === '-h') {
@@ -1109,7 +1141,7 @@ async function main(argv = process.argv.slice(2)) {
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
       if (action === 'stop' && !yes) {
-        if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
+        if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} db stop --yes`);
         await confirmDatabaseStop();
       }
       value = await daemonRequest({ ...parsed.daemon, command: 'databases', action, confirmed: action === 'stop', requestId });

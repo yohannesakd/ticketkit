@@ -21,7 +21,7 @@ type AttentionCardProps = {
   threadUrl: string
 }
 
-// aceticket shows what waits for the engineer. The answer happens in the T3 thread.
+// ticketkit shows what waits for the engineer. The answer happens in the T3 thread.
 export function AttentionCard({
   kind,
   ticket,

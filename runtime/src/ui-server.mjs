@@ -174,7 +174,7 @@ function projectDatabases(databases) {
 function projectLinks(links) {
   if (!links || typeof links !== 'object') return null;
   const projected = {};
-  for (const key of ['linear', 'ticket', 'docs']) {
+  for (const key of ['source', 'ticket', 'docs']) {
     if (typeof links[key] === 'string' && links[key]) projected[key] = links[key];
   }
   return Object.keys(projected).length ? projected : null;

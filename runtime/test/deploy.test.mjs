@@ -89,7 +89,7 @@ test('a deploy module that cannot load or lacks the interface is reported, not r
 });
 
 test('dashboard jobs run the CLI detached, one per ticket, and report its error', async () => {
-  const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-jobs-'));
+  const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-jobs-'));
   const spawned = [];
   const spawnFn = (file, args, options) => {
     const child = new EventEmitter();
@@ -98,9 +98,9 @@ test('dashboard jobs run the CLI detached, one per ticket, and report its error'
     spawned.push({ file, args, options, child });
     return child;
   };
-  const jobs = new DeployJobs({ stateDir, configFile: '/repo/ticketkit.json', cliPath: '/cli/aceticket', spawnFn });
+  const jobs = new DeployJobs({ stateDir, configFile: '/repo/ticketkit.json', cliPath: '/cli/ticketkit', spawnFn });
   const job = jobs.start('DEMO-520', 'deploy', ['--only', 'api']);
-  assert.deepEqual(spawned[0].args, ['/cli/aceticket', 'deploy', 'DEMO-520', '--only', 'api', '--yes', '--json', '--state-dir', stateDir, '--config', '/repo/ticketkit.json']);
+  assert.deepEqual(spawned[0].args, ['/cli/ticketkit', 'deploy', 'DEMO-520', '--only', 'api', '--yes', '--json', '--state-dir', stateDir, '--config', '/repo/ticketkit.json']);
   assert.equal(spawned[0].options.detached, true);
   assert.throws(() => jobs.start('DEMO-520', 'undeploy'), { code: 'deploy-in-progress' });
 

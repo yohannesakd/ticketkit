@@ -35,7 +35,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   const workspace = writeWorkspace(path.join(fixtureRoot, 'workspace'));
   const factoryMapFile = path.join(fixtureRoot, 'factory-map.json');
   const fixtureWorktree = path.join(workspace.root, 'FIXTURE');
-  const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-outside-'));
+  const outsideRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-outside-'));
   await fs.mkdir(path.join(fixtureWorktree, 'docs'), { recursive: true });
   await fs.writeFile(path.join(fixtureWorktree, 'ticket.md'), '# Fixture\n');
   const symlinkPath = path.join(fixtureWorktree, 'docs-outside');
@@ -48,12 +48,12 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   const ticket = {
     id: 'FIXTURE',
     title: 'Fixture ticket',
-    root: '/tmp/acelab/FIXTURE',
-    worktrees: { api: '/tmp/acelab/FIXTURE/backend', frontend: '/tmp/acelab/FIXTURE/frontend' },
+    root: '/tmp/ticketkit/FIXTURE',
+    worktrees: { api: '/tmp/ticketkit/FIXTURE/backend', frontend: '/tmp/ticketkit/FIXTURE/frontend' },
     ports: { api: app.port, frontend: app.port + 1 },
     urls: { api: app.url, frontend: `http://127.0.0.1:${app.port + 1}` },
     links: {
-      linear: 'https://linear.app/example/issue/FIXTURE',
+      source: 'https://tracker.example/issue/FIXTURE',
       ticket: pathToFileURL(path.join(fixtureWorktree, 'ticket.md')).href,
       docs: pathToFileURL(path.join(fixtureWorktree, 'docs')).href,
     },
@@ -66,18 +66,18 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
         state: 'ready', desired: 'running', next: 'none', observed: 'running',
         maxRetries: 3, retryCount: 0, observedUrl: app.url,
         probe: { ok: true, detail: 'process-listening' },
-        process: { pid: 111, groupId: 111, startedAt: now, cwd: '/tmp/acelab/FIXTURE/backend', alive: true },
-        log: '/tmp/acelab/runtime/api.log',
+        process: { pid: 111, groupId: 111, startedAt: now, cwd: '/tmp/ticketkit/FIXTURE/backend', alive: true },
+        log: '/tmp/ticketkit/runtime/api.log',
       },
       frontend: {
         state: 'stopped', desired: 'stopped', next: 'start', observed: 'stopped',
         maxRetries: 3, retryCount: 0, process: null,
-        log: '/tmp/acelab/runtime/frontend.log',
+        log: '/tmp/ticketkit/runtime/frontend.log',
       },
     },
     unmanaged: [{
       role: 'frontend', pid: 222, groupId: 222, port: app.port + 1,
-      addresses: [`127.0.0.1:${app.port + 1}`], cwd: '/tmp/acelab/FIXTURE/frontend', startedAt: now,
+      addresses: [`127.0.0.1:${app.port + 1}`], cwd: '/tmp/ticketkit/FIXTURE/frontend', startedAt: now,
     }],
     databases: { ok: true, postgres: { reachable: true }, mongo: { reachable: true } },
     updatedAt: now,
@@ -115,14 +115,14 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     async prune(_ticket, options) {
       return {
         schemaVersion: '1', dryRun: !options.confirmed,
-        candidates: [{ id: 'OLD', root: '/tmp/acelab/OLD', ports: { api: 5100, frontend: 3000 }, reason: 'worktree-missing' }],
-        removed: options.confirmed ? [{ id: 'OLD', root: '/tmp/acelab/OLD' }] : [],
+        candidates: [{ id: 'OLD', root: '/tmp/ticketkit/OLD', ports: { api: 5100, frontend: 3000 }, reason: 'worktree-missing' }],
+        removed: options.confirmed ? [{ id: 'OLD', root: '/tmp/ticketkit/OLD' }] : [],
       };
     },
   };
   const ui = await startUiServer({
     manager,
-    stateDir: '/tmp/acelab/runtime',
+    stateDir: '/tmp/ticketkit/runtime',
     workspace,
     factoryMapFile,
     preferredPort: 0,
@@ -131,7 +131,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
   try {
     const home = await fetch(`${ui.url}/`);
     assert.equal(home.status, 200);
-    assert.match(await home.text(), /aceticket/);
+    assert.match(await home.text(), /ticketkit/);
 
     const missingMap = await readResponse(await fetch(`${ui.url}/api/factory-map`));
     assert.equal(missingMap.value.error.code, 'factory-map-missing');
@@ -147,7 +147,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     assert.equal(status.status, 200);
     assert.equal(status.value.tickets[0].id, 'FIXTURE');
     assert.equal(status.value.tickets[0].roles.api.process.pid, 111);
-    assert.equal(status.value.tickets[0].roles.api.process.cwd, '/tmp/acelab/FIXTURE/backend');
+    assert.equal(status.value.tickets[0].roles.api.process.cwd, '/tmp/ticketkit/FIXTURE/backend');
     assert.equal(status.value.tickets[0].roles.api.process.command, undefined);
     assert.equal(status.value.tickets[0].roles.api.listening, 'yes');
     assert.equal(status.value.observation.state, 'observed');
@@ -158,7 +158,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     assert.deepEqual(shown.value.ticket.links, ticket.links);
     assert.equal(shown.value.ticket.unmanaged[0].pid, 222);
     assert.equal(shown.value.ticket.unmanaged[0].groupId, 222);
-    assert.equal(shown.value.ticket.unmanaged[0].cwd, '/tmp/acelab/FIXTURE/frontend');
+    assert.equal(shown.value.ticket.unmanaged[0].cwd, '/tmp/ticketkit/FIXTURE/frontend');
 
     const opened = await readResponse(await fetch(`${ui.url}/api/open`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -369,7 +369,7 @@ test('dashboard projects each configured service in order, and reports sync conf
 });
 
 test('dashboard preloads hashed assets and refuses unknown or traversal paths', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-assets-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-assets-'));
   const ui = await startUiServer({ manager: {}, stateDir: root, workspace: writeWorkspace(root), preferredPort: 0 });
   t.after(async () => { await ui.close(); await fs.rm(root, { recursive: true, force: true }); });
   const home = await fetch(`${ui.url}/`);
@@ -411,7 +411,7 @@ test('dashboard preloads hashed assets and refuses unknown or traversal paths', 
 });
 
 test('dashboard starts and stops the shared databases, and stopping needs confirmation', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-db-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-db-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = path.join(root, 'container-calls'), up = path.join(root, 'containers-up');
   const containers = path.join(root, 'containers');

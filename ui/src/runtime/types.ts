@@ -51,11 +51,8 @@ export type RuntimeRole = {
 export type Observation =
   | { state: "observed"; observedAt: string; ageMs: number }
   | { state: "indeterminate"; reason?: string }
-export type Databases = {
-  ok: boolean
-  postgres?: { reachable: boolean }
-  mongo?: { reachable: boolean }
-}
+// One entry per configured dependency, keyed by its name.
+export type Databases = { ok: boolean } & Record<string, boolean | { reachable: boolean }>
 export type ThreadFacts =
   | { state: "unavailable"; reason: string }
   | { state: "not-found" }
@@ -100,7 +97,7 @@ export type Factory = {
   environmentId: string | null
   database: { state: "available" } | { state: "unavailable"; reason: string }
   links: {
-    linear: string | null
+    source: string | null
     prs: string[]
     docs: { label: string; url: string }[]
   }
@@ -197,7 +194,7 @@ export type Ticket = {
   updatedAt?: string
   root?: string | null
   worktrees?: Record<string, string | null>
-  links?: Partial<Record<"linear" | "ticket" | "docs", string>>
+  links?: Partial<Record<"source" | "ticket" | "docs", string>>
 }
 export type Status = {
   schemaVersion: "1"

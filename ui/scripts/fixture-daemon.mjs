@@ -95,7 +95,7 @@ export async function startFixture({
     response.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      "X-Aceticket-Fixture": "1",
+      "X-Ticketkit-Fixture": "1",
       "X-Content-Type-Options": "nosniff",
     })
     response.end(JSON.stringify({ schemaVersion: "1", ...value }))

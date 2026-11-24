@@ -63,7 +63,7 @@ const RULES = [
   },
   {
     id: "shadcn-name",
-    why: "Product code uses aceticket token names, not shadcn names.",
+    why: "Product code uses ticketkit token names, not shadcn names.",
     test: /\b(bg|text|border|ring)-(primary|secondary|muted|accent|destructive|foreground|background|popover|card)\b/,
     skip: /^components\/ui\//,
   },

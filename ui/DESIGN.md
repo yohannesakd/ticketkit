@@ -94,15 +94,15 @@ motion:
   easing: cubic-bezier(0.2, 0.8, 0.2, 1)
 ---
 
-# aceticket design record
+# ticketkit design record
 
-This record defines the look and the components of the aceticket dashboard. `src/index.css` holds the tokens. `src/App.tsx` and `src/gallery/` are the gallery. It shows the foundations, every component and state, and screen drafts, in both themes. Rule IDs such as LK-07 refer to `~/code/design-taste/taste/README.md`.
+This record defines the look and the components of the ticketkit dashboard. `src/index.css` holds the tokens. `src/App.tsx` and `src/gallery/` are the gallery. It shows the foundations, every component and state, and screen drafts, in both themes. Rule IDs such as LK-07 refer to `~/code/design-taste/taste/README.md`.
 
 ## Subject
 
-aceticket is a local workbench for one Acelab engineer. The engineer watches tickets move through the agent stations, keeps local services running, and steps in when a station waits for a decision. It runs in a small window (460 by 420 px, always on top) and in a full browser tab.
+ticketkit is a local workbench for one engineer. The engineer watches tickets move through the agent stations, keeps local services running, and steps in when a station waits for a decision. It runs in a small window (460 by 420 px, always on top) and in a full browser tab.
 
-The harness does the work. T3 and the workflow skills run the agents. aceticket shows the state and copies the registered thread ID. It does not answer agents, approve gates, or send work back. Those actions happen in T3.
+The harness does the work. T3 and the workflow skills run the agents. ticketkit shows the state and copies the registered thread ID. It does not answer agents, approve gates, or send work back. Those actions happen in T3.
 
 ## Principles
 
@@ -135,7 +135,7 @@ Surfaces are cool neutrals. The light canvas is near white, so white cards stand
 
 Each state colour has a `-soft` background. Every text pair passes 4.5:1 in both themes, checked with a script on 2026-10-28 and again after the lighter canvas. The code colours pass 5.6:1 or more on `canvas`, where code blocks sit.
 
-The shadcn names (`primary`, `muted`, `accent`, `destructive`, and others) map onto these tokens in `index.css`. New code uses the aceticket names. `primary` is `ink`, so the default button is the main action.
+The shadcn names (`primary`, `muted`, `accent`, `destructive`, and others) map onto these tokens in `index.css`. New code uses the ticketkit names. `primary` is `ink`, so the default button is the main action.
 
 ## Type
 
@@ -205,7 +205,7 @@ When `shadcn add` brings a new component, apply the same changes before use.
 
 ### Product layer
 
-`src/components/product` holds the aceticket components. Screens use these first.
+`src/components/product` holds the ticketkit components. Screens use these first.
 
 | Component                     | Purpose                                                                                                                                                                    |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -247,7 +247,7 @@ When `shadcn add` brings a new component, apply the same changes before use.
 | `RelativeTime`, `NowProvider` | Ages that update every 30 seconds, with the full time in the title                                                                                                         |
 | `ShortcutList`                | Keyboard shortcuts with their keys                                                                                                                                         |
 
-`src/lib/model.ts` holds the shapes these components read. `src/lib/time.ts` formats ages (now, 4m, 2h, 3d, then 28 Oct), 24-hour clock times, and durations (`formatDuration`: 340ms, 2.4s, 1m 05s, 2h 03m). The data will come from `aceticket status --json` and the ticket journal.
+`src/lib/model.ts` holds the shapes these components read. `src/lib/time.ts` formats ages (now, 4m, 2h, 3d, then 28 Oct), 24-hour clock times, and durations (`formatDuration`: 340ms, 2.4s, 1m 05s, 2h 03m). The data will come from `ticketkit status --json` and the ticket journal.
 
 ### Adapted from affectUI
 
@@ -266,10 +266,10 @@ They were changed to fit this system:
 
 Not adapted:
 
-- Reaction Bar: aceticket has no social reactions.
-- Email Draft: aceticket sends no email.
-- OTP Input: aceticket has no one-time codes.
-- Votes, regenerate, and read aloud in Message Actions: they would steer the agent. aceticket only observes and links to T3.
+- Reaction Bar: ticketkit has no social reactions.
+- Email Draft: ticketkit sends no email.
+- OTP Input: ticketkit has no one-time codes.
+- Votes, regenerate, and read aloud in Message Actions: they would steer the agent. ticketkit only observes and links to T3.
 
 ## Runtime dashboard
 
@@ -286,7 +286,7 @@ The same order drives list selection and arrow keys. Tickets from an older daemo
 
 The pane header shows the ID, a state pill in the tone's soft colour, the title, the main action, All actions, and icon links.
 Under the services, the factory shows the factory map, PR links, and one sentence: Waiting on when set, otherwise Next.
-The map has five lanes (You, Manager, Worker, Reviewers, Tools) and one row per workflow step, from the Linear ticket to cleanup.
+The map has five lanes (You, Manager, Worker, Reviewers, Tools) and one row per workflow step, from the ticket to cleanup.
 Each row belongs to one stage: Workspace, Current state, Product, Technical plan, Build and verify, PR and CI, Merged, or Closed.
 The recorded station and pipeline place the ticket in one stage. Rows before it count as passed, in the same sense as the station list; no record proves each gate on its own.
 Passed boxes are solid and sunken with a check. Current boxes take a solid border, and their rows take the tone's soft band. Later boxes are dashed.
@@ -303,7 +303,7 @@ An older runtime without a pipeline places the map from the station alone.
 A worker appears there only while it works or waits for the engineer, with Copy thread ID.
 Details opens the full record: process IDs, stations, all original fields, rules, workers, and documents.
 Copy thread ID copies the registered identifier. The runtime does not construct T3 links.
-Linear, PRs, and ticket document links use their recorded URLs.
+The ticket source, PRs, and ticket document links use their recorded URLs.
 The factory appears below local services. The main action and service controls keep their existing positions.
 
 The runtime list sits beside the ticket pane from 620 px wide.
@@ -317,7 +317,7 @@ Its resize region uses `-webkit-app-region: no-drag`. Other search and pane shor
 The main action sits above the facts, beside All actions.
 Each service line carries its role's open, log, start or restart, and stop controls.
 A main action appears once in the pane. It also stays in the complete command menu.
-Linear, notes, and docs are icon actions beside All actions. The deploy section appears once a deploy exists; deploy sits on its row.
+The ticket source, notes, and docs are icon actions beside All actions. The deploy section appears once a deploy exists; deploy sits on its row.
 A service failure shows its message on its service line. Explanatory banners and the key hint footer are not used.
 Refresh, archived tickets, prune, and the database actions live in the command menu.
 Start databases runs at once. Stop databases asks for confirmation, because every ticket API uses them.

@@ -98,8 +98,8 @@ export function isFactory(value: unknown): value is Factory {
     (value.database.state === "available" ||
       (value.database.state === "unavailable" &&
         string(value.database.reason))) &&
-    (value.links.linear === null ||
-      url(value.links.linear, ["https:", "http:"])) &&
+    (value.links.source === null ||
+      url(value.links.source, ["https:", "http:"])) &&
     Array.isArray(value.links.prs) &&
     value.links.prs.every((link) => url(link, ["https:", "http:"])) &&
     Array.isArray(value.links.docs) &&

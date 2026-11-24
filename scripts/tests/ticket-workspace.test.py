@@ -96,8 +96,10 @@ esac''')
     def write_manifest(self):
         self.input.write_text(json.dumps(self.manifest))
 
-    def write_config(self, root):
+    def write_config(self, root, render=True):
         (root / "ticketkit.json").write_text(json.dumps(self.config))
+        if render:
+            self.command([TOOLING / "runtime/bin/ticketkit", "render", "--config", root / "ticketkit.json"])
 
     def resolved_manifest(self):
         """The provisioning manifest init records: ticket facts plus the configured repositories."""
@@ -113,7 +115,7 @@ esac''')
         for target, message in [("../outside", "repos[0].target must match"), ("backend", "repos[1].target repeats target backend")]:
             with self.subTest(target=target):
                 self.config["repos"][0]["target"] = target
-                self.write_config(self.coordinator)
+                self.write_config(self.coordinator, render=False)
                 result = self.script("init-ticket-workspace.sh", self.input, success=False)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(self.ticket.exists())
@@ -123,6 +125,18 @@ esac''')
         self.write_manifest()
         result = self.script("init-ticket-workspace.sh", self.input, success=False)
         self.assertIn("requires a declared backend", result.stderr)
+
+    def test_guidance_drift_blocks_provisioning(self):
+        # A setting changed after the last render must not reach a new ticket unnoticed.
+        self.config["guidance"] = dict(fields=dict(project_name="Changed"))
+        self.write_config(self.coordinator, render=False)
+        result = self.script("init-ticket-workspace.sh", self.input, success=False)
+        self.assertIn(f"changed {self.coordinator / 'AGENTS.md'}", result.stderr)
+        self.assertIn("run ticketkit render", result.stderr)
+        self.assertFalse(self.ticket.exists())
+        self.command([TOOLING / "runtime/bin/ticketkit", "render", "--config", self.coordinator / "ticketkit.json"])
+        self.assertIn("# Changed ticket worker guidance", (self.coordinator / "AGENTS.md").read_text())
+        self.bootstrap()
 
     def test_bootstrap_prepare_archive_restore(self):
         resolved = self.resolved_manifest()

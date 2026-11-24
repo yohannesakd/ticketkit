@@ -113,7 +113,8 @@ function repoRoots(folder, repos) {
 }
 
 function ticketField(content, label) {
-  const match = String(content || '').match(new RegExp(`^\\s*-\\s*${label}:\\s*(.*?)\\s*$`, 'im'));
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = String(content || '').match(new RegExp(`^\\s*-\\s*${escaped}:\\s*(.*?)\\s*$`, 'im'));
   const value = match?.[1]?.trim().replace(/^`|`$/g, '');
   if (!value || /^(?:not provided|<[^>]+>)$/i.test(value)) return null;
   return value;
@@ -128,7 +129,12 @@ function httpUrl(value) {
   }
 }
 
-async function discoverTicketLinks(folder) {
+// The ticket's source link: the `- <label>: <URL>` line that provisioning writes to ticket.md.
+export function ticketSourceUrl(content, label) {
+  return httpUrl(ticketField(content, label));
+}
+
+async function discoverTicketLinks(folder, sourceLabel) {
   const ticketFile = path.join(folder, 'ticket.md');
   let content;
   try {
@@ -139,8 +145,8 @@ async function discoverTicketLinks(folder) {
   }
 
   const links = { ticket: pathToFileURL(ticketFile).href };
-  const linear = httpUrl(ticketField(content, 'Linear'));
-  if (linear) links.linear = linear;
+  const source = ticketSourceUrl(content, sourceLabel);
+  if (source) links.source = source;
 
   const docsValue = ticketField(content, 'Docs');
   if (docsValue) {
@@ -195,7 +201,7 @@ export async function discoverTickets(workspace) {
       ? declaredFolder
       : folder;
     const repos = metadata.repos || [];
-    const links = await discoverTicketLinks(resolvedFolder);
+    const links = await discoverTicketLinks(resolvedFolder, workspace.sourceLabel);
     const baseRef = metadata.base_ref || workspace.baseRef;
     const roots = repoRoots(resolvedFolder, repos);
     tickets.push({

@@ -1,0 +1,30 @@
+# {{project_name}} review workflow
+
+Use this workflow before planning, implementing or delivering a ticket. {{review_maintenance}}
+
+## Required checkpoints
+
+Before implementation, run `{{plan_review_skill}}` on product scope, implementation and QA plans. Resolve accepted blockers and rerun affected review within the global round limit. Preserve required planning approvals.
+
+Obtain independent review after each meaningful slice, before starting the next. Use `{{slice_review_skill}}` for one coherent behavior. Use `{{multi_review_skill}}` for multiple behaviors or stage acceptance. Keep coupled frontend and backend work together. Review the complete implementation independently before completion. Final review may cover the last slice when scope and content match.
+
+Review coherent work autonomously within existing authority. Individual trivial edits and commits need no separate review. A small user request after lock needs a short proposal, QA step and slice review. Repeat full plan review only for a contract, stored data or multiple flows.
+
+## Reviewer routing
+
+{{reviewer_routing}}
+
+For requested adversarial review, use pstack's `interrogate` and its runtime delegation instructions. Report unavailable chosen models without substitution. If independent review cannot run, report the unmet gate. Self-review, lint, types and tests cannot satisfy it.
+
+## Brief and findings
+
+Supply the exact request, corrections, active guidance, ticket records, worktree paths, scope and verification evidence. Tell the reviewer to apply `~/.agents/skills/poteto-mode/references/principles.md`. For code review require two independent lists:
+
+- **Spec findings** identify missing, unrequested or incorrect behavior against locked scope and QA.
+- **Standards findings** cover code quality. At plan and final review, include unclear decisions, plans or records and technical explanations missing the core or example.
+
+An empty list cannot clear the other. Include prior findings, responses, fixes and unresolved objections in later rounds. In T3 start a new `delegate_task` each round and await its result. Reconcile findings against evidence and name the actual reviewer. Fix accepted blockers and obtain targeted re-review before advancing.
+
+## Revision coverage
+
+Use existing records. Record each repository's baseline, reviewed HEAD and relevant uncommitted content. Compare against current content before advancing, completion, publication or merge. Material changes, including conflict resolutions, need re-review and affected QA even with unchanged feature scope. Obtain targeted re-review before pushing changes to an open PR. For immaterial changes, record why coverage holds. Report unresolved findings and verification gaps at delivery. Publication and merge each require ticket authority.

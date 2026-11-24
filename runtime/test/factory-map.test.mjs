@@ -11,7 +11,7 @@ const checkedInMap = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const base = () => ({
   lanes: ['You', 'Worker'],
   rows: [
-    { stage: 'workspace', tiles: [{ id: 'linear', lane: 'You', title: 'Linear ticket' }] },
+    { stage: 'workspace', tiles: [{ id: 'source', lane: 'You', title: 'Ticket' }] },
     { stage: 'build', tiles: [{ id: 'build', lane: 'Worker', title: 'Build', count: 'parts' }], links: [['You', 'Worker']] },
     { stage: 'ship', tiles: [{ id: 'audit', lane: 'Worker', title: 'Audit', detail: 'doc', match: 'security-audit' }] },
   ],
@@ -41,7 +41,7 @@ test('names the field of each invalid entry', () => {
     [(map) => { map.rows[2].tiles[0].id = 'build'; }, /repeats id "build"/],
     [(map) => { map.rows[1].tiles.push({ id: 'other', lane: 'Worker', title: 'Other' }); }, /already has a tile in this row/],
     [(map) => { map.spines[0].to = 'missing'; }, /spines\[0\]\.to: names unknown tile "missing"/],
-    [(map) => { map.callouts[0].from = 'audit'; map.callouts[0].to = 'linear'; }, /callouts\[0\]: must not end above/],
+    [(map) => { map.callouts[0].from = 'audit'; map.callouts[0].to = 'source'; }, /callouts\[0\]: must not end above/],
   ];
   for (const [change, message] of cases) {
     const map = base();

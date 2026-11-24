@@ -32,7 +32,7 @@ function fixtureTempBase(root) {
 }
 const externalProcesses = [];
 
-// Preferred ports away from the Acelab defaults, so tests do not take a live ticket's port.
+// Preferred ports differ from the default service ports, so tests do not take a live ticket's port.
 const [FIXTURE_API, FIXTURE_FRONTEND] = FIXTURE_SERVICES;
 const RUNTIME_SERVICES = [
   { ...FIXTURE_API, port: { ...FIXTURE_API.port, preferred: 6200 } },
@@ -44,7 +44,7 @@ const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [
 
 async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {}, dependencies, install = {}, runtime } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
-  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-runtime-fixture-')));
   writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root), ...install }, services, dependencies, runtime, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
@@ -197,23 +197,28 @@ test('process ownership inspection distinguishes stopped from indeterminate', as
   assert.equal(stopped.info, null);
 });
 
-test('discovers ticket notes, Linear, and docs links from ticket metadata', async () => {
+test('discovers the ticket source, notes, and docs links from ticket metadata', async () => {
   const { root, worktree } = await makeFixture({ createManager: false });
   const docs = path.join(worktree, 'docs');
   await fs.mkdir(docs, { recursive: true });
   await fs.writeFile(path.join(worktree, 'ticket.md'), [
     '# Fixture',
     '',
-    '- Linear: https://linear.app/example/issue/FIXTURE',
+    '- Tracker: https://tracker.example/other',
+    '- Issue: https://tracker.example/issue/FIXTURE',
     '- Docs: docs',
   ].join('\n'));
-
-  const [ticket] = await discoverTickets(workspaceOf(root));
-  assert.deepEqual(ticket.links, {
-    linear: 'https://linear.app/example/issue/FIXTURE',
+  const links = {
     ticket: pathToFileURL(path.join(worktree, 'ticket.md')).href,
     docs: pathToFileURL(docs).href,
+  };
+
+  assert.deepEqual((await discoverTickets(workspaceOf(root)))[0].links, links, 'the default label is Source');
+  const workspace = writeWorkspace(path.join(root, 'workspace'), {
+    repos: [{ name: 'frontend', source: '.' }, { name: 'backend', source: '.' }],
+    records: { ticket_source: { field: 'issue_url', label: 'Issue' } },
   });
+  assert.deepEqual((await discoverTickets(workspace))[0].links, { source: 'https://tracker.example/issue/FIXTURE', ...links });
 });
 
 test('starts API before frontend, reuses concurrent starts, and preserves stable ports', async () => {
@@ -654,7 +659,7 @@ test('does not orphan a stopped role when a foreign listener wins its port', asy
   record.roles.api.everReady = true;
   record.roles.api.process = {
     pid: 999_991,
-    identity: 'acelab-runtime:FIXTURE:api:stale',
+    identity: 'ticketkit-runtime:FIXTURE:api:stale',
     group: { pgid: 999_992, members: [] },
   };
 
@@ -762,7 +767,7 @@ test('does not restart a ready frontend when listener inspection is unavailable'
   const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const frontend = manager.state.tickets.FIXTURE.roles.frontend;
   const frontendPid = frontend.process.pid;
-  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-lsof-'));
+  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-runtime-lsof-'));
   const originalPath = process.env.PATH;
   await fs.writeFile(path.join(wrapperDir, 'lsof'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
   process.env.PATH = `${wrapperDir}${path.delimiter}${originalPath || ''}`;
@@ -790,7 +795,7 @@ test('does not restart a ready frontend when listener inspection is unavailable'
 
 test('refuses a new launch when process inspection is indeterminate', async () => {
   const { manager } = await makeFixture();
-  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-lsof-new-'));
+  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-runtime-lsof-new-'));
   const originalPath = process.env.PATH;
   await fs.writeFile(path.join(wrapperDir, 'lsof'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
   process.env.PATH = `${wrapperDir}${path.delimiter}${originalPath || ''}`;
@@ -810,7 +815,7 @@ test('refuses a new launch when process inspection is indeterminate', async () =
 
 test('keeps the empty listener response shape when lsof reports no listeners', async () => {
   const { manager } = await makeFixture({ includeFrontend: false });
-  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-lsof-empty-'));
+  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-runtime-lsof-empty-'));
   const originalPath = process.env.PATH;
   await fs.writeFile(path.join(wrapperDir, 'lsof'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   process.env.PATH = `${wrapperDir}${path.delimiter}${originalPath || ''}`;
@@ -830,7 +835,7 @@ test('does not stop or relaunch managed roles when the process snapshot fails', 
   const { manager } = await makeFixture();
   const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const apiPid = started.roles.api.process.pid;
-  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-ps-'));
+  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-runtime-ps-'));
   const originalPath = process.env.PATH;
   await fs.writeFile(path.join(wrapperDir, 'ps'), '#!/bin/sh\nexit 2\n', { mode: 0o755 });
   process.env.PATH = `${wrapperDir}${path.delimiter}${originalPath || ''}`;

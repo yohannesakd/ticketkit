@@ -97,6 +97,7 @@ function validate(schema, value, where, file) {
       const childWhere = where ? `${where}.${key}` : key;
       if (!child) {
         if (schema.additionalProperties === false) throw invalid('is not a known setting', childWhere, file);
+        if (typeof schema.additionalProperties === 'object') validate(schema.additionalProperties, item, childWhere, file);
         continue;
       }
       validate(child, item, childWhere, file);
@@ -264,6 +265,7 @@ export function loadWorkspace(options = {}) {
     runtime: config.runtime,
     containerCommand: config.install.container_command,
     t3StateDb: config.harness.t3.state_db,
+    sourceLabel: config.records.ticket_source.label,
   };
 }
 
@@ -296,6 +298,10 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   claude.config_json = expandPath(claude.config_json, base);
   t3.state_db = expandPath(t3.state_db ?? defaultT3StateDb(env), base);
   config.sessions.transcript_tool = expandPath(config.sessions.transcript_tool, base);
+  const { guidance } = config;
+  guidance.blocks_dir = expandPath(guidance.blocks_dir, base);
+  guidance.manager_skill_dir = expandPath(guidance.manager_skill_dir, base);
+  guidance.runtime_skill_dir = expandPath(guidance.runtime_skill_dir ?? path.join(workspace.root, '.agents', 'skills', guidance.fields.runtime_skill), base);
   config.dependencies = config.dependencies.map((dependency) => ({
     name: dependency.name,
     label: dependency.label ?? dependency.name,

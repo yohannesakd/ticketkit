@@ -42,7 +42,7 @@ import {
   timeAgo,
 } from "./model"
 
-const LINKS = ["linear", "notes", "docs"]
+const LINKS = ["source", "notes", "docs"]
 
 function TonePill({ tone, word }: { tone: Tone; word: string }) {
   return (
@@ -319,7 +319,7 @@ function RuntimeRowAction({
     restart: RotateCwIcon,
     stop: SquareIcon,
     deploy: UploadIcon,
-    linear: TicketIcon,
+    source: TicketIcon,
     notes: NotebookTextIcon,
     docs: FolderOpenIcon,
   }

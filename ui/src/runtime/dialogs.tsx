@@ -99,7 +99,7 @@ function DialogBody({ modal, close }: { modal: Modal; close: () => void }) {
     modal.type === "confirm"
       ? modal.body
       : modal.type === "adopt"
-        ? "aceticket stops these exact process groups and starts the ticket through its own launchers."
+        ? "ticketkit stops these exact process groups and starts the ticket through its own launchers."
         : modal.type === "prune"
           ? "Only inactive records with missing worktrees are removed. Files and logs stay untouched."
           : `This archives ticket.md, docs/, and the ticket history to ${preview?.archiveDir}. Then it removes the worktrees and the ticket folder. The branches stay in the source repositories.`

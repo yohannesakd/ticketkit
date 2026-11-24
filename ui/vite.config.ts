@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => ({
             .then(async (result) => {
               const health = await result.json()
               if (
-                result.headers.get("x-aceticket-fixture") !== "1" ||
+                result.headers.get("x-ticketkit-fixture") !== "1" ||
                 !health ||
                 typeof health !== "object" ||
                 !("fixture" in health) ||

@@ -1,0 +1,1 @@
+Use `{{runtime_skill}}` for service lifecycle work. Confirm the permitted target before an operation that changes data or contacts recipients. Source-only reviews and documentation audits need no services.

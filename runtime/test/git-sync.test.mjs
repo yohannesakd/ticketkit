@@ -14,16 +14,16 @@ async function git(cwd, args) {
     cwd,
     env: {
       ...process.env,
-      GIT_AUTHOR_NAME: 'aceticket test',
-      GIT_AUTHOR_EMAIL: 'aceticket@example.test',
-      GIT_COMMITTER_NAME: 'aceticket test',
-      GIT_COMMITTER_EMAIL: 'aceticket@example.test',
+      GIT_AUTHOR_NAME: 'ticketkit test',
+      GIT_AUTHOR_EMAIL: 'ticketkit@example.test',
+      GIT_COMMITTER_NAME: 'ticketkit test',
+      GIT_COMMITTER_EMAIL: 'ticketkit@example.test',
     },
   });
 }
 
 async function createGitFixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-git-sync-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-git-sync-'));
   const remote = path.join(root, 'remote.git');
   const seed = path.join(root, 'seed');
   await fs.mkdir(seed, { recursive: true });

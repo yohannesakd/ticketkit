@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ticketSourceUrl } from './registry.mjs';
 import { MAX_THREADS } from './t3-threads.mjs';
 
 export const STATIONS = ['workspace', 'current-state', 'product', 'technical-plan', 'build', 'delivery', 'close'];
@@ -175,8 +176,9 @@ export function deriveFactory(fields, workers, { workspace = false, archived = f
 }
 
 export class FactoryReader {
-  constructor({ t3, history = null, cacheLimit = CACHE_LIMIT } = {}) {
+  constructor({ t3, sourceLabel = 'Source', history = null, cacheLimit = CACHE_LIMIT } = {}) {
     this.t3 = t3;
+    this.sourceLabel = sourceLabel;
     this.history = history;
     this.cache = new Map();
     this.cacheLimit = cacheLimit;
@@ -239,7 +241,7 @@ export class FactoryReader {
   async records(record) {
     let root;
     try { root = await fs.realpath(record.root); }
-    catch (error) { return { fields: discussionFields(''), parts: [], sessions: [], links: { linear: null, prs: [], docs: [] }, evidence: { count: null, limited: false }, sources: { workspace: absent(error) } }; }
+    catch (error) { return { fields: discussionFields(''), parts: [], sessions: [], links: { source: null, prs: [], docs: [] }, evidence: { count: null, limited: false }, sources: { workspace: absent(error) } }; }
     const [metadata, discussion, ticket, evidence, docs, decisions] = await Promise.all([
       this.file(root, '.ticket-workspace.json', (value) => {
         const parsed = JSON.parse(value);
@@ -257,15 +259,13 @@ export class FactoryReader {
     const sessions = (Array.isArray(rawSessions) ? rawSessions : []).slice(0, MAX_THREADS).filter((session) => session && typeof session === 'object').map((session) => ({
       threadId: text(session.ref?.thread_id), provider: text(session.provider) || text(session.ref?.provider), role: text(session.role), name: text(session.display_name), model: text(session.model), launchedAt: text(session.launched_at),
     }));
-    const linearText = ticket.value?.match(/^- Linear:[ \t]*(\S+)/m)?.[1];
-    let linear = null;
-    try { const url = new URL(linearText); if (['https:', 'http:'].includes(url.protocol)) linear = url.href; } catch { /* No valid Linear link. */ }
+    const source = ticket.value ? ticketSourceUrl(ticket.value, this.sourceLabel) : null;
     const prs = [...new Set((fields.status || '').match(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) || [])];
     const docFiles = [...(docs.files || []), ...(decisions.files || [])].filter((file) => /\.(?:md|pdf)$/i.test(file)).sort().slice(0, 100);
     return {
       fields, parts: discussion.value?.parts || [], sessions,
       sessionsLimited: Array.isArray(rawSessions) && rawSessions.length > MAX_THREADS,
-      links: { linear, prs, docs: docFiles.map((file) => ({ label: path.relative(root, file), url: pathToFileURL(file).href })) },
+      links: { source, prs, docs: docFiles.map((file) => ({ label: path.relative(root, file), url: pathToFileURL(file).href })) },
       evidence: { count: evidence.state === 'available' ? evidence.files.length : null, limited: evidence.limited || false },
       sources: Object.fromEntries(Object.entries({ workspace: metadata, discussion, ticket, evidence, docs, decisions }).map(([key, value]) => [key, { state: value.state, ...(value.reason ? { reason: value.reason } : {}), ...(value.limited ? { limited: true } : {}) }])),
     };

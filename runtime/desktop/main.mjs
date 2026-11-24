@@ -81,7 +81,7 @@ function openExternal(value) {
   const filePath = workspaceFilePath(value);
   if (filePath) {
     void shell.openPath(filePath).then((error) => {
-      if (error) console.error(`aceticket desktop could not open ${filePath}: ${error}`);
+      if (error) console.error(`ticketkit desktop could not open ${filePath}: ${error}`);
     });
   }
 }
@@ -129,7 +129,7 @@ async function createWindow() {
   mainWindow.once('ready-to-show', showWindow);
   mainWindow.webContents.once('did-finish-load', showWindow);
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
-    console.error(`aceticket desktop failed to load ${validatedURL}: ${errorCode} ${errorDescription}`);
+    console.error(`ticketkit desktop failed to load ${validatedURL}: ${errorCode} ${errorDescription}`);
   });
   setTimeout(showWindow, 1_500).unref();
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -147,13 +147,13 @@ app.whenReady().then(async () => {
   try {
     await createWindow();
   } catch (error) {
-    dialog.showErrorBox('aceticket could not start', error?.message || String(error));
+    dialog.showErrorBox('ticketkit could not start', error?.message || String(error));
     app.quit();
   }
 });
 
 app.on('activate', () => {
-  if (!mainWindow) void createWindow().catch((error) => dialog.showErrorBox('aceticket could not start', error?.message || String(error)));
+  if (!mainWindow) void createWindow().catch((error) => dialog.showErrorBox('ticketkit could not start', error?.message || String(error)));
 });
 
 app.on('window-all-closed', () => {

@@ -115,7 +115,7 @@ export function fixtureTicket(state, index = 0) {
       frontend: `/fixture/${id}/frontend`,
     },
     links: {
-      linear: `https://linear.app/example/issue/${id}`,
+      source: `https://tracker.example/issue/${id}`,
       ticket: `file:///fixture/${id}/ticket.md`,
       docs: `file:///fixture/${id}/docs`,
     },
@@ -327,7 +327,7 @@ export function fixtureFactory(state, id) {
       ? { state: "unavailable", reason: "Fixture database is unavailable" }
       : { state: "available" },
     links: {
-      linear: `https://linear.app/example/issue/${id}`,
+      source: `https://tracker.example/issue/${id}`,
       prs: ["https://github.com/example-org/api-service/pull/123"],
       docs: [
         {

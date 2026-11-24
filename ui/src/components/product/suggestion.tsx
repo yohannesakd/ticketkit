@@ -49,7 +49,7 @@ function level(signal: number): SignalLevel {
   ) as SignalLevel
 }
 
-// Three bars for how sure aceticket is. The word next to them carries the meaning.
+// Three bars for how sure ticketkit is. The word next to them carries the meaning.
 export function SignalBars({
   signal,
   className,

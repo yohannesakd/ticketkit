@@ -1,0 +1,6 @@
+interface:
+  display_name: "{{project_name}} Ticket Workflow"
+  short_description: "Provision planning-first ticket work and close it safely"
+  default_prompt: "Use ${{manager_skill}} to provision or close an isolated {{tracker}} ticket workspace with the required staged planning flow."
+policy:
+  allow_implicit_invocation: false

@@ -15,9 +15,9 @@ const { chromium } = require(
   const runtime =
     process.env.TICKETKIT_RUNTIME_ROOT ||
     path.resolve(__dirname, "../../runtime")
-  const out = process.env.REAL_SERVER_OUTPUT || "/tmp/aceticket-real-server"
+  const out = process.env.REAL_SERVER_OUTPUT || "/tmp/ticketkit-real-server"
   await fs.mkdir(out, { recursive: true })
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aceticket-browser-"))
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "ticketkit-browser-"))
   const browser = await chromium.launch()
   let ui
   const originals = new Map()
@@ -116,7 +116,7 @@ const { chromium } = require(
           blocked: event.blockedURI,
         })
       )
-      window.aceticketDesktop = {
+      window.ticketkitDesktop = {
         getAlwaysOnTop: async () => window.__pin,
         setAlwaysOnTop: async (value) => (window.__pin = value),
       }

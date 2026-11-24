@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Installs ticketkit for one workspace: the runtime dependencies, the CLI links in
+# ~/.local/bin, the launchd daemon, and the rendered worker guidance and skills.
+#
+# Usage: install.sh --config PATH [--no-load]
+set -euo pipefail
+
+kit="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cli="$kit/runtime/bin/ticketkit"
+config=""
+load=()
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+
+while (($#)); do
+  case "$1" in
+    --config) config="${2:?--config needs a path}"; shift 2 ;;
+    --no-load) load=(--no-load); shift ;;
+    -h|--help) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+  esac
+done
+[[ -n "$config" ]] || die "--config PATH is required; see docs/configuration.md"
+[[ -f "$config" ]] || die "no config at $config"
+
+for command in node npm git jq; do
+  command -v "$command" >/dev/null || die "$command is required"
+done
+node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' || die "Node.js 20 or later is required"
+
+# A development checkout already has its dependencies, including the desktop ones.
+if ! (cd "$kit/runtime" && node -e 'require.resolve("cli-table3"); require.resolve("picocolors")' 2>/dev/null); then
+  (cd "$kit/runtime" && npm ci --omit=dev --no-audit --no-fund)
+fi
+
+node "$cli" install ${load[@]+"${load[@]}"} --config "$config"
+node "$cli" render --config "$config"

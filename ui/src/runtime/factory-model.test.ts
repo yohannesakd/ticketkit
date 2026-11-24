@@ -43,7 +43,7 @@ it("drops malformed factory data at the response boundary", () => {
     { station: "invented" },
     { tone: "invented" },
     { tone: { toString: null } },
-    { links: { linear: "javascript:alert(1)", prs: [], docs: [] } },
+    { links: { source: "javascript:alert(1)", prs: [], docs: [] } },
   ]) {
     const value = { ...ticket.factory, ...change }
     expect(isFactory(value)).toBe(false)

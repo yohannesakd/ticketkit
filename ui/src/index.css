@@ -8,7 +8,7 @@
 @custom-variant hover-fine (@media (hover: hover) and (pointer: fine));
 
 /*
-  aceticket tokens. DESIGN.md explains each name.
+  ticketkit tokens. DESIGN.md explains each name.
   Shadcn's names map onto these, so base components inherit them.
 */
 :root {

@@ -177,7 +177,7 @@ export function Product() {
   )
 
   return (
-    <Group id="product" title="aceticket components">
+    <Group id="product" title="ticketkit components">
       <Section
         id="state"
         title="State mark"

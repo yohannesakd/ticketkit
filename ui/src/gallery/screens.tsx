@@ -83,10 +83,10 @@ export function Screens() {
             <SmallWindow offline>
               <ViewState
                 kind="offline"
-                title="The aceticket daemon is not running"
+                title="The ticketkit daemon is not running"
                 action={
                   <CopyValue
-                    value="aceticket daemon start"
+                    value="ticketkit daemon start"
                     label="start command"
                   />
                 }
@@ -274,7 +274,7 @@ function FullTab() {
       className="group/tab @container/tab flex h-[720px] flex-col overflow-hidden rounded-xl bg-canvas shadow-card"
     >
       <header className="flex h-12 shrink-0 items-center gap-3 border-b bg-raised px-3 @2xl/tab:gap-4 @2xl/tab:px-4">
-        <span className="shrink-0 text-heading font-semibold">aceticket</span>
+        <span className="shrink-0 text-heading font-semibold">ticketkit</span>
         <ServiceSummary services={SERVICES} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           <Button variant="ghost" className="text-ink-2 @max-2xl/tab:hidden">

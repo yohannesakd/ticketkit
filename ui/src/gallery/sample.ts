@@ -313,7 +313,7 @@ export const APP_MENU: AppMenuItem[] = [
   },
   {
     id: "quit",
-    label: "Quit aceticket",
+    label: "Quit ticketkit",
     icon: LogOutIcon,
     shortcut: "⌘Q",
     onSelect: () => toast("Sample: quit"),
@@ -339,7 +339,7 @@ export const FACTORY_MAP: FactoryMapConfig = {
   rows: [
     {
       stage: "workspace",
-      tiles: [tile("linear", 0, "Linear ticket")],
+      tiles: [tile("source", 0, "Ticket")],
       links: [],
     },
     {

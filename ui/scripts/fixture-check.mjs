@@ -23,7 +23,7 @@ const source = await readFile(
   "utf8"
 )
 assert(
-  !/child_process|import\([^)]|fetch\(|startUiServer|aceticket\/bin/.test(
+  !/child_process|import\([^)]|fetch\(|startUiServer|ticketkit\/bin/.test(
     source
   )
 )

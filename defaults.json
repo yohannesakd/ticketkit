@@ -94,5 +94,54 @@
   "sessions": {
     "takeover_skill": "session-takeover",
     "transcript_tool": "~/.agents/skills/agent-transcript/scripts/agent-transcript"
+  },
+  "guidance": {
+    "fields": {
+      "project_name": "Project",
+      "cli": "ticketkit",
+      "manager_skill": "ticket-manager",
+      "runtime_skill": "ticket-runtime",
+      "plan_review_skill": "batch-full-stack-plan-review",
+      "slice_review_skill": "full-stack-code-review",
+      "multi_review_skill": "batch-full-stack-review",
+      "repo_scope": "every repository",
+      "repo_kinds": "repository",
+      "worker_account_name": "worker account",
+      "tracker": ""
+    },
+    "rows": [
+      {
+        "need": "State and event ordering",
+        "label": "Formal verification",
+        "file": "guidance/formal-verification.md",
+        "load_when": "Before planning a larger logic change on a critical path, and when rechecking it"
+      },
+      {
+        "need": "Planning delegated to the worker",
+        "label": "Delegated work",
+        "file": "delegated-work.md",
+        "load_when": "Before locking intent or the implementation plan under agent planning"
+      },
+      {
+        "need": "Independent review",
+        "label": "Review workflow",
+        "file": "review-workflow.md",
+        "load_when": "Before planning, implementing or delivering"
+      },
+      {
+        "need": "Security audit",
+        "label": "Audit procedure",
+        "file": "security-audit.md",
+        "load_when": "At final reconciliation and before every push"
+      }
+    ],
+    "blocks_dir": null,
+    "manager_skill_dir": null,
+    "runtime_skill_dir": null,
+    "link_check": {
+      "paths": ["AGENTS.md", "CLAUDE.md", "review-workflow.md", "delegated-work.md", "security-audit.md", "guidance"],
+      "indexes": { "AGENTS.md": "guidance" },
+      "private": []
+    }
   }
 }

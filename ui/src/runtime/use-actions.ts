@@ -68,7 +68,7 @@ export function useRuntimeActions(
     setModal({
       type: "confirm",
       title: "Stop the shared databases?",
-      body: "Every ticket API loses Postgres and Mongo until you start them again. The APIs recover after the start.",
+      body: "Every ticket service loses the shared dependencies until you start them again. The services recover after the start.",
       label: "Stop databases",
       submit: () =>
         submit("Stopping databases…", () =>
@@ -84,14 +84,14 @@ export function useRuntimeActions(
     if (action.id === "remove")
       setModal({
         type: "confirm",
-        title: `Remove ${id} from aceticket?`,
+        title: `Remove ${id} from ticketkit?`,
         body: "Its worktree and logs stay on disk. An explicit start or adopt can bring it back.",
         label: "Remove record",
         submit: () =>
           submit(`Removing ${id}…`, () =>
             store.mutate(
               { action: "remove", ticket: id, confirmed: true },
-              `${id} removed from aceticket`
+              `${id} removed from ticketkit`
             )
           ),
       })

@@ -191,7 +191,7 @@ const NOTICES: Notice[] = [
   {
     id: "update",
     badge: "Update",
-    title: "aceticket 0.9 is ready",
+    title: "ticketkit 0.9 is ready",
     text: "Restart to get the new small window and faster service checks.",
     action: { label: "Restart now", onClick: () => toast("Sample: restart") },
   },
@@ -259,8 +259,8 @@ const TIPS: Tip[] = [
   },
   {
     id: "token",
-    title: "Connect Linear",
-    description: "aceticket reads ticket titles and states. It never writes.",
+    title: "Connect the ticket tracker",
+    description: "ticketkit reads ticket titles and states. It never writes.",
     action: "Connect",
     doneLabel: "Connected",
   },
@@ -522,7 +522,7 @@ export function Adapted() {
       <Section
         id="decisions"
         title="Decision list"
-        note="Local decisions that aceticket can act on. An answer shows for a moment, folds away, and opens the next one."
+        note="Local decisions that ticketkit can act on. An answer shows for a moment, folds away, and opens the next one."
       >
         <Note from="Decision Inbox">
           Station gates stay in T3. Focus moves to the next decision after each
@@ -537,7 +537,7 @@ export function Adapted() {
       <Section
         id="suggestion"
         title="Suggestion"
-        note="One suggested local action, how sure aceticket is, and the alternatives. Accept can be undone."
+        note="One suggested local action, how sure ticketkit is, and the alternatives. Accept can be undone."
       >
         <Note from="Smart Suggest">
           The signal has a word next to the bars. Alternatives open in our menu

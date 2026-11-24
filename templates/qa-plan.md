@@ -3,7 +3,7 @@
 ## Context
 
 - Ticket: <ID and original name>
-- Linear: <URL>
+- Ticket source: <URL>
 - Discussion record: `docs/discussion.md`
 - Status: draft | ready
 
@@ -11,7 +11,7 @@
 
 - Baseline: <when comparison is needed>
 - Fixed target: <local URL, branch, or deployment>
-- Account/role: <reference codebase/browser-and-evidence.md without copying credentials>
+- Account/role: <reference the project's account guidance without copying credentials>
 - Preconditions: <route, data, browser, or service state>
 - Viewport: <match the baseline when comparison matters>
 

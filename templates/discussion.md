@@ -3,7 +3,7 @@
 ## Context
 
 - Ticket: <ID and original name>
-- Linear: <URL>
+- Ticket source: <URL>
 - Workflow settings: `../ticket.md`
 - Product state: draft | locked
 - Implementation plan: draft | reviewed | locked

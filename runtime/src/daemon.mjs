@@ -336,6 +336,7 @@ export class RuntimeManager {
     this.store = new StateStore(stateDir);
     this.factory = new FactoryReader({
       t3: new T3Threads({ database: config.t3StateDb ?? workspace.t3StateDb, environmentFile: config.t3EnvironmentFile }),
+      sourceLabel: workspace.sourceLabel,
       history: stateDir ? new PhaseHistory(path.join(stateDir, 'phase-history.json')) : null,
     });
     this.state = null;
@@ -1318,7 +1319,7 @@ export class RuntimeManager {
       if (!['start', 'stop'].includes(command)) throw new RuntimeError('invalid-database-command', 'Databases accept start or stop');
       const containers = this.workspace.dependencies.flatMap((dependency) => dependency.container ? [dependency.container] : []);
       if (!containers.length) throw new RuntimeError('no-containers', `${path.basename(this.workspace.configFile)} declares no dependency container`);
-      if (command === 'stop' && !confirmed) throw new RuntimeError('confirmation-required', 'Stopping the databases affects every ticket API; confirm it first');
+      if (command === 'stop' && !confirmed) throw new RuntimeError('confirmation-required', 'Stopping the shared dependencies affects every ticket service; confirm it first');
       const containerCommand = this.containerCommand();
       if (!containerCommand) throw new RuntimeError('docker-unavailable', `${this.workspace.containerCommand} is not on PATH; start the container runtime first`);
       try {
@@ -1938,7 +1939,7 @@ export class RuntimeManager {
       // A verified manager-owned group is authoritative for its role. Other
       // intentionally external listeners remain a warning and are never
       // stopped or adopted by an idempotent start.
-      if (unmanaged.length && !allRolesAlreadyManaged) throw new RuntimeError('unmanaged-services', `Ticket ${record.id} has services running outside this manager; review them with aceticket show ${record.id} and use aceticket adopt ${record.id} only with explicit authorization`, { processes: unmanaged.map(publicUnmanaged) });
+      if (unmanaged.length && !allRolesAlreadyManaged) throw new RuntimeError('unmanaged-services', `Ticket ${record.id} has services running outside this manager; review them with ticketkit show ${record.id} and use ticketkit adopt ${record.id} only with explicit authorization`, { processes: unmanaged.map(publicUnmanaged) });
       // A prior stop can leave an orphan marker after its group disappears
       // between inspections. Reuse the guarded stop path so a fresh process
       // table can clear only a demonstrably empty group before starting.
@@ -2368,7 +2369,7 @@ export class RuntimeManager {
       if (unmanaged.length) {
         throw new RuntimeError(
           'unmanaged-services',
-          `Cannot archive ${record.id} while external services are running; review them with aceticket adopt ${record.id}`,
+          `Cannot archive ${record.id} while external services are running; review them with ticketkit adopt ${record.id}`,
           { ticket: record.id, owners: unmanaged.map(publicUnmanaged), next: 'adopt' },
         );
       }
@@ -2447,7 +2448,7 @@ export class RuntimeManager {
       if (unmanaged.length) {
         throw new RuntimeError(
           'unmanaged-services',
-          `Cannot remove ${record.id} while external services are running; review them with aceticket adopt ${record.id}`,
+          `Cannot remove ${record.id} while external services are running; review them with ticketkit adopt ${record.id}`,
           { ticket: record.id, owners: unmanaged.map(publicUnmanaged), next: 'adopt' },
         );
       }

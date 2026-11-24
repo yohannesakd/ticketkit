@@ -1,6 +1,6 @@
-# aceticket UI
+# ticketkit UI
 
-The React dashboard and design system for aceticket. [DESIGN.md](DESIGN.md) defines the tokens, rules, and components.
+The React dashboard and design system for ticketkit. [DESIGN.md](DESIGN.md) defines the tokens, rules, and components.
 
 ## Development
 

@@ -63,6 +63,8 @@ INPUT_MANIFEST="$MANIFEST"
 resolution="$(node "$TICKETKIT_CLI" manifest resolve --with-config "$INPUT_MANIFEST")" || die "could not resolve manifest: $INPUT_MANIFEST"
 TICKETKIT_RESOLVED_CONFIG="$(jq '.config' <<< "$resolution")"
 set_workspace_root
+# Workers read the rendered guidance; a hand edit or a changed setting must not go unnoticed.
+node "$TICKETKIT_CLI" render --check >&2 || die "the worker guidance differs from the templates and config; review the files above, then run ticketkit render"
 TEMPLATES_DIR="$(config_value '.workspace.templates_dir')"
 SOURCE_FIELD="$(config_value '.records.ticket_source.field')"
 SOURCE_LABEL="$(config_value '.records.ticket_source.label')"
@@ -435,13 +437,12 @@ if [[ "$DRY_RUN" == "1" ]]; then
 else
   mkdir -p "$ticket_root/.local"
   worker_prompt_tmp="$(mktemp "$ticket_root/.local/worker-prompt.XXXXXX")"
-  jq -njr --rawfile template "$TEMPLATES_DIR/worker-prompt.md" \
+  jq -n \
     --arg discussion_prompt "$discussion_prompt" --arg title "$title" --arg description "$description" \
     --arg ticket_id "$ticket_id" --arg source_label "$SOURCE_LABEL" --arg source_url "${source_url:-not provided}" \
     --arg ticket_root "$ticket_root" --arg worktrees "$(printf '%s\n' "${worktree_rows[@]}")" \
-    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" '
-    $template | gsub("\\{\\{(?<key>[a-z_]+)\\}\\}"; $ARGS.named[.key] // error("unknown prompt field: " + .key))
-  ' > "$worker_prompt_tmp"
+    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" --arg cli "$(config_value '.guidance.fields.cli')" '$ARGS.named' \
+    | node "$TICKETKIT_CLI" render --template "$TEMPLATES_DIR/worker-prompt.md" --fields /dev/stdin > "$worker_prompt_tmp"
   mv "$worker_prompt_tmp" "$worker_prompt"
 fi
 

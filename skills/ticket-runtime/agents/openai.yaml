@@ -1,4 +1,4 @@
 interface:
-  display_name: "aceticket runtime CLI"
-  short_description: "Manage local ticket API and frontend services"
-  default_prompt: "Use $aceticket-runtime-cli to inspect or manage local ticket services."
+  display_name: "{{cli}} runtime CLI"
+  short_description: "Manage local ticket services"
+  default_prompt: "Use ${{runtime_skill}} to inspect or manage local ticket services."

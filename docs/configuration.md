@@ -69,7 +69,8 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `dependencies` | The services that every ticket shares, such as a database. See [Shared dependencies](#shared-dependencies). |
 | `runtime` | The retry, startup, and stop timing of the runtime. See [Runtime timing](#runtime-timing). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
-| `records` | The manifest field that holds the ticket link, and its label. |
+| `records` | The manifest field that holds the ticket link, and its label. The dashboard reads the link from the line with that label in `ticket.md`. |
+| `guidance` | The project facts, blocks, and table rows of the worker guidance, and where the skills go. See [Worker guidance](#worker-guidance). |
 | `harness`, `terminal`, `sessions` | How the scripts start, find, and verify worker sessions. See [Worker sessions](#worker-sessions). |
 
 For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.
@@ -194,6 +195,40 @@ The names `ok` and `check` are reserved.
 | `sessions.transcript_tool` | `~/.agents/skills/agent-transcript/scripts/agent-transcript` | The command that `ticket-session recover` and `adopt` use to find and resolve exact sessions. |
 
 A T3 worker thread must belong to the T3 project of `workspace.root`.
+
+## Worker guidance
+
+`ticketkit render` writes the worker guidance and the skills from templates and the config:
+
+| Templates | Rendered to |
+| --- | --- |
+| `flow/worker/` | `workspace.root`. `AGENTS.md` is also written as `CLAUDE.md`. |
+| `skills/ticket-runtime/` | `guidance.runtime_skill_dir`. The default is `.agents/skills/<guidance.fields.runtime_skill>` in `workspace.root`. |
+| `skills/ticket-manager/` | `guidance.manager_skill_dir`. ticketkit renders the manager skill only when this key is set. |
+
+```sh
+ticketkit render [--config PATH]           # write the files that differ
+ticketkit render --check [--config PATH]   # list missing or changed files; exit 1 if any
+ticketkit render --out DIR [--config PATH] # write to DIR/worker, DIR/runtime-skill, and DIR/manager-skill
+```
+
+A template field has the form `{{name}}`. ticketkit fills it from these sources:
+
+- `guidance.fields`: project facts, such as `project_name`, `cli`, `tracker`, and the skill names. `defaults.json` lists them. `scripts` is the path of the scripts folder in the guidance text. Its default is the `scripts/` folder of ticketkit.
+- Blocks: a field with a file in `flow/blocks/` is a block. A file with the same name in `guidance.blocks_dir` replaces the default block. A project block without a default block is an error.
+- Computed fields: `kit_root`, `workspace_root`, `workspace_name`, `base_ref`, `remote`, `archive_dir`, and `claude_command` come from other settings. `guidance_rows` is the table that `guidance.rows` lists. `guidance.fields` cannot set these names.
+
+When a field is empty, ticketkit also removes the space before it. When an empty field is alone on its line, ticketkit removes the line and one blank line after it. An unknown field is an error that names the template.
+
+`guidance.rows` lists the rows of the guidance-by-action table in `AGENTS.md`. Each row has `need`, `label`, `file`, and `load_when`. A list replaces the default list, so copy the default rows that you keep.
+
+`scripts/check-guidance-links` checks the local links in the rendered guidance. It reads `guidance.link_check`:
+
+| Key | Meaning |
+| --- | --- |
+| `paths` | The files and folders to check. |
+| `indexes` | Each index file and the folder whose files it must link to directly. |
+| `private` | Files and folders that the guidance must not link to. |
 
 ## Run two workspaces on one computer
 

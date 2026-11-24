@@ -179,7 +179,7 @@ export function Components() {
             <FieldLabel htmlFor="ticket">Ticket</FieldLabel>
             <Input id="ticket" placeholder="DEMO-1234" className="font-mono" />
             <FieldDescription>
-              The Linear ticket for the new workspace.
+              The ticket for the new workspace.
             </FieldDescription>
           </Field>
           <Field data-invalid>
@@ -313,10 +313,10 @@ export function Components() {
             <PanelHeader title="Offline" />
             <ViewState
               kind="offline"
-              title="The aceticket daemon is not running"
+              title="The ticketkit daemon is not running"
               action={
                 <CopyValue
-                  value="aceticket daemon start"
+                  value="ticketkit daemon start"
                   label="start command"
                 />
               }
@@ -357,7 +357,7 @@ export function Components() {
           />
           <Banner
             tone="idle"
-            title="aceticket 0.9 is available"
+            title="ticketkit 0.9 is available"
             action={
               <Button size="sm" variant="outline">
                 Update

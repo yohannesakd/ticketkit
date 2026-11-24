@@ -10,7 +10,7 @@ const { chromium } = require(
     "playwright-core"
 )
 const root = path.resolve(__dirname, "..")
-const out = process.env.PARITY_OUTPUT || "/tmp/aceticket-parity"
+const out = process.env.PARITY_OUTPUT || "/tmp/ticketkit-parity"
 let controlRoot =
   process.env.TICKETKIT_CONTROL_ROOT ||
   path.resolve(__dirname, "../../runtime/ui")
@@ -45,7 +45,7 @@ const asControl = (value) =>
       process.env.TICKETKIT_RUNTIME_ROOT ||
       path.resolve(__dirname, "../../runtime")
     exportedControl = await fs.mkdtemp(
-      path.join(os.tmpdir(), "aceticket-control-")
+      path.join(os.tmpdir(), "ticketkit-control-")
     )
     controlRoot = exportedControl
     for (const file of ["index.html", "app.js", "styles.css"])
@@ -90,7 +90,7 @@ const asControl = (value) =>
           blocked: event.blockedURI,
         })
       )
-      window.aceticketDesktop = {
+      window.ticketkitDesktop = {
         getAlwaysOnTop: async () => true,
         setAlwaysOnTop: async (value) => Boolean(value),
       }
@@ -663,7 +663,7 @@ const asControl = (value) =>
       for (const id of [
         "open-api",
         "open-frontend",
-        "linear",
+        "source",
         "copy-frontend",
         "check-api",
         "check-frontend",

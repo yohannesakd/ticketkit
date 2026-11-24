@@ -36,7 +36,7 @@ import "./dashboard.css"
 
 declare global {
   interface Window {
-    aceticketDesktop?: {
+    ticketkitDesktop?: {
       getAlwaysOnTop: () => Promise<boolean>
       setAlwaysOnTop: (value: boolean) => Promise<boolean>
     }
@@ -101,7 +101,7 @@ export default function Dashboard() {
   useEffect(() => store.start(), [store])
   useEffect(() => {
     search.current?.focus()
-    const bridge = window.aceticketDesktop
+    const bridge = window.ticketkitDesktop
     if (bridge)
       void bridge
         .getAlwaysOnTop()
@@ -201,7 +201,7 @@ export default function Dashboard() {
         <header className="runtime-header flex min-h-11 items-center gap-3 px-3 py-1.5">
           <h1 className="flex shrink-0 items-center">
             {!desktop && <BoxIcon aria-hidden className="size-4 text-ink-2" />}
-            <span className="sr-only">aceticket</span>
+            <span className="sr-only">ticketkit</span>
           </h1>
           <div className="relative w-full max-w-72 min-w-0">
             <SearchIcon
@@ -256,7 +256,7 @@ export default function Dashboard() {
               aria-pressed={pinned}
               className={pinned ? "text-ink" : "text-ink-3"}
               onClick={() => {
-                void window.aceticketDesktop
+                void window.ticketkitDesktop
                   ?.setAlwaysOnTop(!pinned)
                   .then((value) => setPinned(Boolean(value)))
                   .catch((error) =>

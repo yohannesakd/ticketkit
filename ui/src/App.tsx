@@ -42,7 +42,7 @@ const NAV = [
   },
   {
     href: "#product",
-    title: "aceticket components",
+    title: "ticketkit components",
     items: [
       ["#state", "State mark"],
       ["#progress", "Ticket progress"],
@@ -129,10 +129,10 @@ export default function App() {
             <header className="mb-10 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <h1 className="text-title font-semibold">
-                  aceticket design system
+                  ticketkit design system
                 </h1>
                 <p className="mt-1 max-w-prose text-ink-2">
-                  Foundations, components, and screen drafts for the aceticket
+                  Foundations, components, and screen drafts for the ticketkit
                   dashboard. Ticket numbers, ports, times, and text are sample
                   data.
                 </p>

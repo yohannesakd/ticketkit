@@ -251,9 +251,9 @@ function tileDetail(
   switch (detail) {
     case undefined:
       return null
-    case "linear":
-      return links.linear ? (
-        <Links links={[{ label: "Open in Linear", url: links.linear }]} />
+    case "source":
+      return links.source ? (
+        <Links links={[{ label: "Open ticket source", url: links.source }]} />
       ) : null
     case "worktrees": {
       const facts = Object.entries(ticket.worktrees ?? {}).flatMap(

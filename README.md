@@ -2,7 +2,7 @@
 
 ticketkit runs a four-phase ticket workflow for coding agents. Each ticket gets an isolated workspace, a worker session, local services, and a dashboard.
 
-Status: in development. Provisioning and the runtime installation read `ticketkit.json`. The runtime still runs two fixed services, an API and a frontend, and the worker guidance still names its first project. Later phases move these into the config.
+Status: in development. Provisioning, the runtime, the dashboard, and the worker guidance read `ticketkit.json`. The daemon runs on macOS only.
 
 ## Contents
 
@@ -11,12 +11,43 @@ Status: in development. Provisioning and the runtime installation read `ticketki
 | `runtime/` | The `ticketkit` CLI, the daemon that runs ticket services, and the desktop view. |
 | `ui/` | The dashboard source. `npm run build:runtime` builds it into `runtime/ui`. |
 | `scripts/` | Workspace provisioning, session handoff, archive, and restore scripts. |
-| `templates/` | The ticket bootstrap manifest, the worker prompt, and the ticket document, QA plan, and pull request templates. |
+| `templates/` | The ticket bootstrap manifest, the worker prompt, and the discussion, glossary, and QA plan templates. |
 | `schema/`, `defaults.json` | The config schema and the shipped defaults. |
 | `docs/` | User documentation. |
-| `flow/` | Worker guidance and the review, delegation, and security-audit procedures. |
-| `skills/` | The manager skill and the runtime CLI skill. |
+| `flow/` | The worker guidance templates, their default blocks, and the factory map. |
+| `skills/` | The manager skill and runtime CLI skill templates. |
 | `tools/muxy-handoff/` | Optional Muxy extension that opens worker terminals. |
+
+## Install
+
+You need macOS, Node.js 20 or later, npm, Git, and jq.
+
+1. Clone this repository to a permanent folder. The installed command and the daemon run from that folder.
+2. Create the workspace folder. This folder holds the ticket folders.
+3. In the workspace folder, write a `ticketkit.json` file. The smallest file names one repository:
+
+   ```json
+   { "repos": [{ "name": "app", "source": "~/code/app" }] }
+   ```
+
+4. Run the installer:
+
+   ```sh
+   ./install.sh --config ~/tickets/ticketkit.json
+   ```
+
+The installer does these steps:
+
+- It installs the runtime dependencies when they are missing.
+- It links `ticketkit` and each `install.command_aliases` name into `~/.local/bin`.
+- It writes the launchd daemon for the workspace and loads it. Use `--no-load` to write it only.
+- It renders the worker guidance into the workspace folder and the runtime skill into `.agents/skills/` there.
+
+The installer stops if `~/.local/bin` already has an unrelated command with the same name.
+
+To give the manager agent its skill, set `guidance.manager_skill_dir` to the skill folder of that agent, then run `ticketkit render`. After you change `ticketkit.json` or update ticketkit, run `ticketkit render` again. Provisioning refuses to start while the rendered files differ from the templates and the config.
+
+To install the desktop app, run `npm ci` and then `npm run desktop:install` in `runtime/`.
 
 ## Configuration
 
@@ -27,6 +58,7 @@ Each workspace has one `ticketkit.json` file. See [docs/configuration.md](docs/c
 ```sh
 cd runtime && npm ci && node --test --test-concurrency=1 test/*.test.mjs
 python3 scripts/tests/ticket-workspace.test.py
+python3 scripts/tests/check-guidance-links.test.py
 python3 scripts/tests/check-ticket-prose.test.py
 bash scripts/tests/ticket-session-handoff.test.sh
 ```

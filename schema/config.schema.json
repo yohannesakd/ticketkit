@@ -420,6 +420,46 @@
         "takeover_skill": { "description": "The skill that a successor worker uses to read its predecessors. The takeover prompt names it. Default: session-takeover.", "type": "string", "minLength": 1 },
         "transcript_tool": { "description": "The agent-transcript command that finds and resolves exact sessions for recover and adopt.", "type": "string", "minLength": 1 }
       }
+    },
+    "guidance": {
+      "description": "Worker guidance and skills that `ticketkit render` writes from the templates in flow/ and skills/.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "description": "Short text values for {{name}} placeholders, such as project_name, cli, and the review skill names.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "rows": {
+          "description": "Rows of the worker's guidance-by-action table.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["need", "label", "file", "load_when"],
+            "properties": {
+              "need": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 },
+              "file": { "description": "Link target, relative to the workspace root.", "type": "string", "minLength": 1 },
+              "load_when": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "blocks_dir": { "description": "Folder of project blocks: NAME.md replaces the default block flow/blocks/NAME.md. Default: none.", "type": ["string", "null"], "minLength": 1 },
+        "manager_skill_dir": { "description": "Where to render the manager skill. Default: not rendered.", "type": ["string", "null"], "minLength": 1 },
+        "runtime_skill_dir": { "description": "Where to render the runtime skill. Default: .agents/skills/<runtime_skill field> in the workspace root.", "type": ["string", "null"], "minLength": 1 },
+        "link_check": {
+          "description": "What scripts/check-guidance-links reads. Paths are relative to the workspace root.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paths": { "description": "Markdown files and folders whose links are checked.", "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "indexes": { "description": "Index file to folder: each file in the folder must be linked from the index.", "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+            "private": { "description": "Files and folders that are not checked and that guidance must not link to.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      }
     }
   }
 }

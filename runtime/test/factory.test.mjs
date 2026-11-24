@@ -66,7 +66,7 @@ test('reads only top-level fields in the correct sections and keeps original val
 });
 
 async function temporary(t) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-factory-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-factory-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   return root;
 }
@@ -130,7 +130,7 @@ async function ticket(root, id, content = '## Current progress\n- Status: delive
   await fs.writeFile(path.join(folder, 'docs/discussion.md'), content);
   await fs.writeFile(path.join(folder, 'docs/implementation-plan.md'), 'do not expose document contents');
   await fs.writeFile(path.join(folder, 'docs/evidence/nested/one.png'), 'do not read evidence');
-  await fs.writeFile(path.join(folder, 'ticket.md'), '- Linear: https://linear.app/example/issue/' + id);
+  await fs.writeFile(path.join(folder, 'ticket.md'), '- Issue: https://tracker.example/issue/' + id);
   return { id, root: folder };
 }
 
@@ -138,8 +138,9 @@ test('factory bounds reads, updates its cache, confines links, and keeps damaged
   const root = await temporary(t), record = await ticket(root, 'TEST');
   const dbFile = path.join(root, 'state.sqlite');
   database(dbFile).close();
-  const reader = new FactoryReader({ t3: new T3Threads({ database: dbFile }) });
+  const reader = new FactoryReader({ t3: new T3Threads({ database: dbFile }), sourceLabel: 'Issue' });
   let [value] = await reader.readAll([record]);
+  assert.equal(value.links.source, 'https://tracker.example/issue/TEST');
   assert.equal(value.evidence.count, 1);
   assert.equal(value.station, 'delivery');
   assert.equal(value.workers[0].t3.state, 'not-found');

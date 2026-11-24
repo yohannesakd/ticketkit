@@ -1,4 +1,4 @@
-// Shapes the dashboard reads from `aceticket status --json` and the ticket journal.
+// Shapes the dashboard reads from `ticketkit status --json` and the ticket journal.
 
 export type Tone = "run" | "ready" | "gate" | "stop" | "idle"
 

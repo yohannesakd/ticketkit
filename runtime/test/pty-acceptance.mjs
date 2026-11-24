@@ -29,7 +29,7 @@ function tempRootFor(demo) {
 }
 
 async function createDemo(id, { extraEnv = {}, includeFrontend = true, runtime } = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-pty-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-pty-'));
   const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: tempBaseFor(root) }, runtime });
   const worktree = path.join(workspaceRoot, id);
   const backend = path.join(worktree, 'backend');
@@ -381,7 +381,7 @@ async function scenarioFailures() {
 
 async function scenarioDaemonEarlySocket() {
   const demo = await createDemo('PTY-SLOW-BOOT');
-  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-pty-tools-'));
+  const wrapperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-pty-tools-'));
   let pingMs = null;
   try {
     const lsof = spawnSync('/usr/bin/which', ['lsof'], { encoding: 'utf8' }).stdout.trim() || '/usr/sbin/lsof';
@@ -465,7 +465,7 @@ async function scenarioStateAndPrune() {
 }
 
 async function main() {
-  console.log('[PTY] aceticket acceptance run: disposable demo worktrees, real child processes, HTTP listeners, Unix-socket daemon');
+  console.log('[PTY] ticketkit acceptance run: disposable demo worktrees, real child processes, HTTP listeners, Unix-socket daemon');
   try {
     const only = process.env.TICKETKIT_PTY_ONLY;
     const scenarios = {

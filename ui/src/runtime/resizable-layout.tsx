@@ -20,7 +20,7 @@ export function ResizableLayout({ children }: { children: ReactNode[] }) {
     ? ["tickets-height", "details-height"]
     : ["tickets-width", "details-width"]
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: narrow ? "aceticket-list-height" : "aceticket-list-width",
+    id: narrow ? "ticketkit-list-height" : "ticketkit-list-width",
     panelIds,
   })
   return (

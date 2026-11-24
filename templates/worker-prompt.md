@@ -21,9 +21,9 @@
 
 ## Start in Phase 1
 
-Read the coordinator's `AGENTS.md` and any ticket-root `AGENTS.md` and `CLAUDE.md` before `ticket.md`. Ticket-specific rules supplement shared safety and repository guidance. Follow Acelab engineering conventions and runtime isolation. Use the coordinator's `codebase/INDEX.md` for local configuration and account rules.
+Read the coordinator's `AGENTS.md` and any ticket-root `AGENTS.md` and `CLAUDE.md` before `ticket.md`. Ticket-specific rules supplement shared safety and repository guidance. Follow the project's engineering conventions and runtime isolation.
 
-Preparation installed or restored dependencies and checked launch prerequisites. Start services only for permitted evidence. Use `aceticket start <ticket-id> --json` and only its returned URLs.
+Preparation installed or restored dependencies and checked launch prerequisites. Start services only for permitted evidence. Use `{{cli}} start <ticket-id> --json` and only its returned URLs.
 
 Follow all four phases, with the technical-only exception in the worker guidance. Honor the user's explicit classification. Otherwise classify from the request and code. Unless technical-only, before Phase 1 invoke `{{grill_invocation}}` and read `{{grill_skill}}`. Apply it through Phases 1 to 3 to establish current behavior, settle scope and plan implementation and QA. Use `domain-modeling` in Phases 1 and 2 for product terms in `docs/domain-glossary.md`.
 
@@ -35,6 +35,6 @@ Stay planning-only through Phase 3 and the selected planning owner's required ap
 
 For user-facing work, capture the Phase 1 baseline screenshot and a baseline video for flows. During QA, capture comparable fixed-state evidence under `docs/evidence/`.
 
-User-level Acelab skills resolve from the ticket root. Run each required independent review in a separate session and name the reviewing harness and model in the report.
+User-level skills resolve from the ticket root. Run each required independent review in a separate session and name the reviewing harness and model in the report.
 
 Application commits, pushes and PRs require explicit ticket authority. Never merge without separate authority. Keep useful records in the local-only ticket repository. Never add child worktrees, secrets, runtime data, dependencies or oversized evidence.

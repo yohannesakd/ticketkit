@@ -4,13 +4,13 @@
     {
       "stage": "workspace",
       "tiles": [
-        { "id": "linear", "lane": "You", "title": "Linear ticket", "note": "involvement mode", "detail": "linear" }
+        { "id": "source", "lane": "You", "title": "Ticket", "note": "involvement mode", "detail": "source" }
       ]
     },
     {
       "stage": "workspace",
       "tiles": [
-        { "id": "read", "lane": "Manager", "title": "Read ticket", "note": "route FE and BE", "detail": "linear" }
+        { "id": "read", "lane": "Manager", "title": "Read ticket", "note": "route repositories", "detail": "source" }
       ],
       "links": [["You", "Manager"]]
     },
@@ -18,7 +18,7 @@
       "stage": "workspace",
       "tiles": [
         { "id": "manifest", "lane": "Manager", "title": "Write manifest", "note": "init-ticket-workspace" },
-        { "id": "worktrees", "lane": "Tools", "title": "Worktrees + deps", "note": "staging · npm · dotnet", "detail": "worktrees" }
+        { "id": "worktrees", "lane": "Tools", "title": "Worktrees + deps", "note": "base ref · prepare", "detail": "worktrees" }
       ],
       "links": [["Manager", "Tools"]]
     },
@@ -34,7 +34,7 @@
       "stage": "current-state",
       "tiles": [
         { "id": "current", "lane": "Worker", "title": "1 · Current state", "note": "trace + baseline", "detail": "current-state" },
-        { "id": "start", "lane": "Tools", "title": "aceticket start", "note": "screenshot · video", "detail": "services" }
+        { "id": "start", "lane": "Tools", "title": "ticketkit start", "note": "screenshot · video", "detail": "services" }
       ],
       "links": [["Worker", "Tools"]]
     },
@@ -73,7 +73,7 @@
       "stage": "build",
       "tiles": [
         { "id": "reduce-code", "lane": "Worker", "title": "Reduce code", "note": "then planned QA" },
-        { "id": "verify", "lane": "Tools", "title": "verify-acelab", "note": "qa-browser · mail", "detail": "verify" }
+        { "id": "verify", "lane": "Tools", "title": "Verify", "note": "planned QA evidence", "detail": "verify" }
       ],
       "links": [["Worker", "Tools"]]
     },
@@ -109,7 +109,7 @@
     }
   ],
   "spines": [
-    { "lane": "You", "from": "linear", "to": "read" },
+    { "lane": "You", "from": "source", "to": "read" },
     { "lane": "Manager", "from": "read", "to": "launch" },
     { "lane": "Worker", "from": "session", "to": "merge" }
   ],
