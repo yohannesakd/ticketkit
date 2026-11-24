@@ -162,12 +162,12 @@ function projectObservation(manager, value) {
   };
 }
 
+// ok, and the reachable flag of each declared dependency.
 function projectDatabases(databases) {
   if (!databases) return null;
   return {
     ok: Boolean(databases.ok),
-    ...(databases.postgres ? { postgres: { reachable: databases.postgres.reachable } } : {}),
-    ...(databases.mongo ? { mongo: { reachable: databases.mongo.reachable } } : {}),
+    ...Object.fromEntries(Object.entries(databases).flatMap(([name, entry]) => (entry && typeof entry === 'object' ? [[name, { reachable: entry.reachable }]] : []))),
   };
 }
 

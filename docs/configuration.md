@@ -45,6 +45,7 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `services[].ready.path` | `/` |
 | `services[].ready.status` | `2xx` |
 | `services[].startup_deadline_ms` | 180000 |
+| `dependencies[].label` | `dependencies[].name` |
 
 ## See the resolved config
 
@@ -61,10 +62,11 @@ The schema describes every key. Editors that read `$schema` show these descripti
 
 | Section | Contents |
 | --- | --- |
-| `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, and command aliases. |
+| `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, command aliases, and container command. |
 | `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
 | `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, the command, the environment, the services that must be ready first, and the port range. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. Each service gets a free port from its range, starting at the preferred port, and keeps it until the user changes it. The default range is 3000 to 59999. See [Service commands](#service-commands). |
+| `dependencies` | The services that every ticket shares, such as a database. See [Shared dependencies](#shared-dependencies). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 
@@ -133,6 +135,29 @@ A start attempt that is not ready within `startup_deadline_ms` (default 180000) 
   "failures": [{ "kind": "build-failed", "pattern": "error CS\\d{4}" }]
 }
 ```
+
+## Shared dependencies
+
+`dependencies` lists the services that all tickets share, such as a database in a container. ticketkit does not start them for a ticket, and a ticket stop never stops them.
+
+```json
+{
+  "dependencies": [{
+    "name": "db",
+    "label": "Postgres",
+    "port": 5432,
+    "container": "app-db",
+    "checks": [{ "name": "Postgres responds", "exec": ["pg_isready"], "match": "accepting connections" }]
+  }]
+}
+```
+
+- `status` and `show` report a TCP check of each `port` in `databases.<name>`. `databases.ok` is true when every port accepts a connection. While a port is closed, every service reports `dependency-unavailable` and waits; reconcile starts it again when the port opens. Without `dependencies`, `databases` is `null`.
+- For a ticket that runs a service, `doctor` checks that each `container` exists and runs, then runs each of its `checks` in the container (`container_command exec CONTAINER ...exec`). A check passes when its output matches the regular expression `match`, without case. Checks need a `container`. To compare a value, put the comparison in the command, so the output shows the result.
+- `ticketkit db start` and `ticketkit db stop --yes` start or stop all dependency containers. Stop always needs confirmation. A dependency without `container` has only the TCP check.
+- `install.container_command` is the container CLI (default `docker`). A command with a slash is a path from the folder of `ticketkit.json`.
+
+The names `ok` and `check` are reserved.
 
 ## Run two workspaces on one computer
 

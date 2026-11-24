@@ -271,8 +271,8 @@ export function Components() {
               icon={TicketIcon}
               action={<Button>New ticket workspace</Button>}
             >
-              Start one from a Linear ticket. aceticket finds workspaces in
-              acelab-worktrees.
+              Start one from a ticket. ticketkit finds workspaces in the
+              workspace folder.
             </ViewState>
           </Panel>
         </div>

@@ -42,10 +42,10 @@ const RUNTIME_SERVICES = [
 const FIXTURE_TOOL = { name: 'tool', repo: 'tools', after: ['api'], run: [process.execPath, fixture, 'tool'], ready: { status: 'below-500' }, port: { preferred: 7300, min: 7300, max: 7399 }, env: { PORT: '{port}', API_URL: '{url:api}' } };
 const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [process.execPath, fixture, 'worker'], ready: { status: 'below-500' }, port: { preferred: 7200, min: 7200, max: 7299 }, env: { PORT: '{port}' } };
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {} } = {}) {
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {}, dependencies, install = {} } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
-  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root), ...install }, services, dependencies, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -1231,7 +1231,8 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
   assert.equal(startedJson.ready, true);
   assert.match(startedJson.urls.api, /^http:\/\//);
   assert.match(startedJson.urls.frontend, /^http:\/\//);
-  assert.equal(typeof startedJson.databases.ok, 'boolean');
+  // The fixture config declares no dependencies.
+  assert.equal(startedJson.databases, undefined);
   assert.ok(Buffer.byteLength(started.stdout, 'utf8') < 8 * 1024);
   assert.equal(startedJson.roles.api.state, 'ready');
   assert.equal(startedJson.roles.api.next, 'none');
@@ -1799,4 +1800,64 @@ test('doctor checks each service repository and command, and the prepare command
   const empty = await manager.doctor('NOTES');
   assert.deepEqual(empty.checks.filter((check) => !check.skipped && check.ok === false), []);
   assert.equal(empty.ok, false);
+});
+
+test('a config without dependencies is always ready and has no container command', async () => {
+  const { manager } = await makeFixture();
+  manager.dependencyCheck = undefined;
+  const dependencies = await manager.checkDependencies(true);
+  assert.equal(dependencies.ok, true);
+  assert.equal((await manager.status()).databases, null);
+  await assert.rejects(manager.databases('start'), { code: 'no-containers' });
+  // The doctor adds no container checks, so a missing docker is not a failure.
+  manager.state.environmentPath = path.dirname(process.execPath);
+  const names = (await manager.doctor('FIXTURE')).checks.map((check) => check.name);
+  assert.equal(names.some((name) => /container|docker/.test(name)), false);
+});
+
+test('checks each declared dependency port over TCP', async () => {
+  const listening = http.createServer();
+  await new Promise((resolve) => listening.listen(0, '127.0.0.1', resolve));
+  const closed = await new Promise((resolve) => { const server = http.createServer(); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
+  try {
+    const { manager } = await makeFixture({ dependencies: [{ name: 'store', label: 'Store', port: listening.address().port }, { name: 'cache', port: closed }] });
+    manager.dependencyCheck = undefined;
+    const dependencies = await manager.checkDependencies(true);
+    assert.deepEqual([dependencies.store, dependencies.cache], [
+      { name: 'Store', host: 'localhost', port: listening.address().port, reachable: true },
+      { name: 'cache', host: 'localhost', port: closed, reachable: false },
+    ]);
+    assert.equal(dependencies.ok, false);
+    assert.equal((await manager.status()).databases.cache.reachable, false);
+  } finally {
+    await new Promise((resolve) => listening.close(resolve));
+  }
+});
+
+test('doctor runs the checks of each dependency container through the container command', async () => {
+  const { manager, root } = await makeFixture({
+    install: { container_command: './bin/containers' },
+    dependencies: [
+      { name: 'store', label: 'Store', port: 1, container: 'fixture-store', checks: [
+        { name: 'Store responds', exec: ['ping'], match: 'pong' },
+        { name: 'Store headroom', exec: ['usage'], match: ' ok$' },
+      ] },
+      { name: 'queue', port: 2 },
+      { name: 'cache', label: 'Cache', port: 3, container: 'fixture-cache', checks: [{ name: 'Cache responds', exec: ['ping'], match: 'PONG' }] },
+    ],
+  });
+  // A fake container command: inspect reports running, ping answers, and usage reports a full store.
+  await fs.mkdir(path.join(root, 'workspace', 'bin'));
+  await fs.writeFile(path.join(root, 'workspace', 'bin', 'containers'), '#!/bin/sh\ncase "$*" in\n*State.Running*) echo true ;;\n*fixture-store\\ usage*) echo "9/10 full" ;;\n*ping*) echo pong ;;\nesac\n', { mode: 0o755 });
+
+  const checks = (await manager.doctor('FIXTURE')).checks.filter((check) => /Store|Cache|containers/.test(check.name));
+  assert.deepEqual(checks.map((check) => [check.name, check.ok ?? check.available]), [
+    [`${path.join(root, 'workspace', 'bin', 'containers')} dependency`, true],
+    ['Store container exists and is running', true],
+    ['Store responds', true],
+    ['Store headroom', false],
+    ['Cache container exists and is running', true],
+    ['Cache responds', true],
+  ]);
+  assert.equal(checks.find((check) => check.name === 'Store headroom').detail, '9/10 full');
 });

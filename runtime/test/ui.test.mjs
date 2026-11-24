@@ -413,16 +413,24 @@ test('dashboard preloads hashed assets and refuses unknown or traversal paths', 
 test('dashboard starts and stops the shared databases, and stopping needs confirmation', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-db-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const workspace = writeWorkspace(path.join(root, 'workspace'));
-  const calls = path.join(root, 'docker-calls'), up = path.join(root, 'databases-up');
-  const docker = path.join(root, 'docker');
-  await fs.writeFile(docker, `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$1" = start ]; then touch "${up}"; else rm -f "${up}"; fi\n`, { mode: 0o755 });
+  const calls = path.join(root, 'container-calls'), up = path.join(root, 'containers-up');
+  const containers = path.join(root, 'containers');
+  await fs.writeFile(containers, `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$1" = start ]; then touch "${up}"; else rm -f "${up}"; fi\n`, { mode: 0o755 });
   await fs.writeFile(up, '');
+  // A dependency without a container is outside db start and stop.
+  const workspace = writeWorkspace(path.join(root, 'workspace'), {
+    install: { container_command: containers },
+    dependencies: [
+      { name: 'store', port: 1, container: 'fixture-store' },
+      { name: 'cache', port: 2, container: 'fixture-cache' },
+      { name: 'queue', port: 3 },
+    ],
+  });
   const dependencyCheck = async () => {
     const reachable = await fs.access(up).then(() => true, () => false);
-    return { ok: reachable, postgres: { reachable }, mongo: { reachable } };
+    return { ok: reachable, store: { reachable }, cache: { reachable }, queue: { reachable: true } };
   };
-  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace, config: { dependencyCheck, dockerCommand: docker } }).init();
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace, config: { dependencyCheck } }).init();
   const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
   const action = async (body) => readResponse(await fetch(`${ui.url}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
@@ -431,9 +439,10 @@ test('dashboard starts and stops the shared databases, and stopping needs confir
   await assert.rejects(fs.readFile(calls), { code: 'ENOENT' });
   const stopped = await action({ action: 'databases-stop', confirmed: true });
   assert.equal(stopped.status, 200);
-  assert.deepEqual(stopped.value.databases, { ok: false, postgres: { reachable: false }, mongo: { reachable: false } });
+  assert.deepEqual(stopped.value.databases, { ok: false, store: { reachable: false }, cache: { reachable: false }, queue: { reachable: true } });
   assert.equal(stopped.value.settled, true);
   const started = await action({ action: 'databases-start' });
   assert.equal(started.value.databases.ok, true);
-  assert.equal(await fs.readFile(calls, 'utf8'), 'stop acelab-worktree-postgres acelab-worktree-mongo\nstart acelab-worktree-postgres acelab-worktree-mongo\n');
+  assert.equal(started.value.settled, true);
+  assert.equal(await fs.readFile(calls, 'utf8'), 'stop fixture-store fixture-cache\nstart fixture-store fixture-cache\n');
 });

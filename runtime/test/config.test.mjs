@@ -76,6 +76,11 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve', '{build_mode}'] }] }, /services\[0\]\.run\[1\] uses \{build_mode\}, which needs rebuild: true/],
     [{ repos, services: [{ name: 'web', repo: 'app', run: ['x'] }, { name: 'api', aliases: ['web'], repo: 'app', run: ['x'] }] }, /services\[1\]\.aliases\[0\] repeats name web/],
     [{ repos, services: [{ name: 'web', aliases: ['w'], repo: 'app', run: ['x'] }, { name: 'api', aliases: ['w'], repo: 'app', run: ['x'] }] }, /services\[1\]\.aliases\[0\] repeats name w/],
+    [{ repos, dependencies: [{ name: 'ok', port: 5432 }] }, /dependencies\[0\]\.name must not be ok/],
+    [{ repos, dependencies: [{ name: 'db', port: 5432 }, { name: 'db', port: 5433 }] }, /dependencies\[1\]\.name repeats name db/],
+    [{ repos, dependencies: [{ name: 'db', port: 5432, checks: [{ name: 'responds', exec: ['true'], match: 'x' }] }] }, /dependencies\[0\]\.checks needs a container/],
+    [{ repos, dependencies: [{ name: 'db', port: 5432, container: 'db', checks: [{ name: 'responds', exec: ['true'], match: '(' }] }] }, /dependencies\[0\]\.checks\[0\]\.match is not a valid regular expression/],
+    [{ repos, dependencies: [{ name: 'db' }] }, /dependencies\[0\]\.port is required/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });

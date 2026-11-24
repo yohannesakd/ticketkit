@@ -195,6 +195,22 @@ function checkConfig(config, file) {
     if (!services.has(name) || name === service.name) throw invalid(`must name another service: ${name}`, `services[${index}].after[${i}]`, file);
   }));
   config.services = startOrder(config.services, file);
+  const dependencies = new Set();
+  config.dependencies.forEach((dependency, index) => {
+    const where = `dependencies[${index}]`;
+    // Status responses put the entries next to ok and check.
+    if (['ok', 'check'].includes(dependency.name)) throw invalid(`must not be ${dependency.name}`, `${where}.name`, file);
+    if (dependencies.has(dependency.name)) throw invalid(`repeats name ${dependency.name}`, `${where}.name`, file);
+    dependencies.add(dependency.name);
+    if (dependency.checks.length && !dependency.container) throw invalid('needs a container', `${where}.checks`, file);
+    dependency.checks.forEach((check, i) => {
+      try {
+        new RegExp(check.match, 'i');
+      } catch {
+        throw invalid('is not a valid regular expression', `${where}.checks[${i}].match`, file);
+      }
+    });
+  });
 }
 
 // Orders services so each one follows the services in its after list. Services
@@ -238,6 +254,8 @@ export function loadWorkspace(options = {}) {
     deployModule: config.deploy.module,
     repos: config.repos,
     services: config.services,
+    dependencies: config.dependencies,
+    containerCommand: config.install.container_command,
   };
 }
 
@@ -263,7 +281,15 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   install.temp_root = expandPath(install.temp_root ?? path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'ticketkit-runtime'), base);
   install.desktop.app_path = expandPath(install.desktop.app_path, base);
   install.gh_config_dir = expandPath(install.gh_config_dir, base);
+  if (install.container_command.includes('/')) install.container_command = expandPath(install.container_command, base);
   config.deploy.module = expandPath(config.deploy.module, base);
+  config.dependencies = config.dependencies.map((dependency) => ({
+    name: dependency.name,
+    label: dependency.label ?? dependency.name,
+    port: dependency.port,
+    container: dependency.container ?? null,
+    checks: dependency.checks ?? [],
+  }));
   config.repos = config.repos.map((repo) => ({
     name: repo.name,
     short: repo.short ?? repo.name,

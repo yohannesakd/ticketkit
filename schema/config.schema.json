@@ -37,6 +37,11 @@
           "type": ["string", "null"],
           "minLength": 1
         },
+        "container_command": {
+          "description": "Command that runs the dependency containers, such as docker or podman. A command without a slash is found on the PATH of the runtime daemon.",
+          "type": "string",
+          "minLength": 1
+        },
         "ui_port": {
           "description": "Preferred loopback port of the dashboard.",
           "type": "integer",
@@ -263,6 +268,35 @@
               "preferred": { "description": "The port to try first. Default: min.", "type": "integer", "minimum": 1024, "maximum": 65535 },
               "min": { "description": "The lowest port to assign. Default: 3000.", "type": "integer", "minimum": 1024, "maximum": 65535 },
               "max": { "description": "The highest port to assign. Default: 59999.", "type": "integer", "minimum": 1024, "maximum": 65535 }
+            }
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "description": "Shared services that every ticket service needs, such as local databases. While one is not reachable, the runtime does not start or restart ticket services.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "port"],
+        "properties": {
+          "name": { "description": "Dependency name. It keys the entry in the databases field of status responses.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "label": { "description": "Name of the dependency in output. Defaults to name.", "type": "string", "minLength": 1 },
+          "port": { "description": "Local TCP port. The dependency is reachable when this port accepts a connection.", "type": "integer", "minimum": 1, "maximum": 65535 },
+          "container": { "description": "Container that runs the dependency. db start and db stop start and stop it, and doctor checks that it runs.", "type": "string", "minLength": 1 },
+          "checks": {
+            "description": "Doctor checks that run in the container.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "exec", "match"],
+              "properties": {
+                "name": { "description": "Check name in doctor output.", "type": "string", "minLength": 1 },
+                "exec": { "description": "Command and arguments that run in the container.", "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                "match": { "description": "Regular expression that the command output must match, without case.", "type": "string", "minLength": 1 }
+              }
             }
           }
         }

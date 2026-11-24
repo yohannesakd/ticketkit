@@ -79,7 +79,6 @@ import { T3Threads } from './t3-threads.mjs';
 
 const execFileAsync = execFileBounded;
 
-export const DATABASE_CONTAINERS = ['acelab-worktree-postgres', 'acelab-worktree-mongo'];
 const READ_ONLY_COMMANDS = new Set(['status', 'show', 'doctor', 'logs', 'archived', 'ping']);
 const SLOW_OPERATION_MS = 750;
 const READ_OBSERVATION_TTL_MS = 5_000;
@@ -92,6 +91,11 @@ async function gitHead(root) {
   } catch {
     return null;
   }
+}
+
+// The reachable flag of each dependency entry, for event logs.
+function reachability(dependencies) {
+  return Object.fromEntries(Object.entries(dependencies).flatMap(([name, entry]) => (entry && typeof entry === 'object' ? [[name, entry.reachable ?? null]] : [])));
 }
 
 function listenerPorts(addresses = []) {
@@ -345,7 +349,6 @@ export class RuntimeManager {
     this.startPromises = new Map();
     this.logger = config.logger || new RuntimeLogger(stateDir, { component: 'daemon' });
     this.dependencyCheck = config.dependencyCheck;
-    this.dockerCommand = config.dockerCommand || null;
     this.dependencies = null;
     this.cacheObservations = config.cacheObservations === true;
     this.queue = Promise.resolve();
@@ -1280,30 +1283,38 @@ export class RuntimeManager {
         await this.writeLog(this.dependencies.ok ? 'info' : 'warn', 'dependencies.checked', {
           forced: force,
           ok: this.dependencies.ok,
-          postgres: this.dependencies.postgres?.reachable ?? null,
-          mongo: this.dependencies.mongo?.reachable ?? null,
+          ...reachability(this.dependencies),
         });
       }
       return this.dependencies;
     }
-    const check = (name, port) => new Promise(resolve => {
+    const check = ({ label, port }) => new Promise(resolve => {
       const socket = net.createConnection({host: '127.0.0.1', port});
-      const finish = reachable => { socket.destroy(); resolve({name, host: 'localhost', port, database: 'acelab_dev', reachable}); };
+      const finish = reachable => { socket.destroy(); resolve({name: label, host: 'localhost', port, reachable}); };
       socket.setTimeout(1000, () => finish(false));
       socket.once('connect', () => finish(true));
       socket.once('error', () => finish(false));
     });
-    const [postgres, mongo] = await Promise.all([check('Postgres', 55432), check('Mongo', 27018)]);
-    this.dependencies = {ok: postgres.reachable && mongo.reachable, postgres, mongo, checkedAtMs: Date.now(), checkedAt: nowIso(), check: 'TCP reachability; doctor verifies database responses and seed data'};
+    const entries = await Promise.all(this.workspace.dependencies.map(async (dependency) => [dependency.name, await check(dependency)]));
+    this.dependencies = {ok: entries.every(([, entry]) => entry.reachable), ...Object.fromEntries(entries), checkedAtMs: Date.now(), checkedAt: nowIso(), check: 'TCP reachability; doctor runs the dependency checks'};
     if (force || previous?.ok !== this.dependencies.ok) {
       await this.writeLog(this.dependencies.ok ? 'info' : 'warn', 'dependencies.checked', {
         forced: force,
         ok: this.dependencies.ok,
-        postgres: postgres.reachable,
-        mongo: mongo.reachable,
+        ...reachability(this.dependencies),
       });
     }
     return this.dependencies;
+  }
+
+  // Status responses report the dependencies only when the config declares some.
+  dependencyReport() {
+    return this.workspace.dependencies.length ? this.dependencies : null;
+  }
+
+  // install.container_command, found on the daemon PATH unless it is a path.
+  containerCommand() {
+    return executableOnPath(this.workspace.containerCommand, this.state?.environmentPath || process.env.PATH || '');
   }
 
   // Starts or stops the shared local database containers. Every ticket API uses them, so stopping needs confirmation.
@@ -1311,19 +1322,19 @@ export class RuntimeManager {
   async databases(command, { confirmed = false, requestId = null } = {}) {
     return this.logOperation(`databases.${command}`, { requestId, command, confirmed }, async () => {
       if (!['start', 'stop'].includes(command)) throw new RuntimeError('invalid-database-command', 'Databases accept start or stop');
+      const containers = this.workspace.dependencies.flatMap((dependency) => dependency.container ? [dependency.container] : []);
+      if (!containers.length) throw new RuntimeError('no-containers', `${path.basename(this.workspace.configFile)} declares no dependency container`);
       if (command === 'stop' && !confirmed) throw new RuntimeError('confirmation-required', 'Stopping the databases affects every ticket API; confirm it first');
-      const docker = this.dockerCommand || executableOnPath('docker', this.state?.environmentPath || process.env.PATH || '');
-      if (!docker) throw new RuntimeError('docker-unavailable', 'Docker is not on PATH; start OrbStack or Docker first');
+      const containerCommand = this.containerCommand();
+      if (!containerCommand) throw new RuntimeError('docker-unavailable', `${this.workspace.containerCommand} is not on PATH; start the container runtime first`);
       try {
-        await execFileAsync(docker, [command, ...DATABASE_CONTAINERS], { timeout: 60_000, maxBuffer: 64 * 1024 });
+        await execFileAsync(containerCommand, [command, ...containers], { timeout: 60_000, maxBuffer: 64 * 1024 });
       } catch (error) {
-        throw new RuntimeError('database-command-failed', `docker ${command} failed: ${String(error.stderr || error.message).trim().slice(-400)}`);
+        throw new RuntimeError('database-command-failed', `${this.workspace.containerCommand} ${command} failed: ${String(error.stderr || error.message).trim().slice(-400)}`);
       }
       this.dockerCheckCache = null;
       // A started container accepts connections a moment after docker returns.
-      const settled = (value) => command === 'start'
-        ? Boolean(value.postgres?.reachable && value.mongo?.reachable)
-        : !value.postgres?.reachable && !value.mongo?.reachable;
+      const settled = (value) => this.workspace.dependencies.filter((dependency) => dependency.container).every((dependency) => Boolean(value[dependency.name]?.reachable) === (command === 'start'));
       const deadline = Date.now() + 30_000;
       let value = await this.checkDependencies(true);
       while (!settled(value) && Date.now() < deadline) {
@@ -2093,7 +2104,7 @@ export class RuntimeManager {
       this.runnableRoles(record);
       if (this.clearDismissal(record)) await this.persist();
       const dependencies = await this.checkDependencies(true);
-      if (!dependencies.ok) throw new RuntimeError('dependency-unavailable', `Cannot adopt ${record.id} while the shared local database is unavailable`, { dependencies });
+      if (!dependencies.ok) throw new RuntimeError('dependency-unavailable', `Cannot adopt ${record.id} while a shared dependency is unavailable`, { dependencies });
       const inspected = await this.observe({ force: true });
       const unmanagedResult = await this.findUnmanagedResult(record, inspected);
       if (unmanagedResult.indeterminate) {
@@ -2562,7 +2573,7 @@ export class RuntimeManager {
       ports: { ...record.ports },
       urls: record.urls,
       readiness: Object.fromEntries(this.roleOrder.map((role) => [role, { path: this.service(role).ready.path, method: 'GET' }])),
-      databases: this.dependencies,
+      databases: this.dependencyReport(),
       unmanaged: (unmanaged || []).map(publicUnmanaged),
       roles,
       updatedAt: record.updatedAt,
@@ -2874,7 +2885,7 @@ export class RuntimeManager {
         generatedAt: nowIso(),
         stateDir: this.stateDir,
         runtimeLog: runtimeLogPath(this.stateDir),
-        databases: this.dependencies,
+        databases: this.dependencyReport(),
         ...(observation ? { observation } : {}),
         tickets: result,
       };
@@ -3002,11 +3013,14 @@ export class RuntimeManager {
         }
       }
 
-      // The prepare commands of the ticket repositories. Unit 7 replaces the
-      // API-gated docker command with the declared shared dependencies.
+      // The prepare commands of the ticket repositories, and the container command when the
+      // ticket runs a service and a dependency has a container.
+      const containers = this.roleOrder.some((role) => this.roleRoot(record, role))
+        ? this.workspace.dependencies.filter((dependency) => dependency.container)
+        : [];
       const commands = [...new Set([
         ...this.workspace.repos.filter((repo) => record.repoRoots?.[repo.name]).flatMap((repo) => repo.prepare?.commands || []),
-        ...(this.roleRoot(record, 'api') ? ['docker'] : []),
+        ...(containers.length ? [this.workspace.containerCommand] : []),
       ])];
       const dependencyChecksPromise = Promise.all(commands.map(async (command) => ({
         name: `${command} dependency`,
@@ -3020,9 +3034,9 @@ export class RuntimeManager {
       })));
 
       const dockerChecksPromise = (async () => {
-        if (!this.roleRoot(record, 'api')) return [];
+        if (!containers.length) return [];
         if (this.dockerCheckCache && Date.now() - this.dockerCheckCache.at <= 5_000) return structuredClone(this.dockerCheckCache.checks);
-        const docker = executableOnPath('docker', envPath);
+        const docker = this.containerCommand();
         if (!docker) return [];
         const durations = {};
         const runDockerCheck = async (name, args, predicate = () => true) => {
@@ -3037,14 +3051,10 @@ export class RuntimeManager {
             return { name, ok: false, detail: error.code === 'ETIMEDOUT' ? 'timeout' : (error.stderr || error.message).trim().slice(-240) };
           }
         };
-        const results = await Promise.all([
-          runDockerCheck('Postgres container exists and is running', ['inspect', '-f', '{{.State.Running}}', 'acelab-worktree-postgres'], (output) => output.endsWith('true')),
-          runDockerCheck('Mongo container exists and is running', ['inspect', '-f', '{{.State.Running}}', 'acelab-worktree-mongo'], (output) => output.endsWith('true')),
-          runDockerCheck('Postgres responds', ['exec', 'acelab-worktree-postgres', 'pg_isready', '-U', 'yohannes', '-d', 'acelab_dev'], (output) => output.toLowerCase().includes('accepting connections')),
-          runDockerCheck('Mongo responds', ['exec', 'acelab-worktree-mongo', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"], (output) => /\b(1|true)\b/i.test(output)),
-          runDockerCheck('Postgres seeded native auth', ['exec', 'acelab-worktree-postgres', 'psql', '-U', 'yohannes', '-d', 'acelab_dev', '-Atqc', 'select count(*) from public.users_native_auth'], (output) => /^[1-9][0-9]*$/.test(output)),
-          runDockerCheck('Mongo has seeded documents', ['exec', 'acelab-worktree-mongo', 'mongosh', '--quiet', '--eval', "db.getSiblingDB('acelab_dev').getCollectionNames().reduce((total, name) => total + db.getSiblingDB('acelab_dev').getCollection(name).countDocuments({}), 0)"], (output) => /^[1-9][0-9]*$/.test(output)),
-        ]);
+        const results = await Promise.all(containers.flatMap((dependency) => [
+          runDockerCheck(`${dependency.label} container exists and is running`, ['inspect', '-f', '{{.State.Running}}', dependency.container], (output) => output.endsWith('true')),
+          ...dependency.checks.map((check) => runDockerCheck(check.name, ['exec', dependency.container, ...check.exec], (output) => new RegExp(check.match, 'i').test(output))),
+        ]));
         const maxMs = Math.max(0, ...Object.values(durations));
         if (maxMs >= SLOW_OPERATION_MS) await this.writeLog('warn', 'doctor.docker.slow', { ticket: record.id, maxMs, durations });
         this.dockerCheckCache = { at: Date.now(), checks: structuredClone(results) };

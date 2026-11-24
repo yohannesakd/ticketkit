@@ -244,16 +244,14 @@ function compactTicket(ticket, { includePaths = false, includeLogs = false, incl
   return compact;
 }
 
+// The entries of a databases field: one object per declared dependency, next to ok and check.
+function databaseEntries(databases) {
+  return Object.entries(databases || {}).filter(([, entry]) => entry && typeof entry === 'object');
+}
+
 function compactDatabases(databases) {
   if (!databases) return null;
-  const compact = { ok: databases.ok };
-  for (const name of ['postgres', 'mongo']) {
-    const database = databases[name];
-    if (database) compact[name] = {
-      reachable: database.reachable,
-    };
-  }
-  return compact;
+  return { ok: databases.ok, ...Object.fromEntries(databaseEntries(databases).map(([name, entry]) => [name, { reachable: entry.reachable }])) };
 }
 
 function compactCheck(check) {
@@ -615,9 +613,8 @@ function printHuman(command, value) {
   }
   if (command === 'db') {
     const word = (reachable) => (reachable ? 'reachable' : 'not reachable');
-    const { databases = {} } = value;
     process.stdout.write(`Databases ${value.command === 'start' ? 'started' : 'stopped'}${value.settled ? '' : ' (still settling)'}.\n`);
-    process.stdout.write(`  Postgres: ${word(databases.postgres?.reachable)}; Mongo: ${word(databases.mongo?.reachable)}\n`);
+    process.stdout.write(`  ${databaseEntries(value.databases).map(([, entry]) => `${entry.name}: ${word(entry.reachable)}`).join('; ')}\n`);
     return;
   }
   if (['archive', 'restore', 'remove'].includes(command)) {
@@ -656,7 +653,7 @@ function printHuman(command, value) {
     for (const row of rows) table.push(row);
     process.stdout.write(`${table.toString()}\n`);
     const db = value.databases;
-    if (db) process.stdout.write(`\nShared databases: ${db.ok ? colors.green('● reachable') : colors.red('✕ unavailable')} (Postgres :55432, Mongo :27018; acelab_dev)\n`);
+    if (db) process.stdout.write(`\nShared databases: ${db.ok ? colors.green('● reachable') : colors.red('✕ unavailable')} (${databaseEntries(db).map(([, entry]) => `${entry.name} :${entry.port}`).join(', ')})\n`);
     if (value.runtimeLog) process.stdout.write(`Runtime events: ${value.runtimeLog}\n`);
     if (value.observation?.state === 'indeterminate') process.stdout.write(`${colors.yellow('!')} Process/listener inspection is temporarily unavailable; existing managed state was preserved.\n`);
     if (value.tickets.some((ticket) => ticket.unmanaged?.length)) process.stdout.write(`${colors.yellow('!')} Unmanaged services are observed, never adopted automatically; review with \`${COMMAND_NAME} show TICKET\` and use \`${COMMAND_NAME} adopt TICKET\` only with explicit authorization.\n`);

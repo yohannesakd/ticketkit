@@ -46,7 +46,7 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [] } = {}
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
   const gh = async () => JSON.stringify(pulls);
-  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'backend', target: 'backend', branch: 'yohannes/t-1-be' }] });
+  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'backend', target: 'backend', branch: 'dev/t-1-be' }] });
   const manager = {
     async show() { return { ticket: ticket() }; },
     async stopTicket(id) {

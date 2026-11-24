@@ -336,7 +336,7 @@ export function Product() {
                 },
                 {
                   label: "Database",
-                  value: "demo_1469 on :55432",
+                  value: "demo_1469 on :5432",
                   mono: true,
                 },
               ]}

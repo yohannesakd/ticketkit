@@ -298,14 +298,14 @@ The frontend still starts its normal Nuxt development process after a stop becau
 Timing defaults are initial operational choices, not measured performance guarantees. In the current live launchd check, warm compact `status`, ticket-scoped `status`, `show`, and bounded `logs` calls completed in about 40–45 ms including CLI startup; a healthy idempotent `start` completed in about 0.65 s including its live process, listener, and console checks; the first `doctor` took about 0.7–0.9 s for real Docker/seed checks and a repeated call took about 0.06 s from its short cache. Environment overrides: `ACELAB_RUNTIME_MAX_RETRIES`, `ACELAB_RUNTIME_RETRY_INITIAL_MS`, `ACELAB_RUNTIME_RETRY_MAX_MS`, `ACELAB_RUNTIME_STARTUP_DEADLINE_MS` (for services without `startup_deadline_ms`), `ACELAB_RUNTIME_APPLICATION_PROBE_TIMEOUT_MS`, and `ACELAB_RUNTIME_UNHEALTHY_GRACE_MS`. Set these before launching the service; reinstalling a service captures PATH, not arbitrary shell environment overrides. For persistent customization, use the launchd environment configuration.
 `ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS` changes the one-second startup poll interval for controlled testing or an unusual local toolchain; the normal agent workflow should keep the default.
 
-## Databases and application configuration
+## Shared dependencies and application configuration
 
-Ordinary tickets share Postgres at localhost:55432 and Mongo at localhost:27018, database `acelab_dev`. Status reports bounded TCP reachability checks; `doctor` additionally verifies database responses and seed data. Those checks are read-only. A ticket stop/restart never stops either database.
+`dependencies` in `ticketkit.json` declares the services that every ticket shares, such as a database. Status reports a bounded TCP check of each dependency port. `doctor` also runs the checks of each dependency container. Those checks are read-only. A ticket stop or restart never stops a dependency. See `docs/configuration.md`.
 
-`aceticket db start` and `aceticket db stop --yes` run `docker start` or `docker stop` on `acelab-worktree-postgres` and `acelab-worktree-mongo`.
-The dashboard command menu has the same two actions. Stop asks for confirmation because every ticket API uses these databases.
-The command waits up to 30 seconds for both ports to open or close. `settled: false` reports that they did not.
-While the databases are down, ticket APIs report `dependency-unavailable`. Reconcile starts their desired services again after the databases are reachable.
+`aceticket db start` and `aceticket db stop --yes` run `install.container_command start` or `stop` (default `docker`) on the declared dependency containers.
+The dashboard command menu has the same two actions. Stop asks for confirmation because every ticket uses these dependencies.
+The command waits up to 30 seconds for each container port to open or close. `settled: false` reports that they did not.
+While a dependency is unreachable, ticket services report `dependency-unavailable`. Reconcile starts their desired services again after every dependency is reachable.
 
 The API uses the existing `run-backend-localdb.sh`, which pins the approved local database settings when its service `env` sets `ACELAB_LOCAL_ONLY=true` and validates seed data. The script is also the manager's build boundary: it applies the isolated MSBuild settings before launching the API against the same local database. `dotnet run` keeps the normal incremental `bin/obj` build cache; the manager does not clean or rebuild the API from scratch on each start. A cold wait can therefore be application initialization, database/Hangfire setup, or a changed worktree rather than a cache reset. The runtime supplies the ticket's frontend URL and CORS origins, while the launcher owns the local database credentials in one place. The frontend receives its ticket's API URL through `NUXT_PUBLIC_BASE_URL`, and Pusher channel authorization goes to the same API through `NUXT_PUBLIC_PUSHER_AUTH_ENDPOINT`. It does not rewrite `.env` or change the deployed Search API configuration.
 

@@ -505,29 +505,31 @@ export default function Dashboard() {
                   Prune stale records…
                 </CommandItem>
               </CommandGroup>
-              <CommandGroup heading="Databases">
-                <CommandItem
-                  data-app-command="databases-start"
-                  value="Start databases"
-                  onSelect={() => {
-                    setCommand(false)
-                    startDatabases()
-                  }}
-                >
-                  Start databases
-                </CommandItem>
-                <CommandItem
-                  data-app-command="databases-stop"
-                  value="Stop databases"
-                  className="text-stop data-selected:text-stop"
-                  onSelect={() => {
-                    setCommand(false)
-                    openStopDatabases()
-                  }}
-                >
-                  Stop databases…
-                </CommandItem>
-              </CommandGroup>
+              {state.status?.databases && (
+                <CommandGroup heading="Databases">
+                  <CommandItem
+                    data-app-command="databases-start"
+                    value="Start databases"
+                    onSelect={() => {
+                      setCommand(false)
+                      startDatabases()
+                    }}
+                  >
+                    Start databases
+                  </CommandItem>
+                  <CommandItem
+                    data-app-command="databases-stop"
+                    value="Stop databases"
+                    className="text-stop data-selected:text-stop"
+                    onSelect={() => {
+                      setCommand(false)
+                      openStopDatabases()
+                    }}
+                  >
+                    Stop databases…
+                  </CommandItem>
+                </CommandGroup>
+              )}
             </CommandList>
           </Command>
         </CommandDialog>

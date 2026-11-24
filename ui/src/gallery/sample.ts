@@ -116,7 +116,7 @@ export const LOG: LogLine[] = [
   {
     time: "10:42:02",
     level: "info",
-    text: "Connected to postgres at 127.0.0.1:55432/demo_1469",
+    text: "Connected to postgres at 127.0.0.1:5432/demo_1469",
   },
   {
     time: "10:42:02",
@@ -228,7 +228,7 @@ export const FAILED_STEPS: Step[] = [
   {
     label: "Copy the database",
     state: "stop",
-    detail: "Postgres is not running on port 55432. Start it, then retry.",
+    detail: "Postgres is not running on port 5432. Start it, then retry.",
   },
   { label: "Install packages", state: "todo" },
 ]
