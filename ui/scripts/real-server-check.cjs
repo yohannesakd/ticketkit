@@ -13,7 +13,7 @@ const { chromium } = require(
 
 ;(async () => {
   const runtime =
-    process.env.ACETICKET_RUNTIME_ROOT ||
+    process.env.TICKETKIT_RUNTIME_ROOT ||
     path.resolve(__dirname, "../../runtime")
   const out = process.env.REAL_SERVER_OUTPUT || "/tmp/aceticket-real-server"
   await fs.mkdir(out, { recursive: true })

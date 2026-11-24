@@ -4,20 +4,11 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 export const RUNTIME_VERSION = '1';
-export const DEFAULT_RETRY_INITIAL_MS = 1_000;
-export const DEFAULT_RETRY_MAX_MS = 10_000;
 export const DEFAULT_MAX_RETRIES = 3;
 export const DEFAULT_PROBE_TIMEOUT_MS = 1_500;
-export const DEFAULT_APPLICATION_PROBE_TIMEOUT_MS = 5_000;
 export const DEFAULT_RECONCILE_INTERVAL_MS = 3000;
 export const DEFAULT_START_TIMEOUT_MS = 60_000;
 export const DEFAULT_SERVICE_START_TIMEOUT_MS = 180_000;
-export const DEFAULT_STARTUP_POLL_INTERVAL_MS = 1_000;
-export const DEFAULT_STOP_GRACE_MS = 5_000;
-export const DEFAULT_STOP_KILL_GRACE_MS = 3_000;
-export const DEFAULT_PORT_RELEASE_GRACE_MS = 5_000;
-export const DEFAULT_PORT_RELEASE_STABLE_MS = 250;
-export const DEFAULT_LATE_PORT_RELEASE_STABLE_MS = 4_000;
 export const MAX_LOG_BYTES = 5 * 1024 * 1024;
 export const LOG_KEEP_BYTES = 2 * 1024 * 1024;
 

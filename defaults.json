@@ -29,6 +29,20 @@
   },
   "services": [],
   "dependencies": [],
+  "runtime": {
+    "max_retries": 3,
+    "retry_initial_ms": 1000,
+    "retry_max_ms": 10000,
+    "startup_deadline_ms": 180000,
+    "startup_poll_interval_ms": 1000,
+    "application_probe_timeout_ms": 5000,
+    "unhealthy_grace_ms": 30000,
+    "stop_grace_ms": 5000,
+    "stop_kill_grace_ms": 3000,
+    "port_release_grace_ms": 5000,
+    "port_release_stable_ms": 250,
+    "late_port_release_stable_ms": 4000
+  },
   "deploy": {
     "module": null
   },

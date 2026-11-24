@@ -42,10 +42,10 @@ const RUNTIME_SERVICES = [
 const FIXTURE_TOOL = { name: 'tool', repo: 'tools', after: ['api'], run: [process.execPath, fixture, 'tool'], ready: { status: 'below-500' }, port: { preferred: 7300, min: 7300, max: 7399 }, env: { PORT: '{port}', API_URL: '{url:api}' } };
 const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [process.execPath, fixture, 'worker'], ready: { status: 'below-500' }, port: { preferred: 7200, min: 7200, max: 7299 }, env: { PORT: '{port}' } };
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {}, dependencies, install = {} } = {}) {
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {}, dependencies, install = {}, runtime } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
-  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root), ...install }, services, dependencies, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root), ...install }, services, dependencies, runtime, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -957,6 +957,8 @@ test('gives each managed role an isolated temp directory and API build diagnosti
   assert.equal(observed.TMP, tempDir);
   assert.equal(observed.TEMP, tempDir);
   assert.equal(observed.TEMPDIR, tempDir);
+  // Documented service variables.
+  assert.deepEqual([observed.TICKETKIT_TMPDIR, observed.TICKETKIT_TICKET, observed.TICKETKIT_SERVICE], [tempDir, 'FIXTURE', 'api']);
   assert.equal(tempDir.startsWith(stateDir), false);
   assert.ok(tempDir.endsWith(path.join('FIXTURE', 'api')));
   assert.ok(Buffer.byteLength(tempDir, 'utf8') < 80);
@@ -1314,11 +1316,10 @@ test('CLI runs the daemon in the state directory that the workspace config names
 });
 
 test('CLI start JSON includes one bounded actionable startup diagnostic', async () => {
-  const { root, stateDir } = await makeFixture({ createManager: false, includeFrontend: false });
+  const { root, stateDir } = await makeFixture({ createManager: false, includeFrontend: false, runtime: { max_retries: 0 } });
   const env = {
     ...process.env,
     FIXTURE_MSBUILD_FAILURE: '1',
-    ACELAB_RUNTIME_MAX_RETRIES: '0',
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
 
@@ -1346,10 +1347,9 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
 });
 
 test('CLI adopt JSON includes the startup diagnostic without a log follow-up', async () => {
-  const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false });
+  const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false, runtime: { max_retries: 0 } });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_MAX_RETRIES: '0',
     FIXTURE_MSBUILD_FAILURE: '1',
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });

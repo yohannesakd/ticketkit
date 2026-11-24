@@ -3,19 +3,8 @@ import fsSync from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_APPLICATION_PROBE_TIMEOUT_MS,
-  DEFAULT_SERVICE_START_TIMEOUT_MS,
   DEFAULT_RECONCILE_INTERVAL_MS,
-  DEFAULT_RETRY_INITIAL_MS,
-  DEFAULT_RETRY_MAX_MS,
   DEFAULT_START_TIMEOUT_MS,
-  DEFAULT_STARTUP_POLL_INTERVAL_MS,
-  DEFAULT_STOP_GRACE_MS,
-  DEFAULT_STOP_KILL_GRACE_MS,
-  DEFAULT_PORT_RELEASE_GRACE_MS,
-  DEFAULT_PORT_RELEASE_STABLE_MS,
-  DEFAULT_LATE_PORT_RELEASE_STABLE_MS,
   RuntimeError,
   atomicWriteJson,
   appendText,
@@ -131,14 +120,6 @@ function isInside(root, candidate) {
 
 function lsofExecutable() {
   return executableOnPath('lsof', process.env.PATH) || '/usr/sbin/lsof';
-}
-
-function jsonEnv(name, fallback = null) {
-  try {
-    return process.env[name] ? JSON.parse(process.env[name]) : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 function keyFor(ticketId, role) {
@@ -359,24 +340,24 @@ export class RuntimeManager {
     this.throttledErrors = new Map();
     this.dockerCheckCache = null;
     this.dependencyVersionCache = new Map();
-    const configuredStartupDeadlineMs = config.startupDeadlineMs || process.env.ACELAB_RUNTIME_STARTUP_DEADLINE_MS || null;
+    // ticketkit.json runtime.* holds the timing; a constructor option replaces one value for a test.
+    const timing = workspace.runtime;
     this.config = {
-      retryInitialMs: Number(config.retryInitialMs || process.env.ACELAB_RUNTIME_RETRY_INITIAL_MS || DEFAULT_RETRY_INITIAL_MS),
-      retryMaxMs: Number(config.retryMaxMs || process.env.ACELAB_RUNTIME_RETRY_MAX_MS || DEFAULT_RETRY_MAX_MS),
-      maxRetries: Number(config.maxRetries ?? process.env.ACELAB_RUNTIME_MAX_RETRIES ?? DEFAULT_MAX_RETRIES),
-      // Overrides the default deadline of a service that sets none.
-      startupDeadlineMs: configuredStartupDeadlineMs ? Number(configuredStartupDeadlineMs) : null,
-      startupPollIntervalMs: Number(config.startupPollIntervalMs || process.env.ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS || DEFAULT_STARTUP_POLL_INTERVAL_MS),
-      applicationProbeTimeoutMs: Number(config.applicationProbeTimeoutMs || process.env.ACELAB_RUNTIME_APPLICATION_PROBE_TIMEOUT_MS || DEFAULT_APPLICATION_PROBE_TIMEOUT_MS),
-      stopGraceMs: Number(config.stopGraceMs || process.env.ACELAB_RUNTIME_STOP_GRACE_MS || DEFAULT_STOP_GRACE_MS),
-      stopKillGraceMs: Number(config.stopKillGraceMs || process.env.ACELAB_RUNTIME_STOP_KILL_GRACE_MS || DEFAULT_STOP_KILL_GRACE_MS),
-      portReleaseGraceMs: Number(config.portReleaseGraceMs || process.env.ACELAB_RUNTIME_PORT_RELEASE_GRACE_MS || DEFAULT_PORT_RELEASE_GRACE_MS),
-      portReleaseStableMs: Number(config.portReleaseStableMs || process.env.ACELAB_RUNTIME_PORT_RELEASE_STABLE_MS || DEFAULT_PORT_RELEASE_STABLE_MS),
-      latePortReleaseStableMs: Number(config.latePortReleaseStableMs || process.env.ACELAB_RUNTIME_LATE_PORT_RELEASE_STABLE_MS || DEFAULT_LATE_PORT_RELEASE_STABLE_MS),
+      retryInitialMs: config.retryInitialMs ?? timing.retry_initial_ms,
+      retryMaxMs: config.retryMaxMs ?? timing.retry_max_ms,
+      maxRetries: config.maxRetries ?? timing.max_retries,
+      startupDeadlineMs: config.startupDeadlineMs ?? timing.startup_deadline_ms,
+      startupPollIntervalMs: config.startupPollIntervalMs ?? timing.startup_poll_interval_ms,
+      applicationProbeTimeoutMs: config.applicationProbeTimeoutMs ?? timing.application_probe_timeout_ms,
+      stopGraceMs: config.stopGraceMs ?? timing.stop_grace_ms,
+      stopKillGraceMs: config.stopKillGraceMs ?? timing.stop_kill_grace_ms,
+      portReleaseGraceMs: config.portReleaseGraceMs ?? timing.port_release_grace_ms,
+      portReleaseStableMs: config.portReleaseStableMs ?? timing.port_release_stable_ms,
+      latePortReleaseStableMs: config.latePortReleaseStableMs ?? timing.late_port_release_stable_ms,
+      unhealthyGraceMs: config.unhealthyGraceMs ?? timing.unhealthy_grace_ms,
       reconcileIntervalMs: Number(config.reconcileIntervalMs || DEFAULT_RECONCILE_INTERVAL_MS),
-      unhealthyGraceMs: Number(config.unhealthyGraceMs ?? process.env.ACELAB_RUNTIME_UNHEALTHY_GRACE_MS ?? 30_000),
       stableResetMs: Number(config.stableResetMs ?? 30_000),
-      extraEnv: config.extraEnv || jsonEnv('ACELAB_RUNTIME_EXTRA_ENV_JSON', {}),
+      extraEnv: config.extraEnv || {},
     };
   }
 
@@ -401,7 +382,7 @@ export class RuntimeManager {
   }
 
   startupDeadline(role) {
-    return this.service(role).startup_deadline_ms ?? this.config.startupDeadlineMs ?? DEFAULT_SERVICE_START_TIMEOUT_MS;
+    return this.service(role).startup_deadline_ms ?? this.config.startupDeadlineMs;
   }
 
   // The services this ticket can run, in start order. Each needs its after
@@ -858,13 +839,13 @@ export class RuntimeManager {
       ...this.config.extraEnv,
       ...paths.env,
       PATH: envPath,
-      ACELAB_RUNTIME_ID: runtimeId,
-      ACELAB_RUNTIME_TICKET: record.id,
-      ACELAB_RUNTIME_ROLE: role,
+      TICKETKIT_RUNTIME_ID: runtimeId,
+      TICKETKIT_TICKET: record.id,
+      TICKETKIT_SERVICE: role,
       // .NET/MSBuild and Node both use these variables for temporary files.
       // Keep every ticket role out of the shared macOS temp root so a failed
       // build or a cancelled retry cannot collide with another ticket.
-      ACELAB_RUNTIME_TMPDIR: tempDir,
+      TICKETKIT_TMPDIR: tempDir,
       TMPDIR: tempDir,
       TMP: tempDir,
       TEMP: tempDir,

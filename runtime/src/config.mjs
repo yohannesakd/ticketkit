@@ -255,6 +255,7 @@ export function loadWorkspace(options = {}) {
     repos: config.repos,
     services: config.services,
     dependencies: config.dependencies,
+    runtime: config.runtime,
     containerCommand: config.install.container_command,
   };
 }

@@ -302,6 +302,25 @@
         }
       }
     },
+    "runtime": {
+      "description": "Retry, startup, and stop timing of the runtime. Tests and unusual toolchains change these; most workspaces keep the defaults.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_retries": { "description": "How many times the runtime retries a failed start attempt of a service. Default: 3.", "type": "integer", "minimum": 0 },
+        "retry_initial_ms": { "description": "The wait before the first retry. Each later retry waits twice as long, up to retry_max_ms. Default: 1000.", "type": "integer", "minimum": 1 },
+        "retry_max_ms": { "description": "The longest wait between retries. Default: 10000.", "type": "integer", "minimum": 1 },
+        "startup_deadline_ms": { "description": "How long one start attempt can take, for a service without its own startup_deadline_ms. Default: 180000.", "type": "integer", "minimum": 1000 },
+        "startup_poll_interval_ms": { "description": "How often the runtime checks a starting service. Default: 1000.", "type": "integer", "minimum": 10 },
+        "application_probe_timeout_ms": { "description": "How long the readiness request can take. Default: 5000.", "type": "integer", "minimum": 100 },
+        "unhealthy_grace_ms": { "description": "How long a service that was ready can fail its checks before the runtime restarts it. Default: 30000.", "type": "integer", "minimum": 0 },
+        "stop_grace_ms": { "description": "How long a stopping service gets after SIGTERM before SIGKILL. Default: 5000.", "type": "integer", "minimum": 0 },
+        "stop_kill_grace_ms": { "description": "How long a service gets after SIGKILL before the stop fails. Default: 3000.", "type": "integer", "minimum": 0 },
+        "port_release_grace_ms": { "description": "How long the runtime waits for a stopped service to release its port. Default: 5000.", "type": "integer", "minimum": 0 },
+        "port_release_stable_ms": { "description": "How long a released port must stay free. Default: 250.", "type": "integer", "minimum": 0 },
+        "late_port_release_stable_ms": { "description": "How long a port must stay free after a stop that watches for a late listener, such as a stop before a restart. Default: 4000.", "type": "integer", "minimum": 0 }
+      }
+    },
     "deploy": {
       "description": "Remote deploys of ticket branches.",
       "type": "object",

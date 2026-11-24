@@ -14,7 +14,7 @@ npm run dev -- --port 5181
 
 Open `http://localhost:5181/` for the dashboard. Open `http://localhost:5181/gallery.html` for the gallery.
 
-The dev proxy uses the loopback fixture daemon at port 49322. Set `ACETICKET_FIXTURE_TARGET` to change its address. The proxy checks the fixture marker before forwarding mutations. It refuses port 49321.
+The dev proxy uses the loopback fixture daemon at port 49322. Set `TICKETKIT_FIXTURE_TARGET` to change its address. The proxy checks the fixture marker before forwarding mutations. It refuses port 49321.
 
 The dashboard follows the system theme. Press `d` in the gallery to change its theme.
 
@@ -40,8 +40,8 @@ node scripts/factory-check.cjs
 ```
 
 The parity script uses Mac Chromium and exports the old dashboard from runtime baseline `bf4fd795f22d4451a5bb963475cd83fc7d132462`.
-It runs each comparison against fresh fixtures. Set `ACETICKET_CONTROL_REF` for another baseline commit.
-Set `ACETICKET_CONTROL_ROOT` to use an existing control directory.
+It runs each comparison against fresh fixtures. Set `TICKETKIT_CONTROL_REF` for another baseline commit.
+Set `TICKETKIT_CONTROL_ROOT` to use an existing control directory.
 [Dashboard rebuild](docs/dashboard-rebuild.md) records the contracts, commands, evidence, and limits.
 
 ## Runtime build
@@ -53,7 +53,7 @@ npm run build:runtime
 node scripts/real-server-check.cjs
 ```
 
-The build writes only the dashboard to `../runtime/ui/`. Set `ACETICKET_RUNTIME_ROOT` for another runtime checkout.
+The build writes only the dashboard to `../runtime/ui/`. Set `TICKETKIT_RUNTIME_ROOT` for another runtime checkout.
 Include these built files in the runtime repository when committing reviewed changes. The daemon needs no frontend build tools.
 The build stages output, copies assets, and replaces `index.html` last. It leaves `dist/` and the gallery unchanged.
 The daemon loads assets at startup. Building does not switch the running daemon.

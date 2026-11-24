@@ -23,6 +23,10 @@ test('derives workspace and install settings from the config location', () => {
   assert.equal(config.install.launchd_label, 'dev.ticketkit.single-repo');
   assert.equal(path.basename(config.install.state_dir), 'single-repo');
   assert.deepEqual(config.repos[0], { name: 'app', short: 'app', target: 'app', source: path.join(fixtures, 'sources/app'), secret_files: [], copy: [], requires: [] });
+  assert.equal(config.runtime.max_retries, 3);
+  // One runtime key replaces only its default.
+  const tuned = loadConfig({ configPath: writeConfig({ repos: [{ name: 'app', source: '.' }], runtime: { max_retries: 0 } }), env: {} }).config.runtime;
+  assert.deepEqual([tuned.max_retries, tuned.stop_grace_ms], [0, 5000]);
 });
 
 test('finds the nearest config above the working folder unless one is named', () => {
@@ -81,6 +85,7 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos, dependencies: [{ name: 'db', port: 5432, checks: [{ name: 'responds', exec: ['true'], match: 'x' }] }] }, /dependencies\[0\]\.checks needs a container/],
     [{ repos, dependencies: [{ name: 'db', port: 5432, container: 'db', checks: [{ name: 'responds', exec: ['true'], match: '(' }] }] }, /dependencies\[0\]\.checks\[0\]\.match is not a valid regular expression/],
     [{ repos, dependencies: [{ name: 'db' }] }, /dependencies\[0\]\.port is required/],
+    [{ repos, runtime: { retry_ms: 1 } }, /runtime\.retry_ms is not a known setting/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });

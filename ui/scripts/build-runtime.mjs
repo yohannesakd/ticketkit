@@ -12,14 +12,14 @@ import { spawnSync } from "node:child_process"
 
 const appRoot = resolve(import.meta.dirname, "..")
 const runtimeRoot = resolve(
-  process.env.ACETICKET_RUNTIME_ROOT ||
+  process.env.TICKETKIT_RUNTIME_ROOT ||
     resolve(appRoot, "../runtime")
 )
 const manifest = JSON.parse(
   await readFile(resolve(runtimeRoot, "package.json"))
 )
 if (manifest.name !== "ticketkit-runtime")
-  throw new Error("ACETICKET_RUNTIME_ROOT must name the ticketkit runtime.")
+  throw new Error("TICKETKIT_RUNTIME_ROOT must name the ticketkit runtime.")
 await readFile(resolve(runtimeRoot, "src/ui-server.mjs"))
 const staging = await mkdtemp(resolve(runtimeRoot, ".ui-build-"))
 try {

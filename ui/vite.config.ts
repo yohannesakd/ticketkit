@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 
 const fixtureTarget =
-  process.env.ACETICKET_FIXTURE_TARGET || "http://127.0.0.1:49322"
+  process.env.TICKETKIT_FIXTURE_TARGET || "http://127.0.0.1:49322"
 const target = new URL(fixtureTarget)
 if (
   !["127.0.0.1", "localhost", "[::1]"].includes(target.hostname) ||

@@ -39,7 +39,7 @@ export const FIXTURE_SERVICES = [
 // Writes a ticketkit.json for a fixture workspace and returns the runtime view of it.
 // The environment is ignored, so a developer's TICKETKIT_CONFIG never leaks in.
 
-export function writeWorkspace(root, { workspace = {}, install = {}, repos, services = FIXTURE_SERVICES, dependencies, deploy } = {}) {
+export function writeWorkspace(root, { workspace = {}, install = {}, repos, services = FIXTURE_SERVICES, dependencies, runtime, deploy } = {}) {
   fs.mkdirSync(root, { recursive: true });
   const file = path.join(root, 'ticketkit.json');
   fs.writeFileSync(file, `${JSON.stringify({
@@ -48,6 +48,7 @@ export function writeWorkspace(root, { workspace = {}, install = {}, repos, serv
     repos: repos || [{ name: 'frontend', source: '.' }, { name: 'backend', source: '.' }],
     services,
     ...(dependencies ? { dependencies } : {}),
+    ...(runtime ? { runtime } : {}),
     ...(deploy ? { deploy } : {}),
   }, null, 2)}\n`);
   return loadWorkspace({ configPath: file, env: {} });

@@ -44,7 +44,7 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `services[].port.preferred` | `services[].port.min` |
 | `services[].ready.path` | `/` |
 | `services[].ready.status` | `2xx` |
-| `services[].startup_deadline_ms` | 180000 |
+| `services[].startup_deadline_ms` | `runtime.startup_deadline_ms` |
 | `dependencies[].label` | `dependencies[].name` |
 
 ## See the resolved config
@@ -67,6 +67,7 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
 | `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, the command, the environment, the services that must be ready first, and the port range. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. Each service gets a free port from its range, starting at the preferred port, and keeps it until the user changes it. The default range is 3000 to 59999. See [Service commands](#service-commands). |
 | `dependencies` | The services that every ticket shares, such as a database. See [Shared dependencies](#shared-dependencies). |
+| `runtime` | The retry, startup, and stop timing of the runtime. See [Runtime timing](#runtime-timing). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 
@@ -76,7 +77,7 @@ For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `t
 
 `services[].run` is the command and its arguments. The service starts in its repository worktree. A command that contains a slash is a path from the folder of `ticketkit.json`; another command is found on the `PATH` of the runtime daemon. If the command is not on that `PATH`, `start` fails with `dependency-unavailable`.
 
-`services[].env` adds environment variables. The runtime sets `PATH`, `TMPDIR`, `TMP`, `TEMP`, `TEMPDIR`, and its own process variables after these, so the service cannot change them.
+`services[].env` adds environment variables. The runtime sets `PATH`, `TMPDIR`, `TMP`, `TEMP`, `TEMPDIR`, `TICKETKIT_TMPDIR` (all the temporary folder of the service), `TICKETKIT_TICKET`, `TICKETKIT_SERVICE`, and `TICKETKIT_RUNTIME_ID` after these, so the service cannot change them.
 
 The items of `run` and the values of `env` can use these placeholders:
 
@@ -122,7 +123,7 @@ After a service listens on its port, the runtime requests `services[].ready.path
 - `json_array`: the body must also be a JSON array.
 - `building` and `built`: regular expressions for the service output. While the output of the current attempt matches `building` and does not match `built`, the service is not ready, even if it answers requests.
 
-A start attempt that is not ready within `startup_deadline_ms` (default 180000) fails, and the runtime retries it.
+A start attempt that is not ready within `startup_deadline_ms` fails, and the runtime retries it up to `runtime.max_retries` times.
 
 `services[].failures` lists output that shows a failed start. The runtime reads the output of the current attempt and uses the first match. It first checks for fatal startup errors, temporary socket paths that are too long, ports in use, and missing commands. Then it checks the service patterns in order. The kind is `startup-failed`, `dependency-unavailable`, or `build-failed`; the dashboard and `show` report it. Patterns match without case.
 
@@ -158,6 +159,22 @@ A start attempt that is not ready within `startup_deadline_ms` (default 180000) 
 - `install.container_command` is the container CLI (default `docker`). A command with a slash is a path from the folder of `ticketkit.json`.
 
 The names `ok` and `check` are reserved.
+
+## Runtime timing
+
+`runtime` sets how the runtime retries, waits for, and stops services. Most workspaces keep the defaults. The daemon reads them when it starts.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_retries` | 3 | Retries after a failed start attempt. |
+| `retry_initial_ms`, `retry_max_ms` | 1000, 10000 | The first wait between retries; each later wait is twice as long, up to the maximum. |
+| `startup_deadline_ms` | 180000 | The time for one start attempt, for a service without its own `startup_deadline_ms`. |
+| `startup_poll_interval_ms` | 1000 | How often the runtime checks a starting service. |
+| `application_probe_timeout_ms` | 5000 | The time for one readiness request. |
+| `unhealthy_grace_ms` | 30000 | How long a service that was ready can fail its checks before the runtime restarts it. |
+| `stop_grace_ms`, `stop_kill_grace_ms` | 5000, 3000 | The wait after SIGTERM, then after SIGKILL. |
+| `port_release_grace_ms`, `port_release_stable_ms` | 5000, 250 | The wait for a stopped service to release its port, and how long the port must stay free. |
+| `late_port_release_stable_ms` | 4000 | How long the port must stay free after a stop that watches for a late listener. |
 
 ## Run two workspaces on one computer
 

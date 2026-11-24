@@ -12,7 +12,7 @@ const { chromium } = require(
 const root = path.resolve(__dirname, "..")
 const out = process.env.PARITY_OUTPUT || "/tmp/aceticket-parity"
 let controlRoot =
-  process.env.ACETICKET_CONTROL_ROOT ||
+  process.env.TICKETKIT_CONTROL_ROOT ||
   path.resolve(__dirname, "../../runtime/ui")
 const rows = []
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -20,13 +20,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 ;(async () => {
   await fs.mkdir(out, { recursive: true })
   let exportedControl
-  if (!process.env.ACETICKET_CONTROL_ROOT) {
+  if (!process.env.TICKETKIT_CONTROL_ROOT) {
     const ref =
-      process.env.ACETICKET_CONTROL_REF ||
+      process.env.TICKETKIT_CONTROL_REF ||
       "bf4fd795f22d4451a5bb963475cd83fc7d132462"
     assert(/^[a-f0-9]{7,40}$/.test(ref), "Control ref must be a commit hash")
     const runtime =
-      process.env.ACETICKET_RUNTIME_ROOT ||
+      process.env.TICKETKIT_RUNTIME_ROOT ||
       path.resolve(__dirname, "../../runtime")
     exportedControl = await fs.mkdtemp(
       path.join(os.tmpdir(), "aceticket-control-")

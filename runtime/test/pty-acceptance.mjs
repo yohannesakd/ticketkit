@@ -28,9 +28,9 @@ function tempRootFor(demo) {
   return runtimeTempRoot(tempBaseFor(demo.root), demo.stateDir);
 }
 
-async function createDemo(id, { extraEnv = {}, includeFrontend = true } = {}) {
+async function createDemo(id, { extraEnv = {}, includeFrontend = true, runtime } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-pty-'));
-  const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: tempBaseFor(root) } });
+  const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: tempBaseFor(root) }, runtime });
   const worktree = path.join(workspaceRoot, id);
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -354,11 +354,11 @@ async function scenarioPortConflictRecovery() {
 
 async function scenarioFailures() {
   const cases = [
-    { id: 'PTY-MSBUILD', env: { FIXTURE_MSBUILD_FAILURE: '1', ACELAB_RUNTIME_MAX_RETRIES: '0' }, code: 'start-failed', detail: /MSB4166/ },
-    { id: 'PTY-CONSOLE', env: { FIXTURE_CONSOLE_FAILURE: '1', ACELAB_RUNTIME_MAX_RETRIES: '0', ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS: '100' }, code: 'start-failed', detail: /FIXTURE_FATAL/ },
+    { id: 'PTY-MSBUILD', env: { FIXTURE_MSBUILD_FAILURE: '1' }, runtime: { max_retries: 0 }, code: 'start-failed', detail: /MSB4166/ },
+    { id: 'PTY-CONSOLE', env: { FIXTURE_CONSOLE_FAILURE: '1' }, runtime: { max_retries: 0, startup_poll_interval_ms: 100 }, code: 'start-failed', detail: /FIXTURE_FATAL/ },
   ];
   for (const item of cases) {
-    const demo = await createDemo(item.id, { extraEnv: item.env });
+    const demo = await createDemo(item.id, { extraEnv: item.env, runtime: item.runtime });
     const error = jsonError(runCli(demo, ['start', demo.id, '--timeout', '1', '--json'], { timeout: 15_000 }));
     assert.equal(error.code, item.code);
     assert.equal(error.details.role, 'api');
@@ -367,11 +367,9 @@ async function scenarioFailures() {
     console.log(`[PASS] ${item.id.toLowerCase()} failure is bounded and self-diagnosing`);
   }
 
-  const demo = await createDemo('PTY-NETWORK');
+  const demo = await createDemo('PTY-NETWORK', { runtime: { max_retries: 0, startup_poll_interval_ms: 100 } });
   const healthFile = path.join(demo.root, 'api-unhealthy');
   demo.env.FIXTURE_HEALTH_FILE = healthFile;
-  demo.env.ACELAB_RUNTIME_MAX_RETRIES = '0';
-  demo.env.ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS = '100';
   const started = jsonOutput(runCli(demo, ['start', demo.id, '--timeout', '1', '--json'], { timeout: 15_000 }));
   assert.equal(started.ready, true);
   await fs.writeFile(healthFile, '503');
@@ -469,7 +467,7 @@ async function scenarioStateAndPrune() {
 async function main() {
   console.log('[PTY] aceticket acceptance run: disposable demo worktrees, real child processes, HTTP listeners, Unix-socket daemon');
   try {
-    const only = process.env.ACELAB_PTY_ONLY;
+    const only = process.env.TICKETKIT_PTY_ONLY;
     const scenarios = {
       ready: scenarioReadyAndLifecycle,
       reads: scenarioConcurrentReadsAndPipe,
@@ -483,7 +481,7 @@ async function main() {
       state: scenarioStateAndPrune,
     };
     if (only) {
-      assert.ok(scenarios[only], `unknown ACELAB_PTY_ONLY scenario: ${only}`);
+      assert.ok(scenarios[only], `unknown TICKETKIT_PTY_ONLY scenario: ${only}`);
       await scenarios[only]();
     } else {
       for (const scenario of Object.values(scenarios)) await scenario();
@@ -495,4 +493,4 @@ async function main() {
   }
 }
 
-if (process.env.ACELAB_RUN_PTY_ACCEPTANCE === '1') await main();
+if (process.env.TICKETKIT_RUN_PTY_ACCEPTANCE === '1') await main();
