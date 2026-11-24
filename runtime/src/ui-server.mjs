@@ -370,7 +370,7 @@ function applicationUrl(ticket, role) {
   if (!allowedPorts.has(targetPort)) {
     throw new RuntimeError('application-check-refused', 'The application URL is not one of this ticket’s observed ports');
   }
-  target.pathname = ticket.readiness?.[role]?.path || (role === 'api' ? '/api/configuration-settings' : '/');
+  target.pathname = ticket.readiness?.[role]?.path || '/';
   target.search = '';
   target.hash = '';
   return target;

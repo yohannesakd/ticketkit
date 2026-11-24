@@ -36,7 +36,7 @@ const port = Number(new URL(apiUrl || `http://127.0.0.1:${process.env.PORT || 0}
 const frontendOrigin = process.env.FRONTEND_BASE_URL || process.env.EnvironmentBaseUrl || process.env.CorsOrigins || '';
 
 if (consoleFailure) {
-  console.error('ACELAB_RUNTIME_FATAL: fixture startup error');
+  console.error('FIXTURE_FATAL: fixture startup error');
 }
 if (msbuildFailure) {
   console.error('MSBUILD : error MSB4166: Child node exited prematurely');
@@ -55,7 +55,7 @@ if (msbuildFailure) {
           response.writeHead(403); response.end('origin denied'); return;
         }
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end('[]');
+        response.end(process.env.FIXTURE_API_OBJECT === '1' ? '{}' : '[]');
         return;
       }
       if (role === 'frontend' && request.url === '/') {
@@ -76,7 +76,8 @@ if (msbuildFailure) {
       return respond(request, response);
     });
     server.listen(port, '127.0.0.1', () => {
-      if (role === 'frontend') console.log('ACELAB_RUNTIME_READY: fixture frontend built');
+      // FIXTURE_BUILDING shows a build that never completes.
+      if (role === 'frontend') console.log(process.env.FIXTURE_BUILDING === '1' ? 'FIXTURE_BUILDING: fixture frontend' : 'FIXTURE_READY: fixture frontend built');
     });
   }, delayMs);
 }

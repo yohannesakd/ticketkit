@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fsSync from 'node:fs';
 import {
   DEFAULT_MAX_RETRIES,
-  DEFAULT_API_START_TIMEOUT_MS,
+  DEFAULT_SERVICE_START_TIMEOUT_MS,
   RuntimeError,
   ensureDir,
   runtimeRoot,
@@ -266,13 +266,11 @@ export async function daemonRequest({ stateDir, configFile, launchdLabel, cliPat
   try {
     const daemon = await ensureDaemon({ stateDir, configFile, launchdLabel, cliPath, logger, quiet: readOnly });
     connectedDaemon = daemon;
-    const configuredAttemptDeadline = request.timeoutMs
-      || Math.max(
-        Number(daemon?.apiStartupDeadlineMs || DEFAULT_API_START_TIMEOUT_MS),
-        Number(daemon?.frontendStartupDeadlineMs || DEFAULT_API_START_TIMEOUT_MS),
-      );
+    // Services start one after another, so a lifecycle request can take every service's deadline.
+    const deadlines = Object.values(daemon?.startupDeadlinesMs || {}).map(Number);
+    const configuredAttemptDeadline = request.timeoutMs || Math.max(DEFAULT_SERVICE_START_TIMEOUT_MS, ...deadlines);
     const lifecycleCommand = ['start', 'adopt', 'restart'].includes(request.command);
-    const roleCount = request.role ? 1 : 2;
+    const roleCount = request.role ? 1 : Math.max(1, deadlines.length);
     const maxRetries = Number(daemon?.maxRetries ?? DEFAULT_MAX_RETRIES);
     const lifecycleSocketTimeout = configuredAttemptDeadline * (maxRetries + 1) * roleCount + 60_000;
     const result = (await requestSocket(daemonSocket(stateDir), payload, lifecycleCommand ? lifecycleSocketTimeout : 30000)).result;

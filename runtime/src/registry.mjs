@@ -248,10 +248,6 @@ export function createTicketState(ticket, roles) {
     },
     ports: byRole(roles, () => null),
     urls: byRole(roles, () => null),
-    readiness: {
-      api: { path: '/api/configuration-settings', method: 'GET' },
-      frontend: { path: '/', method: 'GET' },
-    },
     roles: byRole(roles, defaultRoleState),
     logs: byRole(roles, () => null),
     updatedAt: nowIso(),
@@ -268,10 +264,8 @@ export function updateTicketMetadata(record, ticket, roles) {
   record.gitSync = ticket.gitSync;
   record.links = ticket.links || {};
   record.metadata = { ticketId: ticket.id, title: ticket.title, baseRef: ticket.baseRef };
-  record.readiness ||= {
-    api: { path: '/api/configuration-settings', method: 'GET' },
-    frontend: { path: '/', method: 'GET' },
-  };
+  // Readiness comes from the config. Older state stored a copy.
+  delete record.readiness;
   record.roles ||= {};
   record.ports ||= {};
   record.urls ||= {};

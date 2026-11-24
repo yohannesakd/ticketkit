@@ -355,7 +355,7 @@ async function scenarioPortConflictRecovery() {
 async function scenarioFailures() {
   const cases = [
     { id: 'PTY-MSBUILD', env: { FIXTURE_MSBUILD_FAILURE: '1', ACELAB_RUNTIME_MAX_RETRIES: '0' }, code: 'start-failed', detail: /MSB4166/ },
-    { id: 'PTY-CONSOLE', env: { FIXTURE_CONSOLE_FAILURE: '1', ACELAB_RUNTIME_MAX_RETRIES: '0', ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS: '100' }, code: 'start-failed', detail: /ACELAB_RUNTIME_FATAL/ },
+    { id: 'PTY-CONSOLE', env: { FIXTURE_CONSOLE_FAILURE: '1', ACELAB_RUNTIME_MAX_RETRIES: '0', ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS: '100' }, code: 'start-failed', detail: /FIXTURE_FATAL/ },
   ];
   for (const item of cases) {
     const demo = await createDemo(item.id, { extraEnv: item.env });

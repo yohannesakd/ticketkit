@@ -10,9 +10,10 @@ import { promisify } from 'node:util';
 import { test, afterEach } from 'node:test';
 import { runtimeTempRoot, sleep } from '../src/common.mjs';
 import { RuntimeManager } from '../src/daemon.mjs';
+import { requestSocket } from '../src/client.mjs';
 import { discoverTickets, StateStore } from '../src/registry.mjs';
 import { RuntimeLogger } from '../src/logger.mjs';
-import { allocatePort, classifyConsoleFailure, classifyFailure, execFileBounded, httpProbe, processGroupId, processGroupPids, processInspectionAsync, processMatches, processInfo, signalOwnedGroup, waitForGroupExit } from '../src/process-utils.mjs';
+import { allocatePort, classifyConsoleFailure, classifyFailure, compileServicePatterns, execFileBounded, httpProbe, processGroupId, processGroupPids, processInspectionAsync, processMatches, processInfo, signalOwnedGroup, waitForGroupExit } from '../src/process-utils.mjs';
 import { loadWorkspace } from '../src/config.mjs';
 import { FIXTURE_SERVICES, writeWorkspace } from './workspace-fixture.mjs';
 
@@ -523,17 +524,23 @@ test('does not orphan a stopped role when a foreign listener wins its port', asy
   }
 });
 
-test('classifies MSBuild output as a build failure for startup diagnosis', () => {
-  assert.equal(classifyFailure('MSBUILD : error MSB4166: Child node exited prematurely'), 'build-failed');
-  assert.equal(classifyFailure('error MSB3883: Unexpected exception'), 'build-failed');
-  assert.equal(classifyFailure('sh: nuxt: command not found'), 'dependency-unavailable');
+test('classifies startup output with the built-in checks first, then the service patterns in order', () => {
+  const failures = compileServicePatterns({ failures: [
+    { kind: 'build-failed', pattern: 'error BLD\\d{3}' },
+    { kind: 'startup-failed', pattern: 'pkg failed' },
+  ] }).failures;
+  assert.equal(classifyFailure('Error BLD123: compile', failures), 'build-failed');
+  assert.equal(classifyFailure('error BLD123: compile', []), 'process-exit');
+  assert.equal(classifyConsoleFailure('pkg failed\nerror BLD123', failures), 'build-failed');
+  assert.equal(classifyConsoleFailure('pkg failed\nlisten EADDRINUSE', failures), 'port-conflict');
+  assert.equal(classifyFailure('sh: tool: command not found'), 'dependency-unavailable');
   assert.equal(classifyFailure('Bundle not found'), 'process-exit');
   assert.equal(classifyFailure('Project Not Found'), 'process-exit');
   assert.equal(classifyConsoleFailure('Unhandled exception occurred | Method: GET | Path: /api/users/info'), null);
   assert.equal(classifyConsoleFailure('uncaught exception while processing a request'), null);
   assert.equal(classifyConsoleFailure('Project Not Found'), null);
   assert.equal(classifyConsoleFailure('Hangfire job failed: foreign key violation'), null);
-  assert.equal(classifyConsoleFailure('ACELAB_RUNTIME_FATAL: fixture startup error'), 'startup-failed');
+  assert.equal(classifyConsoleFailure('Fatal startup error: bind'), 'startup-failed');
 });
 
 test('quarantines corrupt state so the daemon can boot with a recoverable record', async () => {
@@ -752,6 +759,34 @@ test('does not report a frontend ready when its startup route is unresponsive', 
   assert.equal(manager.state.tickets.FIXTURE.roles.frontend.process, null);
 });
 
+test('does not report a service ready when its readiness body is not the configured JSON array', async () => {
+  const { manager } = await makeFixture({ maxRetries: 0, includeFrontend: false, extraEnv: { FIXTURE_API_OBJECT: '1' } });
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 1_500 }), (error) => {
+    assert.equal(error.code, 'start-failed');
+    assert.equal(error.details.role, 'api');
+    return true;
+  });
+});
+
+test('a 2xx readiness check refuses a client error that below-500 accepts', async () => {
+  const notFound = { path: '/not-found', status: '2xx', json_array: false };
+  const { manager } = await makeFixture({ maxRetries: 0, includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], ready: notFound }, RUNTIME_SERVICES[1]] });
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 1_500 }), (error) => error.code === 'start-failed' && error.details.probe.status === 404);
+  const accepting = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], ready: { ...notFound, status: 'below-500' } }, RUNTIME_SERVICES[1]] });
+  assert.equal((await accepting.manager.startTicket('FIXTURE', { timeoutMs: 5_000 })).roles.api.state, 'ready');
+  await accepting.manager.stopTicket('FIXTURE');
+});
+
+test('does not report a service ready while its output shows a build in progress', async () => {
+  const { manager } = await makeFixture({ maxRetries: 0, extraEnv: { FIXTURE_BUILDING: '1' } });
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 1_500 }), (error) => {
+    assert.equal(error.code, 'start-failed');
+    assert.equal(error.details.role, 'frontend');
+    assert.equal(error.details.probe.detail, 'application-starting');
+    return true;
+  });
+});
+
 test('restart reuses the API build and supports an explicit rebuild', async () => {
   const { manager, root } = await makeFixture();
   const envFile = path.join(root, 'fixture-build-mode.json');
@@ -828,7 +863,7 @@ test('keeps the current MSBuild cause when an older attempt left dependency text
   });
   const failure = manager.state.tickets.FIXTURE.roles.api.lastFailure;
   assert.equal(failure.kind, 'build-failed');
-  assert.match(failure.message, /MSBuild/);
+  assert.match(failure.message, /build failure/);
   assert.match(failure.log, /FIXTURE\/api\.log$/);
 });
 
@@ -1377,7 +1412,8 @@ test('logs follow emits only new role output', async () => {
 });
 
 test('CLI adopts verified external services through the daemon handoff', async () => {
-  const { root, stateDir, worktree } = await makeFixture({ createManager: false });
+  // The API's own startup deadline reaches the client through ping; the frontend keeps the default.
+  const { root, stateDir, worktree } = await makeFixture({ createManager: false, services: [{ ...RUNTIME_SERVICES[0], startup_deadline_ms: 7_000 }, RUNTIME_SERVICES[1]] });
   const env = {
     ...process.env,
   };
@@ -1401,6 +1437,8 @@ test('CLI adopts verified external services through the daemon handoff', async (
   assert.equal(adopted.roles.frontend.state, 'ready');
   assert.notEqual(adopted.roles.api.process.pid, apiExternal.pid);
   assert.notEqual(adopted.roles.frontend.process.pid, frontendExternal.pid);
+  const ping = await requestSocket(path.join(stateDir, 'daemon.sock'), { command: 'ping' }, 5_000);
+  assert.deepEqual(ping.result.startupDeadlinesMs, { api: 7_000, frontend: 180_000 });
   await run(['stop', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json']);
 });
 
@@ -1467,7 +1505,7 @@ test('repairs a managed role when its current startup log reports a fatal error'
   assert.equal(requestError.roles.api.process.pid, previousApiPid);
   assert.equal(requestError.roles.frontend.process.pid, previousFrontendPid);
 
-  await fs.appendFile(manager.state.tickets.FIXTURE.roles.frontend.process.logFile, 'ACELAB_RUNTIME_FATAL: route compiler failed\n');
+  await fs.appendFile(manager.state.tickets.FIXTURE.roles.frontend.process.logFile, 'FIXTURE_FATAL: route compiler failed\n');
   const repaired = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
 
   assert.equal(repaired.roles.api.state, 'ready');

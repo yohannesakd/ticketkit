@@ -4,9 +4,8 @@ import net from 'node:net';
 import path from 'node:path';
 import {
   DEFAULT_MAX_RETRIES,
-  DEFAULT_API_START_TIMEOUT_MS,
   DEFAULT_APPLICATION_PROBE_TIMEOUT_MS,
-  DEFAULT_FRONTEND_START_TIMEOUT_MS,
+  DEFAULT_SERVICE_START_TIMEOUT_MS,
   DEFAULT_RECONCILE_INTERVAL_MS,
   DEFAULT_RETRY_INITIAL_MS,
   DEFAULT_RETRY_MAX_MS,
@@ -48,6 +47,8 @@ import {
   allocatePort,
   classifyConsoleFailure,
   classifyFailure,
+  compileServicePatterns,
+  startupReady,
   commandVersion,
   captureOwnedGroupAsync,
   processGroupPids,
@@ -80,10 +81,6 @@ import { T3Threads } from './t3-threads.mjs';
 
 const execFileAsync = execFileBounded;
 
-const API_ROUTE = '/api/configuration-settings';
-const FRONTEND_ROUTE = '/';
-const FRONTEND_BUILD_READY_PATTERN = /Nuxt Nitro server built|ACELAB_RUNTIME_READY/i;
-const FRONTEND_BUILDING_PATTERN = /\bNuxt\b|Vite (?:client|server) built/i;
 export const DATABASE_CONTAINERS = ['acelab-worktree-postgres', 'acelab-worktree-mongo'];
 const READ_ONLY_COMMANDS = new Set(['status', 'show', 'doctor', 'logs', 'archived', 'ping']);
 const SLOW_OPERATION_MS = 750;
@@ -179,8 +176,7 @@ function nextRoleAction(state) {
   }
 }
 
-function portConflictProbe(record, role, owners = []) {
-  const route = role === 'api' ? (record.readiness?.api?.path || API_ROUTE) : (record.readiness?.frontend?.path || FRONTEND_ROUTE);
+function portConflictProbe(record, role, route, owners = []) {
   return {
     ok: false,
     status: null,
@@ -190,8 +186,7 @@ function portConflictProbe(record, role, owners = []) {
   };
 }
 
-function portInspectionProbe(record, role) {
-  const route = role === 'api' ? (record.readiness?.api?.path || API_ROUTE) : (record.readiness?.frontend?.path || FRONTEND_ROUTE);
+function portInspectionProbe(record, role, route) {
   return {
     ok: false,
     indeterminate: true,
@@ -347,6 +342,7 @@ export class RuntimeManager {
     // Services in start order; stops and cleanup walk it in reverse where they did before.
     this.services = workspace.services;
     this.roleOrder = this.services.map((service) => service.name);
+    this.servicePatterns = new Map(this.services.map((service) => [service.name, compileServicePatterns(service)]));
     this.store = new StateStore(stateDir);
     this.factory = new FactoryReader({
       t3: new T3Threads({ database: config.t3StateDb, environmentFile: config.t3EnvironmentFile }),
@@ -373,9 +369,8 @@ export class RuntimeManager {
       retryInitialMs: Number(config.retryInitialMs || process.env.ACELAB_RUNTIME_RETRY_INITIAL_MS || DEFAULT_RETRY_INITIAL_MS),
       retryMaxMs: Number(config.retryMaxMs || process.env.ACELAB_RUNTIME_RETRY_MAX_MS || DEFAULT_RETRY_MAX_MS),
       maxRetries: Number(config.maxRetries ?? process.env.ACELAB_RUNTIME_MAX_RETRIES ?? DEFAULT_MAX_RETRIES),
-      startupDeadlineMs: Number(configuredStartupDeadlineMs || DEFAULT_START_TIMEOUT_MS),
-      apiStartupDeadlineMs: Number(config.apiStartupDeadlineMs || process.env.ACELAB_RUNTIME_API_STARTUP_DEADLINE_MS || configuredStartupDeadlineMs || DEFAULT_API_START_TIMEOUT_MS),
-      frontendStartupDeadlineMs: Number(config.frontendStartupDeadlineMs || process.env.ACELAB_RUNTIME_FRONTEND_STARTUP_DEADLINE_MS || configuredStartupDeadlineMs || DEFAULT_FRONTEND_START_TIMEOUT_MS),
+      // Overrides the default deadline of a service that sets none.
+      startupDeadlineMs: configuredStartupDeadlineMs ? Number(configuredStartupDeadlineMs) : null,
       startupPollIntervalMs: Number(config.startupPollIntervalMs || process.env.ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS || DEFAULT_STARTUP_POLL_INTERVAL_MS),
       applicationProbeTimeoutMs: Number(config.applicationProbeTimeoutMs || process.env.ACELAB_RUNTIME_APPLICATION_PROBE_TIMEOUT_MS || DEFAULT_APPLICATION_PROBE_TIMEOUT_MS),
       stopGraceMs: Number(config.stopGraceMs || process.env.ACELAB_RUNTIME_STOP_GRACE_MS || DEFAULT_STOP_GRACE_MS),
@@ -400,7 +395,7 @@ export class RuntimeManager {
   }
 
   startupDeadline(role) {
-    return role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs;
+    return this.service(role).startup_deadline_ms ?? this.config.startupDeadlineMs ?? DEFAULT_SERVICE_START_TIMEOUT_MS;
   }
 
   // The services this ticket can run, in start order. Each needs its after
@@ -792,7 +787,7 @@ export class RuntimeManager {
     }
     const conflict = await this.portConflict(record, role);
     if (conflict) {
-      state.lastProbe = portConflictProbe(record, role, conflict.owners);
+      state.lastProbe = portConflictProbe(record, role, this.service(role).ready.path, conflict.owners);
       state.lastFailure = { kind: 'port-conflict', message: `Port ${conflict.port} is already owned by another process`, at: nowIso(), details: conflict };
       state.nextRetryAt = null;
       // A foreign listener is not a failed child. Keep the crash retry budget
@@ -993,7 +988,7 @@ export class RuntimeManager {
         16 * 1024,
       );
       log = tail.content;
-      kind = classifyFailure(log);
+      kind = classifyFailure(log, this.servicePatterns.get(role).failures);
     } catch (error) {
       // Preserve the process-exit classification if the log disappeared.
       await this.writeError('role.failure-log.read-failed', error, { ticket: record.id, role });
@@ -1003,7 +998,7 @@ export class RuntimeManager {
       message: kind === 'dependency-unavailable'
         ? 'Launcher reported an unavailable local dependency'
         : kind === 'build-failed'
-          ? 'Launcher reported a .NET/MSBuild build failure'
+          ? 'Launcher reported a build failure'
           : 'Managed process exited unexpectedly',
       at: nowIso(),
       log: logPath(this.stateDir, record, role),
@@ -1325,15 +1320,11 @@ export class RuntimeManager {
     if (!logFile) return { status: 'unobserved' };
     try {
       const tail = await readTailFrom(logFile, state.process?.logStartBytes || 0, 16 * 1024);
-      const failureKind = classifyConsoleFailure(tail.content);
+      const patterns = this.servicePatterns.get(role);
+      const failureKind = classifyConsoleFailure(tail.content, patterns.failures);
       return failureKind
         ? { status: 'failed', failureKind }
-        : {
-          status: 'healthy',
-          startupReady: role !== 'frontend'
-            || FRONTEND_BUILD_READY_PATTERN.test(tail.content)
-            || !FRONTEND_BUILDING_PATTERN.test(tail.content),
-        };
+        : { status: 'healthy', startupReady: startupReady(tail.content, patterns) };
     } catch (error) {
       await this.writeError('role.console.read-failed', error, { ticket: record.id, role, logFile });
       // A log read failure is not evidence that a listening process is dead.
@@ -1355,12 +1346,13 @@ export class RuntimeManager {
       return result;
     };
     const port = record.ports?.[role];
-    const route = role === 'api' ? (record.readiness?.api?.path || API_ROUTE) : (record.readiness?.frontend?.path || FRONTEND_ROUTE);
+    const { ready } = this.service(role);
+    const route = ready.path;
     if (!port) return logProbe({ ok: false, status: null, detail: 'port-unassigned', url: null });
     let observedProcessSnapshot = processSnapshot;
     if (state.process && !(observedProcessSnapshot instanceof Map)) {
       observedProcessSnapshot = await processTableAsync().catch(() => null);
-      if (!(observedProcessSnapshot instanceof Map)) return logProbe(portInspectionProbe(record, role));
+      if (!(observedProcessSnapshot instanceof Map)) return logProbe(portInspectionProbe(record, role, route));
     }
     const group = await captureOwnedGroupAsync(state.process, observedProcessSnapshot);
     if (group) state.process.group = group;
@@ -1382,9 +1374,9 @@ export class RuntimeManager {
     };
     const ownership = await checkPortOwnership();
     if (!ownership.ok) {
-      if (ownership.indeterminate) return logProbe(portInspectionProbe(record, role));
+      if (ownership.indeterminate) return logProbe(portInspectionProbe(record, role, route));
       return ownership.owners
-        ? logProbe(portConflictProbe(record, role, ownership.owners))
+        ? logProbe(portConflictProbe(record, role, route, ownership.owners))
         : logProbe({ ok: false, status: null, detail: ownership.detail, url: routeUrl(port, route), route });
     }
     const console = await this.consoleHealth(record, role);
@@ -1410,7 +1402,7 @@ export class RuntimeManager {
         route,
       });
     }
-    if (role === 'frontend' && console.status === 'healthy' && !console.startupReady) {
+    if (console.status === 'healthy' && !console.startupReady) {
       return logProbe({
         ok: false,
         status: null,
@@ -1423,8 +1415,8 @@ export class RuntimeManager {
     }
     const applicationProbe = await httpProbe(url, {
       timeoutMs: this.config.applicationProbeTimeoutMs,
-      expected: role === 'frontend' ? 'http' : '2xx',
-      jsonArray: role === 'api',
+      expected: ready.status === 'below-500' ? 'http' : '2xx',
+      jsonArray: ready.json_array,
     });
     return logProbe({
       ...applicationProbe,
@@ -1573,7 +1565,7 @@ export class RuntimeManager {
           if (state.lastFailure?.kind === 'port-conflict') {
             const conflict = await this.portConflict(record, role, processSnapshot);
             if (conflict) {
-              state.lastProbe = portConflictProbe(record, role, conflict.owners);
+              state.lastProbe = portConflictProbe(record, role, this.service(role).ready.path, conflict.owners);
               continue;
             }
             state.lastFailure = null;
@@ -1740,7 +1732,7 @@ export class RuntimeManager {
     const failureLog = logPath(this.stateDir, record, role);
     try {
       const tail = await readTailFrom(failureLog, timedOutProcess.logStartBytes || 0, 16 * 1024);
-      const classified = classifyFailure(tail.content);
+      const classified = classifyFailure(tail.content, this.servicePatterns.get(role).failures);
       if (classified !== 'process-exit') failureKind = classified;
     } catch (error) {
       await this.writeError('role.failure-log.read-failed', error, { ticket: record.id, role, phase: 'startup-timeout' });
@@ -1751,7 +1743,7 @@ export class RuntimeManager {
       message: failureKind === 'dependency-unavailable'
         ? 'Launcher reported an unavailable local dependency'
         : failureKind === 'build-failed'
-          ? 'Launcher reported a .NET/MSBuild build failure before readiness'
+          ? 'Launcher reported a build failure before readiness'
           : failureKind === 'temp-path-too-long'
             ? 'Launcher reported a temporary socket path that is too long'
           : `${role} did not pass its application readiness check before the deadline`,
@@ -2563,7 +2555,7 @@ export class RuntimeManager {
       desired: Object.fromEntries(this.roleOrder.map((role) => [role, roleState(record, role).desired])),
       ports: record.ports,
       urls: record.urls,
-      readiness: record.readiness,
+      readiness: Object.fromEntries(this.roleOrder.map((role) => [role, { path: this.service(role).ready.path, method: 'GET' }])),
       databases: this.dependencies,
       unmanaged: (unmanaged || []).map(publicUnmanaged),
       roles,
@@ -3279,8 +3271,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
         ready: managerStatus === 'ready',
         initializing: managerStatus === 'starting',
         maxRetries: manager.config.maxRetries,
-        apiStartupDeadlineMs: manager.config.apiStartupDeadlineMs,
-        frontendStartupDeadlineMs: manager.config.frontendStartupDeadlineMs,
+        startupDeadlinesMs: Object.fromEntries(manager.roleOrder.map((role) => [role, manager.startupDeadline(role)])),
         ui: uiServer ? { url: uiServer.url, port: uiServer.port, host: '127.0.0.1' } : null,
         ...(managerInitError ? { error: { code: 'daemon-initialization-failed', message: managerInitError.message } } : {}),
       };

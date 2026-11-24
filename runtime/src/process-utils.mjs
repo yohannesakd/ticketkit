@@ -537,32 +537,43 @@ export async function spawnManagedProcess({ runnerPath, runtimeId, ticketId, rol
   return { child, args: runnerArgs, logStartBytes };
 }
 
-export function classifyFailure(logContent = '') {
+export function classifyFailure(logContent = '', failures = []) {
   const text = String(logContent).toLowerCase();
   const missingDependency = text.includes('command not found')
     || text.includes('executable file not found')
     || text.includes('cannot find module')
     || /\b(?:spawn|exec)\b[^\n]*\benoent\b/.test(text);
-  return classifyConsoleFailure(text)
+  return classifyConsoleFailure(logContent, failures)
     || (missingDependency ? 'dependency-unavailable' : 'process-exit');
 }
 
 // Lifecycle readiness is intentionally stricter than “the log contains the
 // word error” because running applications can report recoverable background
 // errors while continuing to serve. These patterns identify startup failures
-// that are actionable even when a process briefly owns its port.
-export function classifyConsoleFailure(logContent = '') {
+// that are actionable even when a process briefly owns its port. The built-in
+// checks run before a service's own failure patterns.
+export function classifyConsoleFailure(logContent = '', failures = []) {
   const text = String(logContent).toLowerCase();
-  if (text.includes('acelab_runtime_fatal') || text.includes('fatal startup error')) return 'startup-failed';
-  if (text.includes('required seeded local container') || text.includes('restore or prepare the approved local fixture') || text.includes('database is missing the seeded') || text.includes('mongo database has no seeded')) {
-    return 'dependency-unavailable';
-  }
+  if (text.includes('fatal startup error')) return 'startup-failed';
   if (text.includes('sun_path') || text.includes('listen einval') || text.includes('socket path') || text.includes('path too long')) return 'temp-path-too-long';
   if (text.includes('eaddrinuse') || text.includes('address already in use')) return 'port-conflict';
   if (text.includes('command not found')) return 'dependency-unavailable';
-  if (/\berror\s+msb\d{4}\b/.test(text) || text.includes('msbuild : error')) return 'build-failed';
-  if (text.includes('npm err!')) return 'startup-failed';
-  return null;
+  return failures.find(({ pattern }) => pattern.test(logContent))?.kind ?? null;
+}
+
+// Compiles a service's failure and build-output patterns once.
+export function compileServicePatterns(service) {
+  const regex = (source) => (source ? new RegExp(source, 'i') : null);
+  return {
+    failures: (service.failures || []).map(({ kind, pattern }) => ({ kind, pattern: regex(pattern) })),
+    building: regex(service.ready?.building),
+    built: regex(service.ready?.built),
+  };
+}
+
+// A service whose output shows a build in progress is not ready until the output shows the build is complete.
+export function startupReady(logContent, { building, built }) {
+  return !building || !building.test(logContent) || Boolean(built?.test(logContent));
 }
 
 export async function commandVersion(command, envPath = process.env.PATH || '') {

@@ -215,6 +215,36 @@
             "type": "object",
             "additionalProperties": { "type": "string" }
           },
+          "ready": {
+            "description": "How the runtime decides that the service is ready after it listens on its port.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": { "description": "The path that the runtime requests. Default: /.", "type": "string", "pattern": "^/" },
+              "status": { "description": "The responses that count as ready: 2xx, or below-500, which also accepts redirects and client errors. Default: 2xx.", "enum": ["2xx", "below-500"] },
+              "json_array": { "description": "The response body must be a JSON array. Default: false.", "type": "boolean" },
+              "building": { "description": "A regular expression, matched without case, for output that shows the service is still building. While the output matches it and does not match built, the service is not ready.", "type": "string", "minLength": 1 },
+              "built": { "description": "A regular expression, matched without case, for output that shows the build is complete.", "type": "string", "minLength": 1 }
+            }
+          },
+          "startup_deadline_ms": {
+            "description": "How long one start attempt can take before the runtime retries it. Default: 180000.",
+            "type": "integer",
+            "minimum": 1000
+          },
+          "failures": {
+            "description": "Output that shows a failed start, in order. The first match gives the failure kind. The runtime first checks for fatal startup errors, temporary socket paths that are too long, ports in use, and missing commands.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "pattern"],
+              "properties": {
+                "kind": { "enum": ["startup-failed", "dependency-unavailable", "build-failed"] },
+                "pattern": { "description": "A regular expression, matched without case.", "type": "string", "minLength": 1 }
+              }
+            }
+          },
           "rebuild": {
             "description": "The service has a warm start and a full build. {build_mode} gives warm, or build after restart --rebuild. Default: false.",
             "type": "boolean"

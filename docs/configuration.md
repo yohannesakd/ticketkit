@@ -40,6 +40,9 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `repos[].target` | `repos[].name` |
 | `services[].after` | `[]` |
 | `services[].port.preferred` | `services[].port.min` |
+| `services[].ready.path` | `/` |
+| `services[].ready.status` | `2xx` |
+| `services[].startup_deadline_ms` | 180000 |
 
 ## See the resolved config
 
@@ -83,6 +86,8 @@ The items of `run` and the values of `env` can use these placeholders:
 | `{diagnostics_dir}` | `logs/<ticket>/<service>-diagnostics` in the state directory. The runtime makes it before the service starts and keeps it after the service stops. |
 | `{build_mode}` | `warm`, or `build` after `restart --rebuild`. Only for a service with `"rebuild": true`. |
 
+A brace always starts a placeholder, and there is no escape. To pass text with braces, such as JSON, set it in a script that `run` calls.
+
 For example, a web service that calls an API:
 
 ```json
@@ -92,6 +97,28 @@ For example, a web service that calls an API:
   "after": ["api"],
   "run": ["npm", "run", "dev", "--", "--port", "{port}"],
   "env": { "API_URL": "{url:api}" }
+}
+```
+
+## Readiness and failures
+
+After a service listens on its port, the runtime requests `services[].ready.path` and checks the response:
+
+- `status`: `2xx` accepts 200 to 299. `below-500` accepts every status below 500, so a redirect to a sign-in page counts as ready.
+- `json_array`: the body must also be a JSON array.
+- `building` and `built`: regular expressions for the service output. While the output of the current attempt matches `building` and does not match `built`, the service is not ready, even if it answers requests.
+
+A start attempt that is not ready within `startup_deadline_ms` (default 180000) fails, and the runtime retries it.
+
+`services[].failures` lists output that shows a failed start. The runtime reads the output of the current attempt and uses the first match. It first checks for fatal startup errors, temporary socket paths that are too long, ports in use, and missing commands. Then it checks the service patterns in order. The kind is `startup-failed`, `dependency-unavailable`, or `build-failed`; the dashboard and `show` report it. Patterns match without case.
+
+```json
+{
+  "name": "api",
+  "repo": "api",
+  "run": ["./bin/serve"],
+  "ready": { "path": "/health", "json_array": false },
+  "failures": [{ "kind": "build-failed", "pattern": "error CS\\d{4}" }]
 }
 ```
 

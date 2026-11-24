@@ -165,6 +165,18 @@ function checkConfig(config, file) {
       ...service.run.map((part, i) => [part, `services[${index}].run[${i}]`]),
       ...Object.entries(service.env).map(([key, value]) => [value, `services[${index}].env.${key}`]),
     ];
+    const patterns = [
+      ...['building', 'built'].map((key) => [service.ready[key], `services[${index}].ready.${key}`]),
+      ...service.failures.map((failure, i) => [failure.pattern, `services[${index}].failures[${i}].pattern`]),
+    ];
+    for (const [source, where] of patterns) {
+      if (source === null) continue;
+      try {
+        new RegExp(source, 'i');
+      } catch {
+        throw invalid('is not a valid regular expression', where, file);
+      }
+    }
     for (const [text, where] of templates) {
       for (const field of placeholders(text)) {
         const [name, other] = field.split(':');
@@ -264,6 +276,15 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
       run: service.run,
       env: service.env ?? {},
       rebuild: service.rebuild === true,
+      ready: {
+        path: service.ready?.path ?? '/',
+        status: service.ready?.status ?? '2xx',
+        json_array: service.ready?.json_array === true,
+        building: service.ready?.building ?? null,
+        built: service.ready?.built ?? null,
+      },
+      startup_deadline_ms: service.startup_deadline_ms ?? null,
+      failures: service.failures ?? [],
       after: service.after ?? [],
       port: { preferred: service.port?.preferred ?? min, min, max: service.port?.max ?? 59999 },
     };
