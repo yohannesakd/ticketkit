@@ -7,16 +7,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { closeWorkspace, previewClose } from './close-workspace.mjs';
 import { FACTORY_MAP_PATH, loadFactoryMap } from './factory-map.mjs';
 import { canonicalRole, nowIso, randomId, RuntimeError } from './common.mjs';
-import {
-  DeployJobs,
-  DeploymentStore,
-  createGh,
-  createGit,
-  describeDeployments,
-  findDeployTicket,
-  normalizeRoles,
-  planDeployment,
-} from './remote-deploy.mjs';
+import { DeployJobs, DeploymentStore, findDeployTicket, loadDeployer } from './deploy.mjs';
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_LOG_BYTES = 16 * 1024;
@@ -425,7 +416,7 @@ async function checkApplication(manager, ticketInput, role) {
 function actionStatus(error) {
   if (error instanceof RuntimeError && ['confirmation-required', 'invalid-request', 'ticket-required', 'invalid-role', 'invalid-link', 'request-content-type-required', 'request-origin-refused', 'invalid-option', 'invalid-git-ref', 'deploy-role-missing'].includes(error.code)) return 400;
   if (error instanceof RuntimeError && ['link-not-found', 'ticket-not-found'].includes(error.code)) return 404;
-  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'branch-not-pushed', 'deploy-in-progress', 'api-url-required', 'not-deployed'].includes(error.code)) return 409;
+  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'branch-not-pushed', 'deploy-in-progress', 'deploy-not-configured', 'api-url-required', 'not-deployed'].includes(error.code)) return 409;
   return 500;
 }
 
@@ -454,20 +445,26 @@ function validateMutationRequest(request, port) {
   }
 }
 
-// Cloud Run deploys reuse the CLI: the dashboard previews the plan, then runs the
-// confirmed command as a background job and polls the recorded deployment.
+// Deploys reuse the CLI: the dashboard checks the plan, then runs the confirmed command as a
+// background job and polls the recorded deployment.
 async function planTicketDeploy(deploy, ticketInput, role) {
+  const deployer = await loadDeployer(deploy.workspace, deploy.stateDir);
   const ticket = await findDeployTicket(deploy.workspace, ticketInput);
-  const roles = normalizeRoles(role);
-  return { ticket, roles, plan: await planDeployment({ ticket, roles, git: createGit(), gh: createGh(), store: deploy.store }) };
+  const roles = await deployer.normalizeRoles(role);
+  return { ticket, roles, plan: await deployer.plan(ticket, roles) };
 }
 
 async function describeTicketDeploys(deploy, ticketInput, live) {
   const ticket = await findDeployTicket(deploy.workspace, ticketInput);
-  const value = await describeDeployments({ store: deploy.store, ticketId: ticket.id, gh: live ? createGh() : null, live });
+  if (!deploy.workspace.deployModule) return { schemaVersion: '1', ticket: ticket.id, enabled: false, roles: {}, job: null };
+  const deployer = await loadDeployer(deploy.workspace, deploy.stateDir);
+  const value = await deployer.describe({ ticketId: ticket.id, live });
   return {
     schemaVersion: '1',
     ticket: ticket.id,
+    enabled: true,
+    label: deployer.label,
+    removable: deployer.removableRoles,
     configured: { api: Boolean(ticket.backendRoot), frontend: Boolean(ticket.frontendRoot) },
     roles: value.tickets[0]?.roles || {},
     job: deploy.jobs.current(ticket.id),
@@ -524,10 +521,13 @@ async function performAction(manager, body, deploy) {
   }
 
   if (action === 'undeploy') {
-    if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Confirm before deleting the deployed frontend');
+    if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Confirm before deleting the deployment');
+    const deployer = await loadDeployer(deploy.workspace, deploy.stateDir);
     const ticket = await findDeployTicket(deploy.workspace, requiredTicket(body.ticket));
-    if ((await deploy.store.read(ticket.id)).roles.frontend?.status !== 'deployed') throw new RuntimeError('not-deployed', `No deployed frontend is recorded for ${ticket.id}`);
-    return { action, job: deploy.jobs.start(ticket.id, 'undeploy', ['--only', 'frontend']) };
+    const recorded = await deploy.store.read(ticket.id);
+    const roles = deployer.removableRoles.filter((role) => recorded.roles[role]?.status === 'deployed');
+    if (!roles.length) throw new RuntimeError('not-deployed', `No removable deployment is recorded for ${ticket.id}`);
+    return { action, job: deploy.jobs.start(ticket.id, 'undeploy', roles.length === 1 ? ['--only', roles[0]] : []) };
   }
 
   if (action === 'prune') {
@@ -596,7 +596,7 @@ export async function startUiServer({
   preferredPort = workspace.uiPort,
 } = {}) {
   if (!manager) throw new Error('UI server requires the runtime manager');
-  const deploy = { workspace, store: new DeploymentStore(stateDir), jobs: new DeployJobs({ stateDir, configFile: workspace.configFile }) };
+  const deploy = { workspace, stateDir, store: new DeploymentStore(stateDir), jobs: new DeployJobs({ stateDir, configFile: workspace.configFile }) };
   const assetRoot = new URL('../ui/', import.meta.url);
   const assets = new Map();
   const index = { content: await fs.readFile(new URL('index.html', assetRoot)), contentType: 'text/html; charset=utf-8' };

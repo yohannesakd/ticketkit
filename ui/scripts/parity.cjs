@@ -583,7 +583,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     report("Log recovery", "A successful empty tail clears the initial failure")
     async function deployLifecycle(page, fixture) {
       await select(page, "FIX-STOPPED")
-      // The candidate shows Cloud Run only once a deploy exists, so the first deploy comes from the menu.
+      // The candidate shows the deploy section only once a deploy exists, so the first deploy comes from the menu.
       await clickAction(page, "deploy")
       await page.waitForFunction(() =>
         document.querySelector("#pane")?.textContent.includes("Deploy running")
@@ -1094,7 +1094,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
             {
               behavior: "Pane actions",
               reason:
-                "Role controls use service lines. Links use one quiet line. Deploy uses the Cloud Run row. Other actions use the complete ordered menu.",
+                "Role controls use service lines. Links use one quiet line. Deploy uses the deploy section row. Other actions use the complete ordered menu.",
             },
             {
               behavior: "Arrow focus order",

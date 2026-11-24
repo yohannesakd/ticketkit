@@ -96,7 +96,7 @@
       "stage": "ship",
       "tiles": [
         { "id": "pr", "lane": "Worker", "title": "Commit · PR", "note": "if authorized", "detail": "pr" },
-        { "id": "ci", "lane": "Tools", "title": "GitHub CI", "note": "babysit · Cloud Run", "detail": "ci" }
+        { "id": "ci", "lane": "Tools", "title": "GitHub CI", "note": "babysit · deploy", "detail": "ci" }
       ],
       "links": [["Worker", "Tools"]]
     },

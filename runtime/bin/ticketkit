@@ -19,18 +19,7 @@ import { loadConfig, loadWorkspace, resolveManifest } from '../src/config.mjs';
 import { runDaemon } from '../src/daemon.mjs';
 import { RuntimeLogger, redactArgs, runtimeLogPath } from '../src/logger.mjs';
 import { installService } from '../src/service.mjs';
-import {
-  DEFAULT_RUN_TIMEOUT_MS,
-  DeploymentStore,
-  createGh,
-  createGit,
-  describeDeployments,
-  findDeployTicket,
-  normalizeRoles,
-  planDeployment,
-  runDeployment,
-  runUndeploy,
-} from '../src/remote-deploy.mjs';
+import { findDeployTicket, loadDeployer } from '../src/deploy.mjs';
 import { previewClose } from '../src/close-workspace.mjs';
 
 const cliPath = fileURLToPath(import.meta.url);
@@ -81,10 +70,9 @@ Usage:
   ${COMMAND_NAME} sync-staging TICKET [--yes] [--json]
   ${COMMAND_NAME} config show [--config PATH]
   ${COMMAND_NAME} manifest resolve MANIFEST [--with-config] [--config PATH]
-  ${COMMAND_NAME} deploy TICKET [--only api|frontend] [--db-name NAME] [--api-url URL]
-                   [--link-email-urls] [--allow-unpushed] [--timeout MINUTES] [--yes] [--json]
+  ${COMMAND_NAME} deploy TICKET [--only ROLE] [MODULE OPTIONS] [--timeout MINUTES] [--yes] [--json]
   ${COMMAND_NAME} deployments [TICKET] [--no-live] [--json]
-  ${COMMAND_NAME} undeploy TICKET [--only api|frontend] [--yes] [--json]
+  ${COMMAND_NAME} undeploy TICKET [--only ROLE] [--yes] [--json]
   ${COMMAND_NAME} prune [TICKET] [--yes]
   ${COMMAND_NAME} archive TICKET [--yes] [--json]
   ${COMMAND_NAME} archived [TICKET] [--json]
@@ -106,12 +94,11 @@ Options:
 
 Close stops the ticket's services, archives the workspace, and removes its worktrees.
 
-Remote deploys run the repositories' GitHub Actions workflows through gh: the API with
-"Deploy Feature Branch", then the frontend with "Deploy Custom" against the API URL.
+The deploy commands use the module that deploy.module names. The module defines the
+roles and the extra deploy options.
 
 Environment:
   TICKETKIT_CONFIG          The workspace ticketkit.json.
-  ACETICKET_GH_CONFIG_DIR   gh configuration for deploys (default ~/.config/gh-acelab).
 `;
 }
 
@@ -566,7 +553,9 @@ function printHuman(command, value) {
     for (const [role, entry] of Object.entries(value.roles)) {
       process.stdout.write(`  ${role.padEnd(8)} ${entry.url}  ${deploymentCheckLabel(entry.check)}  ${colors.dim(entry.runUrl)}\n`);
     }
-    if (value.roles.frontend?.check?.pairedApi === false) process.stdout.write(`  ${colors.yellow('!')} the frontend page does not reference the API URL\n`);
+    for (const [role, entry] of Object.entries(value.roles)) {
+      if (entry.check?.detail) process.stdout.write(`  ${colors.yellow('!')} ${role}: ${entry.check.detail}\n`);
+    }
     return;
   }
   if (command === 'undeploy') {
@@ -859,29 +848,25 @@ async function lifecycleRequest(request, { json, command, ticket }) {
   }
 }
 
-async function confirmDeploy(plan) {
+async function confirmDeploy(plan, deployer) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Deploying publishes ${plan.ticket} to Cloud Run; re-run ${COMMAND_NAME} deploy ${plan.ticket} --yes after reviewing the plan`);
+    throw new RuntimeError('confirmation-required', `Deploying publishes ${plan.ticket} to ${deployer.label}; re-run ${COMMAND_NAME} deploy ${plan.ticket} --yes after reviewing the plan`);
   }
-  process.stdout.write(`Deploy ${plan.ticket}:\n`);
-  for (const target of plan.targets) {
-    process.stdout.write(`  ${target.role.padEnd(8)} ${target.repository} ${target.branch} @ ${target.commit.slice(0, 9)} → ${target.service}\n`);
-  }
-  if (plan.apiUrl && !plan.targets.some((target) => target.role === 'api')) process.stdout.write(`  frontend API: ${plan.apiUrl}\n`);
-  if (plan.linkEmailUrls) process.stdout.write('  email links: the API gets the frontend URL\n');
-  for (const warning of plan.warnings) process.stdout.write(`  ${colors.yellow('!')} ${warning}\n`);
+  process.stdout.write(`Deploy ${plan.ticket} to ${deployer.label}:\n`);
+  for (const line of await deployer.confirmation(plan)) process.stdout.write(`  ${line}\n`);
+  for (const warning of plan.warnings || []) process.stdout.write(`  ${colors.yellow('!')} ${warning}\n`);
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await prompt.question('Dispatch the deploy workflows? [y/N] ');
+    const answer = await prompt.question('Deploy now? [y/N] ');
     if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('deploy-cancelled', 'Deploy cancelled');
   } finally {
     prompt.close();
   }
 }
 
-async function confirmUndeploy(ticket, roles) {
+async function confirmUndeploy(ticket, roles, deployer) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Undeploy deletes Cloud Run services; re-run ${COMMAND_NAME} undeploy ${ticket} --yes after reviewing ${COMMAND_NAME} deployments ${ticket}`);
+    throw new RuntimeError('confirmation-required', `Undeploy deletes ${deployer.label} services; re-run ${COMMAND_NAME} undeploy ${ticket} --yes after reviewing ${COMMAND_NAME} deployments ${ticket}`);
   }
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -899,11 +884,11 @@ function deployProgress({ json, logger, requestId, ticket }) {
     if (json) return;
     const role = colors.bold(event.role.padEnd(8));
     if (event.stage === 'dispatching') process.stderr.write(`${role} dispatching ${event.workflow}\n`);
-    if (event.stage === 'dispatched') process.stderr.write(`${role} run ${event.runUrl}\n`);
-    if (event.stage === 'running') process.stderr.write(`${role} ${colors.dim(event.jobs.map((job) => `${job.name}: ${job.conclusion || job.status}`).join(' · '))}\n`);
-    if (event.stage === 'checking') process.stderr.write(`${role} checking ${event.url}\n`);
-    if (event.stage === 'relinking') process.stderr.write(`${role} redeploying with email links to ${event.url}\n`);
-    if (event.stage === 'deployed') process.stderr.write(`${role} ${event.check?.ok ? colors.green('deployed') : colors.yellow('deployed, check failed')} ${event.url}\n`);
+    else if (event.stage === 'dispatched') process.stderr.write(`${role} run ${event.runUrl}\n`);
+    else if (event.stage === 'running') process.stderr.write(`${role} ${colors.dim(event.jobs.map((job) => `${job.name}: ${job.conclusion || job.status}`).join(' · '))}\n`);
+    else if (event.stage === 'checking') process.stderr.write(`${role} checking ${event.url}\n`);
+    else if (event.stage === 'deployed') process.stderr.write(`${role} ${event.check?.ok ? colors.green('deployed') : colors.yellow('deployed, check failed')} ${event.url}\n`);
+    else if (event.message) process.stderr.write(`${role} ${event.message}\n`);
   };
 }
 
@@ -1178,28 +1163,20 @@ async function main(argv = process.argv.slice(2)) {
     case 'deploy': {
       const input = requiredArgument(rest.shift(), 'Ticket');
       const only = takeFlag(rest, '--only');
-      const dbName = takeFlag(rest, '--db-name');
-      const apiUrl = takeFlag(rest, '--api-url');
       const timeout = takeFlag(rest, '--timeout');
-      const linkEmailUrls = takeBoolean(rest, '--link-email-urls');
-      const allowUnpushed = takeBoolean(rest, '--allow-unpushed');
       const yes = takeBoolean(rest, '--yes');
+      const deployer = await loadDeployer(parsed.workspace, parsed.stateDir);
+      const options = Object.fromEntries(Object.entries(deployer.options).map(([flag, option]) => [option.key, option.type === 'boolean' ? takeBoolean(rest, flag) : takeFlag(rest, flag)]));
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of minutes');
       const ticket = await findDeployTicket(parsed.workspace, input);
-      const store = new DeploymentStore(parsed.stateDir);
-      const gh = createGh();
-      const plan = await planDeployment({ ticket, roles: normalizeRoles(only), git: createGit(), gh, store, apiUrl, dbName, linkEmailUrls, allowUnpushed });
+      const plan = await deployer.plan(ticket, await deployer.normalizeRoles(only), options);
       if (!yes) {
         if (parsed.json) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} deploy ${ticket.id} --yes after reviewing the plan`, { plan });
-        await confirmDeploy(plan);
+        await confirmDeploy(plan, deployer);
       }
-      value = await runDeployment({
-        plan,
-        ticketId: ticket.id,
-        gh,
-        store,
-        timeoutMs: timeout === null ? DEFAULT_RUN_TIMEOUT_MS : Number(timeout) * 60_000,
+      value = await deployer.run(plan, {
+        timeoutMs: timeout === null ? undefined : Number(timeout) * 60_000,
         onProgress: deployProgress({ json: parsed.json, logger: activeInvocation.logger, requestId, ticket: ticket.id }),
       });
       break;
@@ -1208,8 +1185,9 @@ async function main(argv = process.argv.slice(2)) {
       const input = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       const live = !takeBoolean(rest, '--no-live');
       assertNoRemaining(command, rest);
+      const deployer = await loadDeployer(parsed.workspace, parsed.stateDir);
       const ticketId = input ? (await findDeployTicket(parsed.workspace, input)).id : null;
-      value = await describeDeployments({ store: new DeploymentStore(parsed.stateDir), ticketId, gh: live ? createGh() : null, live });
+      value = await deployer.describe({ ticketId, live });
       break;
     }
     case 'undeploy': {
@@ -1217,17 +1195,14 @@ async function main(argv = process.argv.slice(2)) {
       const only = takeFlag(rest, '--only');
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
+      const deployer = await loadDeployer(parsed.workspace, parsed.stateDir);
       const ticket = await findDeployTicket(parsed.workspace, input);
-      const roles = normalizeRoles(only);
+      const roles = await deployer.normalizeRoles(only);
       if (!yes) {
         if (parsed.json) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} undeploy ${ticket.id} --yes after reviewing ${COMMAND_NAME} deployments ${ticket.id}`);
-        await confirmUndeploy(ticket.id, roles);
+        await confirmUndeploy(ticket.id, roles, deployer);
       }
-      value = await runUndeploy({
-        ticketId: ticket.id,
-        roles,
-        gh: createGh(),
-        store: new DeploymentStore(parsed.stateDir),
+      value = await deployer.undeploy(ticket.id, roles, {
         onProgress: deployProgress({ json: parsed.json, logger: activeInvocation.logger, requestId, ticket: ticket.id }),
       });
       break;

@@ -405,7 +405,7 @@ function tileDetail(
               }))}
             />
           ) : (
-            <p className="text-ink-2">No Cloud Run deploy.</p>
+            <p className="text-ink-2">No deploy.</p>
           )}
           <Links
             links={entries.flatMap(({ role, entry }) => [

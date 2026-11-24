@@ -170,6 +170,9 @@ export function fixtureDeployments(ticket) {
   return {
     schemaVersion: "1",
     ticket: ticket.id,
+    enabled: true,
+    label: "Preview",
+    removable: ["frontend"],
     configured: {
       api: Boolean(ticket.roles.api),
       frontend: Boolean(ticket.roles.frontend),

@@ -350,9 +350,11 @@ function CloudSection({
   invoke: (action: RuntimeAction) => Promise<unknown>
 }) {
   return (
-    <section className="grid gap-2" aria-label="Cloud Run">
+    <section className="grid gap-2" aria-label={value.label || "Deploys"}>
       <div className="flex items-center justify-between">
-        <h3 className="text-small font-medium text-ink-2">Cloud Run</h3>
+        <h3 className="text-small font-medium text-ink-2">
+          {value.label || "Deploys"}
+        </h3>
         {action && (
           <RuntimeRowAction action={action} busy={busy} invoke={invoke} />
         )}

@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { client, errorText } from "./client"
 import type { Modal } from "./dialogs"
 import type { RuntimeStore } from "./store"
+import { roleNames, undeployRoles } from "./model"
 import type { RuntimeAction, Ticket } from "./types"
 export const notify = (message: string, bad = false) => {
   if (bad) toast.error(message, { duration: 4000 })
@@ -94,14 +95,20 @@ export function useRuntimeActions(
             )
           ),
       })
-    if (action.id === "undeploy")
+    if (action.id === "undeploy") {
+      const { removed, kept } = undeployRoles(
+        store.snapshot.deployments.get(id)
+      )
       setModal({
         type: "confirm",
-        title: `Delete the deployed frontend for ${id}?`,
-        body: "The API deploy stays until its branch is deleted.",
-        label: "Delete frontend",
+        title: `Delete the deployed ${roleNames(removed)} for ${id}?`,
+        body: kept.length
+          ? `The ${roleNames(kept)} deploy stays.`
+          : "Every deploy of this ticket is deleted.",
+        label: `Delete ${roleNames(removed)}`,
         submit: () => submit("Starting…", () => store.deploy(id, "undeploy")),
       })
+    }
     if (action.id === "adopt")
       void loadModal("Inspecting exact process groups…", async () => {
         const { ticket: shown } = await client.show(id)

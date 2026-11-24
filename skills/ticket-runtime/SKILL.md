@@ -1,6 +1,6 @@
 ---
 name: aceticket-runtime-cli
-description: "Use the aceticket CLI to discover and manage local ticket API/frontend services, inspect URLs, readiness, logs, ports, and dependencies, and to deploy a ticket's pushed branches to Cloud Run through the GitHub deploy workflows. Not for provisioning worktrees, editing application code, or other remote hosts."
+description: "Use the aceticket CLI to discover and manage local ticket API/frontend services, inspect URLs, readiness, logs, ports, and dependencies, and to deploy a ticket's branches through the workspace deploy module. Not for provisioning worktrees, editing application code, or other remote hosts."
 ---
 
 # aceticket runtime CLI
@@ -72,17 +72,11 @@ Managed roles receive a private short temporary directory per ticket and role, o
 
 Remote deploys are outward-facing. Run `deploy` or `undeploy` only when the user asks for that deploy or the ticket records authority for it. Read `deployments` freely.
 
-- `aceticket deploy TICKET --json` returns `confirmation-required` with the plan: repository, branch, remote commit, service, and warnings. Show that plan to the user when it differs from what they asked for. Then run the same command with `--yes`.
-- The command deploys the API with "Deploy Feature Branch", then the frontend with "Deploy Custom" against the new API URL. It blocks until both are deployed and checked. Allow up to 40 minutes; `--timeout MINUTES` changes this per run.
-- Push the branches first. The workflows deploy the remote branch; `branch-not-pushed` means the remote is missing the branch or differs from the worktree. Use `--allow-unpushed` only when the user wants the remote commit deployed.
-- The API runs DbUp migrations at startup on the default feature-branch database, or on `--db-name NAME`. Confirm the target database when a migration is new.
-- Use `--only api` or `--only frontend` for one role. A frontend-only deploy uses `--api-url` or the API recorded for the ticket.
-- `--link-email-urls` points API email links at the deployed frontend. Before you use it, follow the recipient restrictions in `CODEBASE.md`; a deployed API can send email.
-- On `deploy-run-failed`, read `error.details.failedJobs`, `logTail`, and `runUrl`. Do not redispatch until the cause is fixed. On `deploy-timeout`, the run may still be running; check `runUrl` or `aceticket deployments TICKET` before you dispatch again.
-- `aceticket deployments [TICKET] --json` lists the recorded URLs, commits, run links, a live check, and any push-triggered rebuild since the deploy. A push to a deployed branch redeploys it automatically.
-- `aceticket undeploy TICKET --only frontend --yes --json` deletes the frontend service. The API reports `not-supported`: no workflow deletes one feature-branch API, and the daily Cleanup Review job deletes it after its branch is deleted.
-- The dashboard's ticket details show the same deploys and offer `Deploy` and `Delete frontend` after a confirmation. These buttons run the same CLI commands as background jobs. A `deploy-in-progress` error means a deploy for that ticket is still running; wait for it.
-- Records are in `<state-dir>/deployments/<TICKET>.json`. `gh` uses `~/.config/gh-acelab` unless `GH_CONFIG_DIR` or `ACETICKET_GH_CONFIG_DIR` is set.
+- The workspace deploy module (`deploy.module` in `ticketkit.json`) defines the roles, the extra options, and the failure codes. Read its documentation before the first deploy. `deploy-not-configured` means the workspace has no module.
+- `aceticket deploy TICKET --json` returns `confirmation-required` with the plan. Show that plan to the user when it differs from what they asked for. Then run the same command with `--yes`.
+- On a failure, read `error.code`, `error.message`, and `error.details`. Do not deploy again until the cause is fixed. If a run may still be running, check `aceticket deployments TICKET` before you deploy again.
+- The dashboard runs the same CLI commands as background jobs. A `deploy-in-progress` error means a deploy for that ticket is still running; wait for it.
+- Records are in `<state-dir>/deployments/<TICKET>.json`. `gh` uses `GH_CONFIG_DIR`, else `install.gh_config_dir`.
 
 ## Boundaries and failure handling
 
@@ -93,6 +87,6 @@ Remote deploys are outward-facing. Run `deploy` or `undeploy` only when the user
 - If a mutating command times out, inspect `aceticket show TICKET --json` before repeating it. The request may have completed, and start/adopt/stop/restart/archive/remove must not be replayed blindly.
 - If a role is `orphaned` with `next: inspect`, a fresh `start` or `restart` verifies the exact group first and clears the marker automatically when the group is gone. It still refuses to start when any group member remains or inspection is unavailable. A wrapper that has already exited but has no verifiable surviving member is handled as a scheduled retry without signalling unknown processes; a genuine stop timeout or signal failure remains protected for inspection until the next verification.
 - Runtime reconciliation describes process, listener, and startup-console health, not complete application correctness. The start/adopt/restart handoff adds a narrow HTTP check so a newly launched API or frontend cannot be reported ready while its declared route is unavailable. Starting a real API invokes its normal startup path, which may run migrations or recurring-event setup; use a real ticket only when the task requires it, then verify the user-visible behavior separately. Archive preserves a stopped runtime record; remove deletes only that record. Missing active or archived roots are removed automatically after a valid observation proves that no process remains.
-- This skill covers the Mac-local runtime and the Cloud Run deploys above. Ticket provisioning, Git worktree cleanup, other remote hosts, and application changes remain outside its scope.
+- This skill covers the Mac-local runtime and the deploys above. Ticket provisioning, Git worktree cleanup, other remote hosts, and application changes remain outside its scope.
 
 For the full command behavior and installation details, read `<workspace-root>/runtime/README.md`.

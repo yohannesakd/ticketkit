@@ -293,7 +293,7 @@ Passed boxes are solid and sunken with a check. Current boxes take a solid borde
 A gate box in the You lane takes the gate colour when the ticket needs the engineer. Build parts and registered sessions appear as box notes.
 Below 34 rem the map wraps box titles and hides notes and checks. Plain box tooltips keep the full text.
 A box with recorded facts is a button. It opens a popover with the state, the note, the facts, and at most a few actions from All actions.
-Examples: the plan text, build parts, verified checks, service states, Cloud Run deploys, PR links, and worker sessions with Copy thread ID.
+Examples: the plan text, build parts, verified checks, service states, deploys, PR links, and worker sessions with Copy thread ID.
 Activity buttons in a popover close it and open the matching drawer. Boxes with no recorded facts, such as the reduce steps, stay plain.
 The heading line names the stage, the tone word, and the date the runtime saw the ticket enter it.
 Plan, Build, and Ship each open one drawer under the map: the phase records, then agent activity from T3.
@@ -317,7 +317,7 @@ Its resize region uses `-webkit-app-region: no-drag`. Other search and pane shor
 The main action sits above the facts, beside All actions.
 Each service line carries its role's open, log, start or restart, and stop controls.
 A main action appears once in the pane. It also stays in the complete command menu.
-Linear, notes, and docs are icon actions beside All actions. Cloud Run appears once a deploy exists; deploy sits on its row.
+Linear, notes, and docs are icon actions beside All actions. The deploy section appears once a deploy exists; deploy sits on its row.
 A service failure shows its message on its service line. Explanatory banners and the key hint footer are not used.
 Refresh, archived tickets, prune, and the database actions live in the command menu.
 Start databases runs at once. Stop databases asks for confirmation, because every ticket API uses them.

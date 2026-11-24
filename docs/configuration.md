@@ -54,9 +54,10 @@ The schema describes every key. Editors that read `$schema` show these descripti
 
 | Section | Contents |
 | --- | --- |
-| `install` | The runtime state directory, launchd label, temporary folder, dashboard port, desktop app, and command aliases. |
+| `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, and command aliases. |
 | `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
+| `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 
 For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.

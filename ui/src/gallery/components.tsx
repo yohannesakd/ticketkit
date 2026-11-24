@@ -347,7 +347,7 @@ export function Components() {
           <Banner tone="gate" title="2 tickets need you">
             Review for DEMO-1482 and a question in Plan for DEMO-1455.
           </Banner>
-          <Banner tone="run" title="Deploying DEMO-1477 to Cloud Run">
+          <Banner tone="run" title="Deploying DEMO-1477 to preview">
             The GitHub workflow started 2m ago.
           </Banner>
           <Banner

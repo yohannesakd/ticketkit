@@ -4,6 +4,7 @@ import {
   branchStatusText,
   canStart,
   deployActive,
+  undeployRoles,
   deployStatusText,
   deployTone,
   invalidateApplicationChecks,
@@ -236,11 +237,38 @@ it("preserves deploy availability and text", () => {
     deployActive({ job: { running: true, command: "deploy", startedAt: "" } })
   ).toBe(true)
   expect(deployActive({ roles: { api: { status: "deploying" } } })).toBe(true)
+  const deployed = {
+    label: "Preview",
+    removable: ["frontend" as const],
+    roles: {
+      api: { status: "deployed" as const },
+      frontend: { status: "deployed" as const },
+    },
+  }
   expect(
-    ticketActions(value, undefined, {
-      roles: { frontend: { status: "deployed" } },
-    }).find((action) => action.id === "undeploy")
-  ).toMatchObject({ modal: true, danger: true, disabled: false })
+    ticketActions(value, undefined, deployed).find(
+      (action) => action.id === "undeploy"
+    )
+  ).toMatchObject({
+    label: "Delete deployed frontend…",
+    modal: true,
+    danger: true,
+    disabled: false,
+  })
+  expect(undeployRoles(deployed)).toEqual({
+    removed: ["frontend"],
+    kept: ["api"],
+  })
+  expect(
+    ticketActions(value, undefined, deployed).find(
+      (action) => action.id === "deploy"
+    )?.label
+  ).toBe("Deploy to Preview")
+  expect(
+    ticketActions(value, undefined, { enabled: false, roles: {} }).some(
+      (action) => action.id.endsWith("deploy")
+    )
+  ).toBe(false)
   expect(
     deployTone({ status: "deployed", live: { ok: false, status: 500 } })
   ).toBe("bad")

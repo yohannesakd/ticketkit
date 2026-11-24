@@ -7,7 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { RuntimeError, runtimeRoot } from './common.mjs';
 import { execFileBounded } from './process-utils.mjs';
-import { createGh, createGit, githubRepository } from './remote-deploy.mjs';
+import { createGh, createGit, githubRepository } from './github.mjs';
 
 const PREVIEW_TIMEOUT_MS = 60_000;
 const CLOSE_TIMEOUT_MS = 10 * 60_000;
@@ -133,7 +133,7 @@ async function inspectBranches({ root, baseRef: defaultBaseRef, git, gh, readFil
   })));
 }
 
-export async function previewClose({ ticket, workspace, exec = execFileBounded, git = createGit(), gh = createGh(), readFile = fs.readFile }) {
+export async function previewClose({ ticket, workspace, exec = execFileBounded, git = createGit(), gh = createGh({ configDir: workspace.ghConfigDir }), readFile = fs.readFile }) {
   const root = ticketRoot(ticket, workspace);
   const [archive, branches] = await Promise.all([
     inspectArchive({ ticket, workspace, exec }),
@@ -172,7 +172,7 @@ export async function closeWorkspace({
   requestId = null,
   exec = execFileBounded,
   git = createGit(),
-  gh = createGh(),
+  gh = createGh({ configDir: workspace.ghConfigDir }),
   readFile = fs.readFile,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {

@@ -276,6 +276,9 @@ export type DeployJob = {
 export type Deployments = {
   schemaVersion?: "1"
   ticket?: string
+  enabled?: boolean
+  label?: string
+  removable?: RoleName[]
   configured?: Partial<Record<RoleName, boolean>>
   roles?: Partial<Record<RoleName, DeployEntry>>
   job?: DeployJob | null

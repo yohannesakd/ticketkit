@@ -167,6 +167,28 @@ export function mainActionId(ticket: Ticket) {
   return isServing(roles.frontend) ? "open-frontend" : "open-api"
 }
 
+// Role names inside a sentence: "frontend", but "API".
+export function roleNames(roles: RoleName[]) {
+  return roles
+    .map((role) => {
+      const label = ROLE_LABELS[role]
+      return label === label.toUpperCase() ? label : label.toLowerCase()
+    })
+    .join(" and ")
+}
+
+// Deployed roles that undeploy deletes, and deployed roles it keeps.
+export function undeployRoles(value?: Deployments) {
+  const deployed = ROLES.filter(
+    (role) => value?.roles?.[role]?.status === "deployed"
+  )
+  const removable = value?.removable || []
+  return {
+    removed: deployed.filter((role) => removable.includes(role)),
+    kept: deployed.filter((role) => !removable.includes(role)),
+  }
+}
+
 export function deployActive(value?: Deployments) {
   return Boolean(
     value?.job?.running ||
@@ -355,12 +377,19 @@ export function ticketActions(
   if (details?.links?.docs)
     add("docs", "Docs folder", "local", { link: "docs" })
   const deployBusy = !deploys || deployActive(deploys)
-  add("deploy", "Deploy to Cloud Run", "mutation", {
-    body: { action: "deploy", ticket: ticket.id, confirmed: true },
-    disabled: deployBusy,
-  })
-  if (deploys?.roles?.frontend?.status === "deployed")
-    add("undeploy", "Delete deployed frontend…", "dialog", {
+  const removed = undeployRoles(deploys).removed
+  if (deploys?.enabled !== false)
+    add(
+      "deploy",
+      deploys?.label ? `Deploy to ${deploys.label}` : "Deploy",
+      "mutation",
+      {
+        body: { action: "deploy", ticket: ticket.id, confirmed: true },
+        disabled: deployBusy,
+      }
+    )
+  if (removed.length)
+    add("undeploy", `Delete deployed ${roleNames(removed)}…`, "dialog", {
       danger: true,
       modal: true,
       disabled: deployBusy,

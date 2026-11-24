@@ -4,6 +4,7 @@
     "state_dir": null,
     "launchd_label": null,
     "temp_root": null,
+    "gh_config_dir": null,
     "ui_port": 49331,
     "desktop": {
       "bundle_id": "dev.ticketkit.desktop",
@@ -24,6 +25,9 @@
       "max_tracked_total_bytes": 52428800,
       "max_archive_bytes": 104857600
     }
+  },
+  "deploy": {
+    "module": null
   },
   "records": {
     "ticket_source": {

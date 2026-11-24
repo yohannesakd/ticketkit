@@ -32,6 +32,11 @@
           "type": ["string", "null"],
           "minLength": 1
         },
+        "gh_config_dir": {
+          "description": "GH_CONFIG_DIR for the gh commands that close and deploy run, which selects the GitHub account. A GH_CONFIG_DIR in the environment takes precedence. Default: the gh default.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
         "ui_port": {
           "description": "Preferred loopback port of the dashboard.",
           "type": "integer",
@@ -181,6 +186,18 @@
               }
             }
           }
+        }
+      }
+    },
+    "deploy": {
+      "description": "Remote deploys of ticket branches.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "module": {
+          "description": "JavaScript module that plans and runs deploys; see docs/deploy-modules.md. Without one, the deploy commands are off.",
+          "type": ["string", "null"],
+          "minLength": 1
         }
       }
     },

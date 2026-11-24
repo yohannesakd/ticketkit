@@ -157,7 +157,7 @@ export function Product() {
     },
     {
       id: "deploy",
-      label: "Deploy to Cloud Run",
+      label: "Deploy to preview",
       group: "Deploy",
       unavailable: "Push the branch first",
       run: say("Sample: deploy"),

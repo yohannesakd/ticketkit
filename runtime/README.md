@@ -19,9 +19,9 @@ aceticket remove TICKET --yes
 aceticket doctor TICKET
 aceticket adopt TICKET --yes --json
 aceticket sync-staging TICKET --yes --json
-aceticket deploy TICKET          # Cloud Run deploy through the GitHub workflows
+aceticket deploy TICKET          # through the configured deploy module
 aceticket deployments [TICKET]
-aceticket undeploy TICKET --only frontend
+aceticket undeploy TICKET
 npm run desktop              # small always-on-top Electron companion
 npm run desktop:install      # install ~/Applications/aceticket.app on macOS
 ```
@@ -50,7 +50,7 @@ Set `ACETICKET_RUNTIME_ROOT` when the runtime checkout is elsewhere.
 The build stages output, copies assets, and replaces `index.html` last. It excludes the gallery.
 The daemon loads files at startup. A rebuild does not change the running daemon.
 
-The header search filters tickets. Tickets that need the engineer appear first. The pane shows services, failures, the factory station, and Cloud Run once a deploy exists. Details opens process IDs and the full record.
+The header search filters tickets. Tickets that need the engineer appear first. The pane shows services, failures, the factory station, and the deploys once one exists. Details opens process IDs and the full record.
 The header shows the main action. Service lines show frequent role actions. All actions contains the complete ordered action list, refresh, archived tickets, and prune.
 Up and Down select tickets. Enter runs the main action. Tab moves into actions. Escape returns to search or leaves logs.
 One click selects a ticket. Double-click runs its main action. Logs follow new output until the reader scrolls up.
@@ -247,28 +247,21 @@ JSON responses are compact summaries by default so agents do not spend context o
 
 ## Remote deploys
 
-`aceticket deploy TICKET` deploys the ticket's pushed branches to Cloud Run through the repositories' own GitHub Actions workflows. The workflows stay the source of truth for the build; the CLI dispatches them, waits, finds the service URL, checks it, and records the result.
+The deploy commands use the deploy module that `deploy.module` names in `ticketkit.json`. Without a module, they fail with `deploy-not-configured`. [docs/deploy-modules.md](../docs/deploy-modules.md) describes the module interface.
 
 ```sh
-aceticket deploy TICKET [--only api|frontend] [--db-name NAME] [--api-url URL] [--link-email-urls] [--allow-unpushed] [--timeout MINUTES] [--yes] [--json]
+aceticket deploy TICKET [--only ROLE] [MODULE OPTIONS] [--timeout MINUTES] [--yes] [--json]
 aceticket deployments [TICKET] [--no-live] [--json]
-aceticket undeploy TICKET [--only api|frontend] [--yes] [--json]
+aceticket undeploy TICKET [--only ROLE] [--yes] [--json]
 ```
 
-- `deploy` reads the branches from `.ticket-workspace.json`. It runs AcelabApi "Deploy Feature Branch" (`deploy-feature-branch.yml`) first, then acelabpublicsite "Deploy Custom" (`deploy-custom.yml`) with `api-base-url` set to the new API URL plus `/api/`. These are the workflow defaults otherwise.
-- Before dispatch, it shows the plan: repository, branch, remote commit, and service name for each role. It asks for confirmation; `--yes` skips the prompt. With `--json`, a missing `--yes` returns `confirmation-required` with the plan.
-- The workflows deploy the remote branch. A branch that is not pushed, or whose remote commit differs from the worktree, stops the deploy. `--allow-unpushed` deploys the remote commit anyway. Uncommitted changes produce a warning.
-- The API runs DbUp migrations at startup on the default feature-branch database, or on `--db-name NAME`.
-- `--only frontend` builds against `--api-url` or the API recorded for the ticket.
-- `--link-email-urls` also sets the API's `environment-base-url` to the frontend URL, so email links open the deployed frontend. When the frontend URL is not yet known, the API is deployed a second time with it. Without the flag, email links use the workflow default.
-- Each run's jobs are reported while it runs. A failed run reports the failed jobs and a log tail. If `gh workflow run` fails, the CLI retries once only when no run was created.
-- Readiness: the API must return a 2xx JSON array from `/api/configuration-settings`; the frontend must answer below 500 and reference the API host.
-- `deployments` lists recorded deployments with a live check and any push-triggered rebuild since the deploy. A push to a branch with an existing environment redeploys it automatically.
-- `undeploy` deletes the frontend service with "Cleanup Custom" (`cleanup-custom.yml`). No workflow deletes one feature-branch API; the daily Cleanup Review job deletes it after its branch is deleted. `undeploy` reports the API as `not-supported`.
+- `deploy` shows the module's plan and asks for confirmation. `--yes` skips the prompt. With `--json`, a missing `--yes` returns `confirmation-required` with the plan.
+- `deployments` lists the recorded deploys. Without `--no-live`, the module can add a live check.
+- `undeploy` deletes the deployed roles that the module can delete.
 
-The dashboard's ticket pane includes the Cloud Run deploys. It shows each recorded deploy with its commit, age, live check, run link, and URL. `Deploy to Cloud Run` runs `aceticket deploy TICKET --yes` as a background job on one click; the server builds the same plan and refuses an unpushed branch. `Delete deployed frontend…` asks for confirmation in a modal and then runs `aceticket undeploy TICKET --only frontend --yes`. The job keeps running if the daemon reloads, and its output goes to `<state-dir>/deployments/<TICKET>.log`. The pane refreshes while a deploy runs. A ticket runs one deploy at a time; a deploy whose GitHub run is still going blocks another from the CLI or the dashboard.
+The ticket pane shows the recorded deploys when a module is configured. `Deploy to <label>` runs `aceticket deploy TICKET --yes` as a background job; the server makes the same plan first and refuses a plan that fails. `Delete deployed <role>…` asks for confirmation and then runs `aceticket undeploy`. A job keeps running if the daemon reloads, and its output goes to `<state-dir>/deployments/<TICKET>.log`. A ticket runs one deploy job at a time.
 
-Records live in `<state-dir>/deployments/<TICKET>.json`, with the last 20 results. `gh` uses `GH_CONFIG_DIR`, else `ACETICKET_GH_CONFIG_DIR`, else `~/.config/gh-acelab` when it exists. Deploys do not start, stop, or change local services.
+Records live in `<state-dir>/deployments/<TICKET>.json`, with the last 20 results. `gh` uses `GH_CONFIG_DIR`, else `install.gh_config_dir`, else the gh default. Deploys do not start, stop, or change local services.
 
 ## API build and restart behavior
 

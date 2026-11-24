@@ -167,11 +167,12 @@ function platformStateBase() {
 export function loadWorkspace(options = {}) {
   const { file, config } = loadConfig(options);
   const { root, base_ref: baseRef, remote, archive_dir: archiveDir } = config.workspace;
-  const { command_aliases: commandAliases, state_dir: stateDir, launchd_label: launchdLabel, temp_root: tempRoot, ui_port: uiPort, desktop } = config.install;
+  const { command_aliases: commandAliases, state_dir: stateDir, launchd_label: launchdLabel, temp_root: tempRoot, gh_config_dir: ghConfigDir, ui_port: uiPort, desktop } = config.install;
   return {
     configFile: file, root, baseRef, remote, archiveDir,
-    commandAliases, stateDir, launchdLabel, tempRoot, uiPort,
+    commandAliases, stateDir, launchdLabel, tempRoot, ghConfigDir, uiPort,
     desktop: { bundleId: desktop.bundle_id, appPath: desktop.app_path },
+    deployModule: config.deploy.module,
   };
 }
 
@@ -196,6 +197,8 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   // macOS gives each process its own os.tmpdir(), and role temp paths must stay short.
   install.temp_root = expandPath(install.temp_root ?? path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'ticketkit-runtime'), base);
   install.desktop.app_path = expandPath(install.desktop.app_path, base);
+  install.gh_config_dir = expandPath(install.gh_config_dir, base);
+  config.deploy.module = expandPath(config.deploy.module, base);
   config.repos = config.repos.map((repo) => ({
     name: repo.name,
     short: repo.short ?? repo.name,
