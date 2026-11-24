@@ -195,6 +195,8 @@ esac''')
         ticket = self.coordinator / "TEST-2"
         self.assertEqual(self.git(ticket / "app", "branch", "--show-current"), "test-2-app")
         self.assertIn("- Source: https://issues.example.com/TEST-2", (ticket / "ticket.md").read_text())
+        # With no scripts field, the worker prompt names the ticketkit scripts folder.
+        self.assertIn(f"`{SCRIPTS}/check-ticket-prose", (ticket / "docs/worker-prompt.md").read_text())
         self.assertFalse(self.npm_log.exists())
         self.script("archive-ticket-workspace.sh", ticket)
         archive, = (self.coordinator / "archive").iterdir()
@@ -206,11 +208,14 @@ esac''')
         self.git(self.source, "fetch", "upstream")
         self.config = dict(workspace=dict(base_ref="develop", remote="upstream", archive_dir="saved"),
                            repos=[dict(name="app", target="code", source=str(self.source))],
-                           records=dict(ticket_source=dict(field="issue_url", label="Issue")))
+                           records=dict(ticket_source=dict(field="issue_url", label="Issue")),
+                           guidance=dict(fields=dict(scripts="/opt/kit/scripts")))
         self.write_config(self.coordinator)
         self.manifest = dict(ticket_id="TEST-3", title="Round trip", issue_url="https://issues.example.com/TEST-3")
         self.write_manifest()
         self.bootstrap()
+        # The worker prompt and the guidance take the scripts path from the same field.
+        self.assertIn("`/opt/kit/scripts/check-ticket-prose", (self.coordinator / "TEST-3/docs/worker-prompt.md").read_text())
         self.script("archive-ticket-workspace.sh", self.coordinator / "TEST-3")
         archive, = (self.coordinator / "saved").iterdir()
 

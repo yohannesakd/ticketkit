@@ -432,6 +432,8 @@ fi
 grill_skill="$COORDINATOR_ROOT/.agents/skills/grill-with-docs/SKILL.md"
 
 worker_prompt="$ticket_root/docs/worker-prompt.md"
+# The guidance render uses the same value: guidance.fields.scripts, else this folder.
+scripts_path="$(config_value '.guidance.fields.scripts // empty')"
 if [[ "$DRY_RUN" == "1" ]]; then
   echo "+ regenerate $worker_prompt"
 else
@@ -441,7 +443,7 @@ else
     --arg discussion_prompt "$discussion_prompt" --arg title "$title" --arg description "$description" \
     --arg ticket_id "$ticket_id" --arg source_label "$SOURCE_LABEL" --arg source_url "${source_url:-not provided}" \
     --arg ticket_root "$ticket_root" --arg worktrees "$(printf '%s\n' "${worktree_rows[@]}")" \
-    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" --arg cli "$(config_value '.guidance.fields.cli')" --arg scripts "$SCRIPT_DIR" '$ARGS.named' \
+    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" --arg cli "$(config_value '.guidance.fields.cli')" --arg scripts "${scripts_path:-$SCRIPT_DIR}" '$ARGS.named' \
     | node "$TICKETKIT_CLI" render --template "$TEMPLATES_DIR/worker-prompt.md" --fields /dev/stdin > "$worker_prompt_tmp"
   mv "$worker_prompt_tmp" "$worker_prompt"
 fi
