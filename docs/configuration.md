@@ -155,9 +155,9 @@ A start attempt that is not ready within `startup_deadline_ms` fails, and the ru
 }
 ```
 
-- `status` and `show` report a TCP check of each `port` in `databases.<name>`. `databases.ok` is true when every port accepts a connection. While a port is closed, every service reports `dependency-unavailable` and waits; reconcile starts it again when the port opens. Without `dependencies`, `databases` is `null`.
+- `status` and `show` report a TCP check of each `port` in `dependencies.<name>`, with its `label`. `dependencies.ok` is true when every port accepts a connection. While a port is closed, every service reports `dependency-unavailable` and waits; reconcile starts it again when the port opens. Without declared dependencies, the field is `null`. The dashboard names an unreachable dependency by its label.
 - For a ticket that runs a service, `doctor` checks that each `container` exists and runs, then runs each of its `checks` in the container (`container_command exec CONTAINER ...exec`). A check passes when its output matches the regular expression `match`, without case. Checks need a `container`. To compare a value, put the comparison in the command, so the output shows the result.
-- `ticketkit db start` and `ticketkit db stop --yes` start or stop all dependency containers. Stop always needs confirmation. A dependency without `container` has only the TCP check.
+- `ticketkit deps start` and `ticketkit deps stop --yes` start or stop all dependency containers. Stop always needs confirmation. A dependency without `container` has only the TCP check.
 - `install.container_command` is the container CLI (default `docker`). A command with a slash is a path from the folder of `ticketkit.json`.
 
 The names `ok` and `check` are reserved.

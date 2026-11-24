@@ -25,7 +25,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { StateMark } from "@/components/product/state-mark"
 import { cn } from "@/lib/utils"
 import { RuntimeDialog } from "./dialogs"
-import { serviceLabel, serviceNames, ticketActions } from "./model"
+import { serviceLabel, serviceNames, ticketActions, unreachable } from "./model"
 import { RuntimeStore } from "./store"
 import { RuntimeRow } from "./ticket-list"
 import type { Ticket } from "./types"
@@ -112,8 +112,8 @@ export default function Dashboard() {
     modal,
     closeModal,
     openPrune,
-    startDatabases,
-    openStopDatabases,
+    startDependencies,
+    openStopDependencies,
     invoke,
   } = useRuntimeActions(store, ticket, () => search.current?.focus())
   const back = () => {
@@ -231,14 +231,17 @@ export default function Dashboard() {
                     <StateMark tone="gate" word="Inspection unavailable" />
                   </span>
                 )}
-                {state.status?.databases?.ok === false && (
+                {state.status?.dependencies?.ok === false && (
                   <span className="flex items-center gap-1">
-                    <StateMark tone="stop" word="Databases down" />
+                    <StateMark
+                      tone="stop"
+                      word={`${unreachable(state.status.dependencies).join(", ")} down`}
+                    />
                     <Button
                       variant="ghost"
                       size="sm"
-                      data-app-command="databases-start"
-                      onClick={startDatabases}
+                      data-app-command="dependencies-start"
+                      onClick={startDependencies}
                     >
                       Start
                     </Button>
@@ -505,28 +508,28 @@ export default function Dashboard() {
                   Prune stale records…
                 </CommandItem>
               </CommandGroup>
-              {state.status?.databases && (
-                <CommandGroup heading="Databases">
+              {state.status?.dependencies && (
+                <CommandGroup heading="Dependencies">
                   <CommandItem
-                    data-app-command="databases-start"
-                    value="Start databases"
+                    data-app-command="dependencies-start"
+                    value="Start dependencies"
                     onSelect={() => {
                       setCommand(false)
-                      startDatabases()
+                      startDependencies()
                     }}
                   >
-                    Start databases
+                    Start dependencies
                   </CommandItem>
                   <CommandItem
-                    data-app-command="databases-stop"
-                    value="Stop databases"
+                    data-app-command="dependencies-stop"
+                    value="Stop dependencies"
                     className="text-stop data-selected:text-stop"
                     onSelect={() => {
                       setCommand(false)
-                      openStopDatabases()
+                      openStopDependencies()
                     }}
                   >
-                    Stop databases…
+                    Stop dependencies…
                   </CommandItem>
                 </CommandGroup>
               )}

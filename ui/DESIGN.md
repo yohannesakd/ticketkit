@@ -275,7 +275,7 @@ Not adapted:
 
 The dashboard entry is `/`. The gallery stays at `/gallery.html`.
 The dashboard shows a fact only when the engineer needs it now. Everything else opens on demand.
-The header holds search, the pin, and a warning only when the runtime, inspection, or the databases fail.
+The header holds search, the pin, and a warning only when the runtime, inspection, or a shared dependency fails.
 In the desktop window the header moves the window. Its controls use `-webkit-app-region: no-drag`.
 Each row shows the factory state icon, the ID, the title, the station meter, and one service mark.
 The service mark is a ready dot when a service runs, a stop icon on failure, and a ring while starting or external. Stopped services draw nothing.
@@ -320,8 +320,8 @@ A main action appears once in the pane. It also stays in the complete command me
 The ticket source, notes, and docs are icon actions beside All actions. The deploy section appears once a deploy exists; deploy sits on its row.
 A service failure shows its message on its service line. Explanatory banners and the key hint footer are not used.
 Refresh, archived tickets, prune, and the database actions live in the command menu.
-Start databases runs at once. Stop databases asks for confirmation, because every ticket API uses them.
-The Databases down warning has a Start button beside it. The archived view shows Show active at the top of the list.
+Start dependencies runs at once. Stop dependencies asks for confirmation, because every ticket service uses them.
+The `<label> down` warning has a Start button beside it. The archived view shows Show active at the top of the list.
 Other ticket actions use the command menu. Danger actions keep their stop colour.
 Arrow keys move between visible pane controls. The command menu keeps the complete action order.
 At 460×460, 24 px ticket rows and a 184 px minimum list section show at least three complete rows.

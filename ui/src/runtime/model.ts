@@ -7,6 +7,7 @@ import {
   type RuntimeAction,
   type AppCheck,
   type Branch,
+  type Dependencies,
 } from "./types"
 
 export const ATTENTION_STATES = [
@@ -19,6 +20,12 @@ export const ATTENTION_STATES = [
 ]
 
 // The configured services of a ticket, in start order.
+// The configured labels of the dependencies that do not accept connections.
+export function unreachable(dependencies: Dependencies) {
+  return Object.entries(dependencies).flatMap(([name, entry]) =>
+    typeof entry === "object" && !entry.reachable ? [entry.label ?? name] : []
+  )
+}
 export function serviceNames(ticket: Ticket) {
   return Object.keys(ticket.roles || {})
 }
@@ -416,7 +423,12 @@ export function ticketActions(
       modal: true,
       disabled: deployBusy,
     })
-  add("sync", ticket.baseRef ? `Sync ${ticket.baseRef}` : "Sync base branch", "mutation", lifecycle("sync"))
+  add(
+    "sync",
+    ticket.baseRef ? `Sync ${ticket.baseRef}` : "Sync base branch",
+    "mutation",
+    lifecycle("sync")
+  )
   add("archive", "Archive", "mutation", lifecycle("archive"))
   if (active.length > 1)
     add("stop", "Stop ticket", "mutation", {

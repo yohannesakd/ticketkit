@@ -1262,7 +1262,7 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
   assert.match(startedJson.urls.api, /^http:\/\//);
   assert.match(startedJson.urls.frontend, /^http:\/\//);
   // The fixture config declares no dependencies.
-  assert.equal(startedJson.databases, undefined);
+  assert.equal(startedJson.dependencies, undefined);
   assert.ok(Buffer.byteLength(started.stdout, 'utf8') < 8 * 1024);
   assert.equal(startedJson.roles.api.state, 'ready');
   assert.equal(startedJson.roles.api.next, 'none');
@@ -1851,8 +1851,8 @@ test('a config without dependencies is always ready and has no container command
   manager.dependencyCheck = undefined;
   const dependencies = await manager.checkDependencies(true);
   assert.equal(dependencies.ok, true);
-  assert.equal((await manager.status()).databases, null);
-  await assert.rejects(manager.databases('start'), { code: 'no-containers' });
+  assert.equal((await manager.status()).dependencies, null);
+  await assert.rejects(manager.runDependencies('start'), { code: 'no-containers' });
   // The doctor adds no container checks, so a missing docker is not a failure.
   manager.state.environmentPath = path.dirname(process.execPath);
   const names = (await manager.doctor('FIXTURE')).checks.map((check) => check.name);
@@ -1872,7 +1872,7 @@ test('checks each declared dependency port over TCP', async () => {
       { name: 'cache', host: 'localhost', port: closed, reachable: false },
     ]);
     assert.equal(dependencies.ok, false);
-    assert.equal((await manager.status()).databases.cache.reachable, false);
+    assert.equal((await manager.status()).dependencies.cache.reachable, false);
   } finally {
     await new Promise((resolve) => listening.close(resolve));
   }

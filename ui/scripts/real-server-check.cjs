@@ -63,7 +63,7 @@ const { chromium } = require(
         return {
           generatedAt: new Date().toISOString(),
           tickets,
-          databases: { ok: true },
+          dependencies: { ok: true },
         }
       },
       async show(id) {

@@ -274,17 +274,17 @@
       }
     },
     "dependencies": {
-      "description": "Shared services that every ticket service needs, such as local databases. While one is not reachable, the runtime does not start or restart ticket services.",
+      "description": "Shared services that every ticket service needs, such as a local database. While one is not reachable, the runtime does not start or restart ticket services.",
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["name", "port"],
         "properties": {
-          "name": { "description": "Dependency name. It keys the entry in the databases field of status responses.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "name": { "description": "Dependency name. It keys the entry in the dependencies field of status responses.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "label": { "description": "Name of the dependency in output. Defaults to name.", "type": "string", "minLength": 1 },
           "port": { "description": "Local TCP port. The dependency is reachable when this port accepts a connection.", "type": "integer", "minimum": 1, "maximum": 65535 },
-          "container": { "description": "Container that runs the dependency. db start and db stop start and stop it, and doctor checks that it runs.", "type": "string", "minLength": 1 },
+          "container": { "description": "Container that runs the dependency. deps start and deps stop start and stop it, and doctor checks that it runs.", "type": "string", "minLength": 1 },
           "checks": {
             "description": "Doctor checks that run in the container.",
             "type": "array",

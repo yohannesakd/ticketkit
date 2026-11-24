@@ -1312,11 +1312,11 @@ export class RuntimeManager {
     return executableOnPath(this.workspace.containerCommand, this.state?.environmentPath || process.env.PATH || '');
   }
 
-  // Starts or stops the shared local database containers. Every ticket API uses them, so stopping needs confirmation.
-  // Ticket APIs report dependency-unavailable while the databases are down and recover through reconcile.
-  async databases(command, { confirmed = false, requestId = null } = {}) {
-    return this.logOperation(`databases.${command}`, { requestId, command, confirmed }, async () => {
-      if (!['start', 'stop'].includes(command)) throw new RuntimeError('invalid-database-command', 'Databases accept start or stop');
+  // Starts or stops the shared dependency containers. Every ticket service uses them, so stopping needs confirmation.
+  // Ticket APIs report dependency-unavailable while the dependencies are down and recover through reconcile.
+  async runDependencies(command, { confirmed = false, requestId = null } = {}) {
+    return this.logOperation(`dependencies.${command}`, { requestId, command, confirmed }, async () => {
+      if (!['start', 'stop'].includes(command)) throw new RuntimeError('invalid-dependency-command', 'Dependencies accept start or stop');
       const containers = this.workspace.dependencies.flatMap((dependency) => dependency.container ? [dependency.container] : []);
       if (!containers.length) throw new RuntimeError('no-containers', `${path.basename(this.workspace.configFile)} declares no dependency container`);
       if (command === 'stop' && !confirmed) throw new RuntimeError('confirmation-required', 'Stopping the shared dependencies affects every ticket service; confirm it first');
@@ -1325,7 +1325,7 @@ export class RuntimeManager {
       try {
         await execFileAsync(containerCommand, [command, ...containers], { timeout: 60_000, maxBuffer: 64 * 1024 });
       } catch (error) {
-        throw new RuntimeError('database-command-failed', `${this.workspace.containerCommand} ${command} failed: ${String(error.stderr || error.message).trim().slice(-400)}`);
+        throw new RuntimeError('dependency-command-failed', `${this.workspace.containerCommand} ${command} failed: ${String(error.stderr || error.message).trim().slice(-400)}`);
       }
       this.dockerCheckCache = null;
       // A started container accepts connections a moment after docker returns.
@@ -1336,7 +1336,7 @@ export class RuntimeManager {
         await sleep(500);
         value = await this.checkDependencies(true);
       }
-      return { schemaVersion: '1', command, settled: settled(value), databases: value };
+      return { schemaVersion: '1', command, settled: settled(value), dependencies: value };
     });
   }
 
@@ -2568,7 +2568,7 @@ export class RuntimeManager {
       ports: { ...record.ports },
       urls: record.urls,
       readiness: Object.fromEntries(this.roleOrder.map((role) => [role, { path: this.service(role).ready.path, method: 'GET' }])),
-      databases: this.dependencyReport(),
+      dependencies: this.dependencyReport(),
       unmanaged: (unmanaged || []).map(publicUnmanaged),
       roles,
       updatedAt: record.updatedAt,
@@ -2882,7 +2882,7 @@ export class RuntimeManager {
         generatedAt: nowIso(),
         stateDir: this.stateDir,
         runtimeLog: runtimeLogPath(this.stateDir),
-        databases: this.dependencyReport(),
+        dependencies: this.dependencyReport(),
         ...(observation ? { observation } : {}),
         tickets: result,
       };
@@ -3130,7 +3130,7 @@ export class RuntimeManager {
         })),
         stateDir: this.stateDir,
         ...(observation ? { observation } : {}),
-        note: 'Doctor diagnoses local configuration and does not start, stop, or mutate database services.',
+        note: 'Doctor diagnoses local configuration and does not start, stop, or mutate dependency services.',
       };
       await this.writeLog(result.ok ? 'info' : 'warn', 'doctor.checks.completed', {
         ticket: record.id,
@@ -3326,7 +3326,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
       case 'show': return manager.show(request.ticket, { requestId: request.requestId });
       case 'logs': return manager.logs(request.ticket, request.role, request.maxBytes, { runtime: request.runtime === true });
       case 'doctor': return manager.doctor(request.ticket, { requestId: request.requestId });
-      case 'databases': return manager.databases(request.action, { confirmed: request.confirmed === true, requestId: request.requestId });
+      case 'dependencies': return manager.runDependencies(request.action, { confirmed: request.confirmed === true, requestId: request.requestId });
       default: throw new RuntimeError('unknown-command', `Unknown daemon command ${request.command}`);
     }
   };
@@ -3363,7 +3363,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
           }
         };
         const previewPrune = request.command === 'prune' && request.confirmed !== true;
-        if (READ_ONLY_COMMANDS.has(request.command) || previewPrune || ['start', 'adopt', 'stop', 'restart', 'sync', 'archive', 'restore', 'remove', 'databases'].includes(request.command)) void runRequest();
+        if (READ_ONLY_COMMANDS.has(request.command) || previewPrune || ['start', 'adopt', 'stop', 'restart', 'sync', 'archive', 'restore', 'remove', 'dependencies'].includes(request.command)) void runRequest();
         else void manager.withMutation(runRequest);
       }
     });

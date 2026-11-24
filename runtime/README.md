@@ -262,7 +262,7 @@ Measured on the first project's daemon, before the import into ticketkit: warm c
 
 `dependencies` in `ticketkit.json` declares the services that every ticket shares, such as a database. Status reports a bounded TCP check of each dependency port. `doctor` also runs the checks of each dependency container. Those checks are read-only. A ticket stop or restart never stops a dependency.
 
-`ticketkit db start` and `ticketkit db stop --yes` run `install.container_command start` or `stop` on the declared containers. The dashboard command menu has the same two actions. Stop asks for confirmation because every ticket uses the dependencies. The command waits up to 30 seconds for each container port to open or close, and `settled: false` reports that they did not. While a dependency is unreachable, ticket services report `dependency-unavailable`. Reconciliation starts their desired services again after every dependency is reachable.
+`ticketkit deps start` and `ticketkit deps stop --yes` run `install.container_command start` or `stop` on the declared containers. The dashboard command menu has the same two actions. Stop asks for confirmation because every ticket uses the dependencies. The command waits up to 30 seconds for each container port to open or close, and `settled: false` reports that they did not. While a dependency is unreachable, ticket services report `dependency-unavailable`. Reconciliation starts their desired services again after every dependency is reachable.
 
 The application check after a start is narrow: it proves that the fresh service can serve its `ready` request. It does not prove feature behavior, every route, or every query.
 

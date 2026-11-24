@@ -28,8 +28,8 @@ const mutations = [
   "deploy",
   "undeploy",
   "close-workspace",
-  "databases-start",
-  "databases-stop",
+  "dependencies-start",
+  "dependencies-stop",
 ]
 const types = {
   ".html": "text/html",
@@ -56,11 +56,11 @@ export async function startFixture({
   const deployments = new Map(
     tickets.map((ticket) => [ticket.id, fixtureDeployments(ticket)])
   )
-  let databasesUp = true
-  const databases = () => ({
-    ok: databasesUp,
-    postgres: { reachable: databasesUp },
-    mongo: { reachable: databasesUp },
+  let dependenciesUp = true
+  const dependencies = () => ({
+    ok: dependenciesUp,
+    postgres: { label: "Postgres", reachable: dependenciesUp },
+    mongo: { label: "MongoDB", reachable: dependenciesUp },
   })
   const requests = [],
     records = [],
@@ -146,7 +146,7 @@ export async function startFixture({
               observedAt: fixtureTime,
               ageMs: 2000,
             },
-            databases: databases(),
+            dependencies: dependencies(),
             tickets: tickets
               .filter(
                 (ticket) =>
@@ -317,12 +317,12 @@ export async function startFixture({
             "confirmation-required",
             "Review the exact external process groups before adopting them"
           )
-        if (action === "databases-start" || action === "databases-stop") {
-          databasesUp = action === "databases-start"
+        if (action === "dependencies-start" || action === "dependencies-stop") {
+          dependenciesUp = action === "dependencies-start"
           return json(response, 200, {
             action,
             settled: true,
-            databases: databases(),
+            dependencies: dependencies(),
           })
         }
         if (action === "prune")

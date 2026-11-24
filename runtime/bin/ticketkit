@@ -84,7 +84,7 @@ Usage:
   ${COMMAND_NAME} doctor TICKET [--json]
   ${COMMAND_NAME} close TICKET [--abandon-unmerged] [--yes] [--json]
   ${COMMAND_NAME} cleanup [TICKET] [--yes] [--json]
-  ${COMMAND_NAME} db start|stop [--yes] [--json]
+  ${COMMAND_NAME} deps start|stop [--yes] [--json]
   ${COMMAND_NAME} install [--no-load]
   ${COMMAND_NAME} install-service [--no-load]
 
@@ -249,14 +249,14 @@ function compactTicket(ticket, { includePaths = false, includeLogs = false, incl
   return compact;
 }
 
-// The entries of a databases field: one object per declared dependency, next to ok and check.
-function databaseEntries(databases) {
-  return Object.entries(databases || {}).filter(([, entry]) => entry && typeof entry === 'object');
+// The entries of a dependencies field: one object per declared dependency, next to ok and check.
+function dependencyEntries(dependencies) {
+  return Object.entries(dependencies || {}).filter(([, entry]) => entry && typeof entry === 'object');
 }
 
-function compactDatabases(databases) {
-  if (!databases) return null;
-  return { ok: databases.ok, ...Object.fromEntries(databaseEntries(databases).map(([name, entry]) => [name, { reachable: entry.reachable }])) };
+function compactDependencies(dependencies) {
+  if (!dependencies) return null;
+  return { ok: dependencies.ok, ...Object.fromEntries(dependencyEntries(dependencies).map(([name, entry]) => [name, { reachable: entry.reachable }])) };
 }
 
 function compactCheck(check) {
@@ -341,7 +341,7 @@ function compactResponse(command, value) {
       schemaVersion: value.schemaVersion || '1',
       ...(value.generatedAt ? { generatedAt: value.generatedAt } : {}),
       ...(value.observation ? { observation: value.observation } : {}),
-      databases: compactDatabases(value.databases),
+      dependencies: compactDependencies(value.dependencies),
       tickets: (value.tickets || []).map((ticket) => compactTicket(ticket, { includeHistory: false })),
     };
   }
@@ -368,7 +368,7 @@ function compactResponse(command, value) {
     };
   }
   if (command === 'doctor') return compactDoctor(value);
-  if (command === 'db') return { schemaVersion: value.schemaVersion || '1', command: value.command, settled: value.settled, databases: compactDatabases(value.databases) };
+  if (command === 'deps') return { schemaVersion: value.schemaVersion || '1', command: value.command, settled: value.settled, dependencies: compactDependencies(value.dependencies) };
   if (command === 'sync') return compactSync(value);
   if (command === 'prune') return {
     schemaVersion: value.schemaVersion || '1',
@@ -381,7 +381,7 @@ function compactResponse(command, value) {
   if (value.id && value.roles) {
     return {
       ...compactTicket(value),
-      ...(value.databases ? { databases: compactDatabases(value.databases) } : {}),
+      ...(value.dependencies ? { dependencies: compactDependencies(value.dependencies) } : {}),
     };
   }
   return value;
@@ -401,7 +401,7 @@ function compactErrorDetails(details) {
   }));
   if (compact.item?.role && compact.item?.pid) compact.item = compactUnmanaged(compact.item, { includeCwd: true });
   if (compact.probe) compact.probe = compactProbe(compact.probe);
-  if (compact.dependencies) compact.dependencies = compactDatabases(compact.dependencies);
+  if (compact.dependencies) compact.dependencies = compactDependencies(compact.dependencies);
   if (compact.sync) compact.sync = compactSync(compact.sync);
   return compact;
 }
@@ -630,10 +630,10 @@ function printHuman(command, value) {
     process.stdout.write(`Restore with \`${COMMAND_NAME} restore TICKET\`; remove the runtime record with \`${COMMAND_NAME} remove TICKET --yes\`.\n`);
     return;
   }
-  if (command === 'db') {
+  if (command === 'deps') {
     const word = (reachable) => (reachable ? 'reachable' : 'not reachable');
-    process.stdout.write(`Databases ${value.command === 'start' ? 'started' : 'stopped'}${value.settled ? '' : ' (still settling)'}.\n`);
-    process.stdout.write(`  ${databaseEntries(value.databases).map(([, entry]) => `${entry.name}: ${word(entry.reachable)}`).join('; ')}\n`);
+    process.stdout.write(`Dependencies ${value.command === 'start' ? 'started' : 'stopped'}${value.settled ? '' : ' (still settling)'}.\n`);
+    process.stdout.write(`  ${dependencyEntries(value.dependencies).map(([, entry]) => `${entry.name}: ${word(entry.reachable)}`).join('; ')}\n`);
     return;
   }
   if (['archive', 'restore', 'remove'].includes(command)) {
@@ -671,8 +671,8 @@ function printHuman(command, value) {
     });
     for (const row of rows) table.push(row);
     process.stdout.write(`${table.toString()}\n`);
-    const db = value.databases;
-    if (db) process.stdout.write(`\nShared databases: ${db.ok ? colors.green('● reachable') : colors.red('✕ unavailable')} (${databaseEntries(db).map(([, entry]) => `${entry.name} :${entry.port}`).join(', ')})\n`);
+    const db = value.dependencies;
+    if (db) process.stdout.write(`\nShared dependencies: ${db.ok ? colors.green('● reachable') : colors.red('✕ unavailable')} (${dependencyEntries(db).map(([, entry]) => `${entry.name} :${entry.port}`).join(', ')})\n`);
     if (value.runtimeLog) process.stdout.write(`Runtime events: ${value.runtimeLog}\n`);
     if (value.observation?.state === 'indeterminate') process.stdout.write(`${colors.yellow('!')} Process/listener inspection is temporarily unavailable; existing managed state was preserved.\n`);
     if (value.tickets.some((ticket) => ticket.unmanaged?.length)) process.stdout.write(`${colors.yellow('!')} Unmanaged services are observed, never adopted automatically; review with \`${COMMAND_NAME} show TICKET\` and use \`${COMMAND_NAME} adopt TICKET\` only with explicit authorization.\n`);
@@ -767,14 +767,14 @@ async function confirmPrune(preview) {
   }
 }
 
-async function confirmDatabaseStop() {
+async function confirmDependencyStop() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} db stop --yes`);
+    throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} deps stop --yes`);
   }
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = await prompt.question('Stop the shared dependencies? Every ticket service loses them until you start them again. [y/N] ');
-    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('db-stop-cancelled', 'Dependency stop cancelled');
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('deps-stop-cancelled', 'Dependency stop cancelled');
   } finally {
     prompt.close();
   }
@@ -1151,16 +1151,16 @@ async function main(argv = process.argv.slice(2)) {
       value = await daemonRequest({ ...parsed.daemon, command, ticket, confirmed: true, requestId });
       break;
     }
-    case 'db': {
-      const action = requiredArgument(rest.shift(), 'Database command');
-      if (!['start', 'stop'].includes(action)) throw new RuntimeError('invalid-database-command', 'Use db start or db stop');
+    case 'deps': {
+      const action = requiredArgument(rest.shift(), 'Dependency command');
+      if (!['start', 'stop'].includes(action)) throw new RuntimeError('invalid-dependency-command', 'Use deps start or deps stop');
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
       if (action === 'stop' && !yes) {
-        if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} db stop --yes`);
-        await confirmDatabaseStop();
+        if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the shared dependencies affects every ticket service; re-run ${COMMAND_NAME} deps stop --yes`);
+        await confirmDependencyStop();
       }
-      value = await daemonRequest({ ...parsed.daemon, command: 'databases', action, confirmed: action === 'stop', requestId });
+      value = await daemonRequest({ ...parsed.daemon, command: 'dependencies', action, confirmed: action === 'stop', requestId });
       break;
     }
     case 'archived': {

@@ -162,12 +162,12 @@ function projectObservation(manager, value) {
   };
 }
 
-// ok, and the reachable flag of each declared dependency.
-function projectDatabases(databases) {
-  if (!databases) return null;
+// ok, and the label and reachable flag of each declared dependency.
+function projectDependencies(dependencies) {
+  if (!dependencies) return null;
   return {
-    ok: Boolean(databases.ok),
-    ...Object.fromEntries(Object.entries(databases).flatMap(([name, entry]) => (entry && typeof entry === 'object' ? [[name, { reachable: entry.reachable }]] : []))),
+    ok: Boolean(dependencies.ok),
+    ...Object.fromEntries(Object.entries(dependencies).flatMap(([name, entry]) => (entry && typeof entry === 'object' ? [[name, { label: entry.name || name, reachable: entry.reachable }]] : []))),
   };
 }
 
@@ -201,7 +201,7 @@ function projectTicket(ticket, manager, { includePaths = false } = {}) {
     roles,
     ...(ticket?.archived ? { archived: true, archivedAt: ticket.archivedAt || null, archivedReason: ticket.archivedReason || null } : {}),
     ...(ticket?.unmanaged?.length ? { unmanaged: ticket.unmanaged.map(projectUnmanaged) } : {}),
-    ...(projectDatabases(ticket?.databases) ? { databases: projectDatabases(ticket.databases) } : {}),
+    ...(projectDependencies(ticket?.dependencies) ? { dependencies: projectDependencies(ticket.dependencies) } : {}),
     ...(projectObservation(manager, ticket) ? { observation: projectObservation(manager, ticket) } : {}),
     ...(ticket?.updatedAt ? { updatedAt: ticket.updatedAt } : {}),
     ...(includePaths ? {
@@ -217,7 +217,7 @@ function projectStatus(value, manager) {
     schemaVersion: '1',
     generatedAt: value.generatedAt || nowIso(),
     ...(projectObservation(manager, value) ? { observation: projectObservation(manager, value) } : {}),
-    ...(projectDatabases(value.databases) ? { databases: projectDatabases(value.databases) } : {}),
+    ...(projectDependencies(value.dependencies) ? { dependencies: projectDependencies(value.dependencies) } : {}),
     tickets: (value.tickets || []).map((ticket) => projectTicket(ticket, manager)),
   };
 }
@@ -551,9 +551,9 @@ async function performAction(manager, body, deploy) {
     return { action, ticket: value };
   }
 
-  if (action === 'databases-start' || action === 'databases-stop') {
-    const value = await manager.databases(action === 'databases-start' ? 'start' : 'stop', { confirmed: body.confirmed === true, requestId });
-    return { action, settled: value.settled, databases: projectDatabases(value.databases) };
+  if (action === 'dependencies-start' || action === 'dependencies-stop') {
+    const value = await manager.runDependencies(action === 'dependencies-start' ? 'start' : 'stop', { confirmed: body.confirmed === true, requestId });
+    return { action, settled: value.settled, dependencies: projectDependencies(value.dependencies) };
   }
 
   if (action === 'close-workspace') {
@@ -721,8 +721,8 @@ export async function startUiServer({
           json(response, 200, { schemaVersion: '1', action: result.action, job: result.job });
         } else if (result.prune) {
           json(response, 200, { schemaVersion: '1', action: result.action, prune: projectPrune(result.prune) });
-        } else if (result.databases) {
-          json(response, 200, { schemaVersion: '1', action: result.action, settled: result.settled, databases: result.databases });
+        } else if (result.dependencies) {
+          json(response, 200, { schemaVersion: '1', action: result.action, settled: result.settled, dependencies: result.dependencies });
         } else if (result.close) {
           await logger?.info('ui.close.completed', { ticket: result.close.ticket, archivePath: result.close.archivePath });
           json(response, 200, { schemaVersion: '1', action: result.action, close: result.close });

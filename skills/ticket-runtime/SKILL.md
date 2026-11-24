@@ -5,7 +5,7 @@ description: "Use the {{cli}} CLI to discover and manage local ticket services, 
 
 # {{cli}} runtime CLI
 
-Use this skill when a ticket's local services need to be started, inspected, stopped, restarted, or diagnosed. The CLI manages ticket-owned local services and its own runtime records; it does not change application code, Git worktree registration, shared databases, or agent permissions.
+Use this skill when a ticket's local services need to be started, inspected, stopped, restarted, or diagnosed. The CLI manages ticket-owned local services and its own runtime records; it does not change application code, Git worktree registration, shared dependencies, or agent permissions.
 
 ## Discover and inspect
 
@@ -85,7 +85,7 @@ Remote deploys are outward-facing. Run `deploy` or `undeploy` only when the user
 - If status reports an `unmanaged` listener, do not kill it merely to free a port. An already-ready managed role may show an intentional secondary listener from the same worktree; `start` leaves it untouched and keeps the managed URL authoritative. If the user authorizes replacing the external service, use `{{cli}} adopt TICKET --yes --json` once; the command performs the exact process-group review internally and returns the complete handoff result. Do not pass `--yes` without current authorization for that exact handoff. If the command returns `next:poll`, let the manager continue its retry and check status once later; do not replay adoption. A `conflict` with owner PIDs but no `unmanaged` entry means the listener may be outside the declared worktree; let the daemon keep polling or use `{{cli}} start TICKET --json` after the port is free.
 - Operate on the exact ticket needed. Never stop or restart a shared dependency, another ticket, or a source-checkout service.
 - `{{cli}} cleanup [TICKET] --json` is read-only. It lists each workspace as `ready`, `no-work` or `blocked`, with the reasons. Add `--yes` only when the user approves closing every `ready` workspace.
-- `{{cli}} db start|stop` starts or stops the shared dependency containers for every ticket. Run it only when the user asks.
+- `{{cli}} deps start|stop` starts or stops the shared dependency containers for every ticket. Run it only when the user asks.
 - `{{cli}} sync TICKET --yes --json` updates the ticket's declared branches from `{{remote}}/{{base_ref}}`. Run it only when the user asks; `runtime/README.md` describes its guards.
 - If a mutating command times out, inspect `{{cli}} show TICKET --json` before repeating it. The request may have completed, and start/adopt/stop/restart/archive/remove must not be replayed blindly.
 - If a role is `orphaned` with `next: inspect`, a fresh `start` or `restart` verifies the exact group first and clears the marker automatically when the group is gone. It still refuses to start when any group member remains or inspection is unavailable. A wrapper that has already exited but has no verifiable surviving member is handled as a scheduled retry without signalling unknown processes; a genuine stop timeout or signal failure remains protected for inspection until the next verification.

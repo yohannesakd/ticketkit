@@ -52,7 +52,10 @@ export type Observation =
   | { state: "observed"; observedAt: string; ageMs: number }
   | { state: "indeterminate"; reason?: string }
 // One entry per configured dependency, keyed by its name.
-export type Databases = { ok: boolean } & Record<string, boolean | { reachable: boolean }>
+export type Dependencies = { ok: boolean } & Record<
+  string,
+  boolean | { label?: string; reachable: boolean }
+>
 export type ThreadFacts =
   | { state: "unavailable"; reason: string }
   | { state: "not-found" }
@@ -190,7 +193,7 @@ export type Ticket = {
   archived?: boolean
   archivedAt?: string | null
   archivedReason?: string | null
-  databases?: Databases
+  dependencies?: Dependencies
   observation?: Observation
   updatedAt?: string
   root?: string | null
@@ -201,7 +204,7 @@ export type Status = {
   schemaVersion: "1"
   generatedAt: string
   observation?: Observation
-  databases?: Databases
+  dependencies?: Dependencies
   tickets: Ticket[]
 }
 export type Show = { schemaVersion: "1"; generatedAt: string; ticket: Ticket }

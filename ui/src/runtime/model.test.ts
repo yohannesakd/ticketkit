@@ -20,6 +20,7 @@ import {
   roleUrl,
   stateRank,
   ticketActions,
+  unreachable,
   visibleTickets,
 } from "./model"
 const ticket = (
@@ -380,7 +381,18 @@ it.each<[Branch["status"], string]>([
 })
 it("names the sync action after the ticket base branch", () => {
   const sync = (ticket: Ticket) =>
-    ticketActions(ticket, undefined, {}).find((action) => action.id === "sync")?.label
+    ticketActions(ticket, undefined, {}).find((action) => action.id === "sync")
+      ?.label
   expect(sync({ ...ticket(), baseRef: "develop" })).toBe("Sync develop")
   expect(sync(ticket())).toBe("Sync base branch")
+})
+it("names the unreachable dependencies by their configured labels", () => {
+  expect(
+    unreachable({
+      ok: false,
+      store: { label: "Postgres", reachable: false },
+      cache: { reachable: false },
+      queue: { label: "Queue", reachable: true },
+    })
+  ).toEqual(["Postgres", "cache"])
 })

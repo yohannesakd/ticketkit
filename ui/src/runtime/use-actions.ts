@@ -56,25 +56,25 @@ export function useRuntimeActions(
         ),
     }))
   }
-  function startDatabases() {
-    void submit("Starting databases…", () =>
+  function startDependencies() {
+    void submit("Starting dependencies…", () =>
       store.mutate(
-        { action: "databases-start", confirmed: true },
-        "Databases started"
+        { action: "dependencies-start", confirmed: true },
+        "Dependencies started"
       )
     )
   }
-  function openStopDatabases() {
+  function openStopDependencies() {
     setModal({
       type: "confirm",
-      title: "Stop the shared databases?",
+      title: "Stop the shared dependencies?",
       body: "Every ticket service loses the shared dependencies until you start them again. The services recover after the start.",
-      label: "Stop databases",
+      label: "Stop dependencies",
       submit: () =>
-        submit("Stopping databases…", () =>
+        submit("Stopping dependencies…", () =>
           store.mutate(
-            { action: "databases-stop", confirmed: true },
-            "Databases stopped"
+            { action: "dependencies-stop", confirmed: true },
+            "Dependencies stopped"
           )
         ),
     })
@@ -208,8 +208,8 @@ export function useRuntimeActions(
     modal,
     closeModal,
     openPrune,
-    startDatabases,
-    openStopDatabases,
+    startDependencies,
+    openStopDependencies,
     invoke,
   }
 }

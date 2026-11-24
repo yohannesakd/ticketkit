@@ -79,7 +79,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
       role: 'frontend', pid: 222, groupId: 222, port: app.port + 1,
       addresses: [`127.0.0.1:${app.port + 1}`], cwd: '/tmp/ticketkit/FIXTURE/frontend', startedAt: now,
     }],
-    databases: { ok: true, postgres: { reachable: true }, mongo: { reachable: true } },
+    dependencies: { ok: true, postgres: { reachable: true }, mongo: { reachable: true } },
     updatedAt: now,
   };
   const calls = { logBytes: null, adopted: null, stopped: null, opened: null, archived: 0, restored: 0, removed: 0, sync: null };
@@ -88,7 +88,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     observation: { at: Date.now() - 2_000 },
     services: workspace.services,
     resolveService: (name) => RuntimeManager.prototype.resolveService.call({ services: workspace.services }, name),
-    async status() { return { generatedAt: now, databases: ticket.databases, tickets: [ticket] }; },
+    async status() { return { generatedAt: now, dependencies: ticket.dependencies, tickets: [ticket] }; },
     async show() { return { generatedAt: now, ticket }; },
     async logs(_ticket, _role, maxBytes) {
       calls.logBytes = maxBytes;
@@ -410,53 +410,53 @@ test('dashboard preloads hashed assets and refuses unknown or traversal paths', 
   assert.equal(health.headers.get('content-security-policy'), policy);
 });
 
-test('dashboard starts and stops the shared databases, and stopping needs confirmation', async (t) => {
+test('dashboard starts and stops the shared dependencies, and stopping needs confirmation', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-db-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const calls = path.join(root, 'container-calls'), up = path.join(root, 'containers-up');
   const containers = path.join(root, 'containers');
   await fs.writeFile(containers, `#!/bin/sh\necho "$@" >> "${calls}"\nif [ "$1" = start ]; then touch "${up}"; else rm -f "${up}"; fi\n`, { mode: 0o755 });
   await fs.writeFile(up, '');
-  // A dependency without a container is outside db start and stop.
+  // A dependency without a container is outside deps start and stop.
   const workspace = writeWorkspace(path.join(root, 'workspace'), {
     install: { container_command: containers },
     dependencies: [
-      { name: 'store', port: 1, container: 'fixture-store' },
+      { name: 'store', label: 'Store', port: 1, container: 'fixture-store' },
       { name: 'cache', port: 2, container: 'fixture-cache' },
       { name: 'queue', port: 3 },
     ],
   });
   const dependencyCheck = async () => {
     const reachable = await fs.access(up).then(() => true, () => false);
-    return { ok: reachable, store: { reachable }, cache: { reachable }, queue: { reachable: true } };
+    return { ok: reachable, store: { name: 'Store', reachable }, cache: { reachable }, queue: { reachable: true } };
   };
   const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace, config: { dependencyCheck } }).init();
   const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
   const action = async (body) => readResponse(await fetch(`${ui.url}/api/action`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
-  const refused = await action({ action: 'databases-stop' });
+  const refused = await action({ action: 'dependencies-stop' });
   assert.equal(refused.value.error.code, 'confirmation-required');
   await assert.rejects(fs.readFile(calls), { code: 'ENOENT' });
-  const stopped = await action({ action: 'databases-stop', confirmed: true });
+  const stopped = await action({ action: 'dependencies-stop', confirmed: true });
   assert.equal(stopped.status, 200);
-  assert.deepEqual(stopped.value.databases, { ok: false, store: { reachable: false }, cache: { reachable: false }, queue: { reachable: true } });
+  assert.deepEqual(stopped.value.dependencies, { ok: false, store: { label: 'Store', reachable: false }, cache: { label: 'cache', reachable: false }, queue: { label: 'queue', reachable: true } });
   assert.equal(stopped.value.settled, true);
-  const started = await action({ action: 'databases-start' });
-  assert.equal(started.value.databases.ok, true);
+  const started = await action({ action: 'dependencies-start' });
+  assert.equal(started.value.dependencies.ok, true);
   assert.equal(started.value.settled, true);
   assert.equal(await fs.readFile(calls, 'utf8'), 'stop fixture-store fixture-cache\nstart fixture-store fixture-cache\n');
 });
 
-test('dashboard status has no databases when the config declares no dependencies', async (t) => {
+test('dashboard status has no dependencies when the config declares no dependencies', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-no-deps-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const workspace = writeWorkspace(path.join(root, 'workspace'));
   const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace }).init();
   const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
   t.after(() => ui.close());
-  // The dashboard hides its database actions when status has no databases.
+  // The dashboard hides its dependency actions when status has no dependencies.
   const status = await readResponse(await fetch(`${ui.url}/api/status`));
   assert.equal(status.status, 200);
   assert.ok(Array.isArray(status.value.tickets));
-  assert.equal('databases' in status.value, false);
+  assert.equal('dependencies' in status.value, false);
 });
