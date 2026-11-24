@@ -25,9 +25,8 @@ import { Toaster } from "@/components/ui/sonner"
 import { StateMark } from "@/components/product/state-mark"
 import { cn } from "@/lib/utils"
 import { RuntimeDialog } from "./dialogs"
-import { ticketActions } from "./model"
+import { serviceLabel, serviceNames, ticketActions } from "./model"
 import { RuntimeStore } from "./store"
-import { ROLES, ROLE_LABELS } from "./types"
 import { RuntimeRow } from "./ticket-list"
 import type { Ticket } from "./types"
 import { ResizableLayout } from "./resizable-layout"
@@ -59,6 +58,13 @@ export default function Dashboard() {
     [store]
   )
   const state = useSyncExternalStore(subscribe, store.getSnapshot)
+  const mode = state.mode
+  const logTicket =
+    mode.type === "logs"
+      ? state.status?.tickets.find((item) => item.id === mode.ticket)
+      : undefined
+  const logLabel = (role: string) =>
+    logTicket ? serviceLabel(logTicket, role) : role
   useLayoutEffect(() => {
     if (focusedAction.current && document.activeElement === document.body) {
       pane.current
@@ -348,7 +354,10 @@ export default function Dashboard() {
                   <h2 className="mr-auto font-mono text-heading font-semibold">
                     {state.mode.ticket}
                   </h2>
-                  {ROLES.map((role) => (
+                  {(logTicket
+                    ? serviceNames(logTicket)
+                    : [state.mode.role]
+                  ).map((role) => (
                     <Button
                       key={role}
                       variant="outline"
@@ -361,7 +370,7 @@ export default function Dashboard() {
                           store.openLogs(state.mode.ticket, role)
                       }}
                     >
-                      {ROLE_LABELS[role]}
+                      {logLabel(role)}
                     </Button>
                   ))}
                   <Button variant="ghost" data-back onClick={back}>
@@ -372,7 +381,7 @@ export default function Dashboard() {
                   key={`${state.mode.ticket}:${state.mode.role}`}
                   followAtBottom
                   showTime={false}
-                  title={`${ROLE_LABELS[state.mode.role]} log`}
+                  title={`${logLabel(state.mode.role)} log`}
                   className="min-h-0 flex-1"
                   lines={(
                     state.log?.content ||

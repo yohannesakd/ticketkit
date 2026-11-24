@@ -1,6 +1,4 @@
 import {
-  ROLES,
-  ROLE_LABELS,
   type Ticket,
   type RoleName,
   type RuntimeRole,
@@ -19,6 +17,22 @@ export const ATTENTION_STATES = [
   "unmanaged",
   "dependency-unavailable",
 ]
+
+// The configured services of a ticket, in start order.
+export function serviceNames(ticket: Ticket) {
+  return Object.keys(ticket.roles || {})
+}
+
+export function serviceLabel(ticket: Ticket, roleName: RoleName) {
+  return ticket.roles?.[roleName]?.label || roleName
+}
+
+// The last service in start order usually faces the user, so the dashboard
+// opens the last serving service and copies the URL of the last service.
+export function openService(ticket: Ticket) {
+  const names = serviceNames(ticket)
+  return names.findLast((name) => isServing(ticket.roles[name])) ?? names[0]
+}
 
 export function roleUrl(ticket: Ticket, roleName: RoleName) {
   return (
@@ -156,15 +170,16 @@ export function mainActionId(ticket: Ticket) {
   if (ticket.archived) return "restore"
   if (ticket.unmanaged?.length) return "adopt"
   const roles = ticket.roles || {}
-  const failing = ROLES.find((roleName) => roleTone(roles[roleName]) === "bad")
+  const names = serviceNames(ticket)
+  const failing = names.find((roleName) => roleTone(roles[roleName]) === "bad")
   if (failing) return `logs-${failing}`
-  const waiting = ROLES.find((roleName) => roleTone(roles[roleName]) === "warn")
+  const waiting = names.find((roleName) => roleTone(roles[roleName]) === "warn")
   if (waiting) return `logs-${waiting}`
-  if (ROLES.every((roleName) => !roles[roleName] || canStart(roles[roleName])))
+  if (names.every((roleName) => !roles[roleName] || canStart(roles[roleName])))
     return "start"
-  const stopped = ROLES.find((roleName) => canStart(roles[roleName]))
+  const stopped = names.find((roleName) => canStart(roles[roleName]))
   if (stopped) return `start-${stopped}`
-  return isServing(roles.frontend) ? "open-frontend" : "open-api"
+  return `open-${openService(ticket)}`
 }
 
 export function roleNames(roles: string[]) {
@@ -279,8 +294,7 @@ export function invalidateApplicationChecks(
     const ticket = byId.get(key.slice(0, separator))
     if (
       !ticket ||
-      check.runtimeKey !==
-        roleRuntimeKey(ticket, key.slice(separator + 1) as RoleName)
+      check.runtimeKey !== roleRuntimeKey(ticket, key.slice(separator + 1))
     )
       checks.delete(key)
   }
@@ -305,6 +319,8 @@ export function ticketActions(
   deploys?: Deployments
 ): RuntimeAction[] {
   const actions: RuntimeAction[] = []
+  const names = serviceNames(ticket)
+  const label = (role: RoleName) => serviceLabel(ticket, role)
   const add = (
     id: string,
     label: string,
@@ -318,17 +334,17 @@ export function ticketActions(
       ...(role ? { role } : {}),
       confirmed: true as const,
     },
-    success: `${({ start: "Start", stop: "Stop", restart: "Restart", archive: "Archive", restore: "Restore", "sync-staging": "Sync staging" } as Record<string, string>)[action]} requested for ${role ? `${ROLE_LABELS[role]} for ${ticket.id}` : ticket.id}`,
+    success: `${({ start: "Start", stop: "Stop", restart: "Restart", archive: "Archive", restore: "Restore", "sync-staging": "Sync staging" } as Record<string, string>)[action]} requested for ${role ? `${label(role)} for ${ticket.id}` : ticket.id}`,
   })
   const logs = (role: RoleName) =>
-    add(`logs-${role}`, `${ROLE_LABELS[role]} log`, "logs", { role })
+    add(`logs-${role}`, `${label(role)} log`, "logs", { role })
   const close = () =>
     add("close", "Close workspace…", "dialog", { danger: true, modal: true })
   const remove = () =>
     add("remove", "Remove record…", "dialog", { danger: true, modal: true })
   if (ticket.archived) {
     add("restore", "Restore ticket", "mutation", lifecycle("restore"))
-    ROLES.forEach(logs)
+    names.forEach(logs)
     close()
     remove()
     return actions
@@ -336,45 +352,46 @@ export function ticketActions(
   const roles = ticket.roles || {}
   if (ticket.unmanaged?.length)
     add("adopt", "Adopt external services…", "dialog", { modal: true })
-  for (const role of ROLES) {
+  for (const role of names) {
     const url = roleUrl(ticket, role)
     if (url && isServing(roles[role]))
-      add(`open-${role}`, `Open ${ROLE_LABELS[role]}`, "url", {
+      add(`open-${role}`, `Open ${label(role)}`, "url", {
         url,
         hint: shortUrl(url),
       })
   }
-  const startable = ROLES.filter((role) => canStart(roles[role]))
-  const active = ROLES.filter((role) => isActive(roles[role]))
+  const startable = names.filter((role) => canStart(roles[role]))
+  const active = names.filter((role) => isActive(roles[role]))
   if (
     startable.length &&
-    startable.length === ROLES.filter((role) => roles[role]).length
+    startable.length === names.filter((role) => roles[role]).length
   )
     add("start", "Start ticket", "mutation", lifecycle("start"))
   else
     for (const role of startable)
       add(
         `start-${role}`,
-        `Start ${ROLE_LABELS[role]}`,
+        `Start ${label(role)}`,
         "mutation",
         lifecycle("start", role)
       )
-  for (const role of ROLES) if (roles[role]) logs(role)
+  for (const role of names) if (roles[role]) logs(role)
   if (active.length > 1)
     add("restart", "Restart ticket", "mutation", lifecycle("restart"))
   for (const role of active)
     add(
       `restart-${role}`,
-      `Restart ${ROLE_LABELS[role]}`,
+      `Restart ${label(role)}`,
       "mutation",
       lifecycle("restart", role)
     )
-  for (const role of ROLES)
+  for (const role of names)
     if (isActive(roles[role]) || roles[role]?.state === "unmanaged")
-      add(`check-${role}`, `Check ${ROLE_LABELS[role]}`, "check", { role })
-  const frontendUrl = roleUrl(ticket, "frontend")
-  if (frontendUrl && isServing(roles.frontend))
-    add("copy-frontend", "Copy frontend URL", "copy", { url: frontendUrl })
+      add(`check-${role}`, `Check ${label(role)}`, "check", { role })
+  const last = names.at(-1)
+  const lastUrl = last && roleUrl(ticket, last)
+  if (last && lastUrl && isServing(roles[last]))
+    add(`copy-${last}`, `Copy ${label(last)} URL`, "copy", { url: lastUrl })
   if (details?.links?.linear)
     add("linear", "Linear issue", "url", { url: details.links.linear })
   if (details?.links?.ticket)
@@ -407,7 +424,7 @@ export function ticketActions(
       danger: true,
     })
   for (const role of active)
-    add(`stop-${role}`, `Stop ${ROLE_LABELS[role]}`, "mutation", {
+    add(`stop-${role}`, `Stop ${label(role)}`, "mutation", {
       ...lifecycle("stop", role),
       danger: true,
     })

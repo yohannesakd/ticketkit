@@ -26,8 +26,6 @@ import { cn } from "@/lib/utils"
 import { factoryWord } from "./factory-model"
 import { tone } from "./ticket-list"
 import {
-  ROLES,
-  ROLE_LABELS,
   type Ticket,
   type AppCheck,
   type Deployments,
@@ -39,6 +37,8 @@ import {
   deployTone,
   roleStateLabel,
   roleTone,
+  serviceLabel,
+  serviceNames,
   timeAgo,
 } from "./model"
 
@@ -72,12 +72,12 @@ export function TicketPane({
   const main = actions.find((action) => !action.disabled)
   const [details, setDetails] = useState(false)
   const detailsId = useId()
-  const processes = ROLES.flatMap((role) => {
+  const processes = serviceNames(ticket).flatMap((role) => {
     const process = ticket.roles[role]?.process
     return process?.pid && !ticket.archived
       ? [
           {
-            label: ROLE_LABELS[role],
+            label: serviceLabel(ticket, role),
             mono: true,
             value: `PID ${process.pid}${process.startedAt ? `, up ${timeAgo(process.startedAt).replace(" ago", "")}` : ""}`,
           },
@@ -89,7 +89,7 @@ export function TicketPane({
     (deployments.error ||
       deployments.job?.running ||
       deployments.job?.error ||
-      ROLES.some((role) => deployments.roles?.[role]))
+      Object.keys(deployments.roles || {}).length > 0)
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-5">
       <header>
@@ -238,7 +238,7 @@ function RoleFacts({
 }) {
   return (
     <section className="grid gap-2" aria-label="Local services">
-      {ROLES.map((role) => {
+      {serviceNames(ticket).map((role) => {
         const value = ticket.roles[role],
           port = ticket.ports?.[role],
           check = checks.get(`${ticket.id}:${role}`),
@@ -255,7 +255,7 @@ function RoleFacts({
           <ServiceLine
             key={role}
             service={{
-              name: ROLE_LABELS[role],
+              name: serviceLabel(ticket, role),
               port: port ?? undefined,
               tone: ticket.archived ? "idle" : tone(roleTone(value)),
               word: ticket.archived

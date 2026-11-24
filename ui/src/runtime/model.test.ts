@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { ROLES, type Branch, type RoleState, type Ticket } from "./types"
+import type { Branch, RoleState, Ticket } from "./types"
 import {
   branchStatusText,
   canStart,
@@ -66,7 +66,7 @@ const cases: [RoleState, string, string, boolean, boolean, string][] = [
     "dependency-unavailable",
   ],
 ]
-describe.each(ROLES)("%s role", (role) => {
+describe.each(["api", "frontend"])("%s role", (role) => {
   it.each(cases)(
     "preserves %s state semantics",
     (state, label, tone, active, start, overall) => {
@@ -171,6 +171,67 @@ it("preserves partial, archived, and external action contracts", () => {
     id: "adopt",
     modal: true,
   })
+})
+it("acts on each configured service by its name and label", () => {
+  const serving = (label?: string) => ({
+    label,
+    state: "ready" as const,
+    desired: "running",
+    listening: "yes" as const,
+  })
+  const three: Ticket = {
+    id: "FIX",
+    ready: false,
+    roles: {
+      db: serving("Database"),
+      worker: { state: "stopped", desired: "stopped", listening: "no" },
+      web: serving("Website"),
+    },
+    urls: { db: "http://localhost:4000", web: "http://localhost:3000" },
+  }
+  expect(mainActionId(three)).toBe("start-worker")
+  const ids = ticketActions(three, undefined, {}).map((action) => [
+    action.id,
+    action.label,
+  ])
+  expect(ids.slice(0, 7)).toEqual([
+    ["start-worker", "Start worker"],
+    ["open-db", "Open Database"],
+    ["open-web", "Open Website"],
+    ["logs-db", "Database log"],
+    ["logs-worker", "worker log"],
+    ["logs-web", "Website log"],
+    ["restart", "Restart ticket"],
+  ])
+  expect(ids).toContainEqual(["copy-web", "Copy Website URL"])
+  three.roles.worker = { state: "ready", desired: "running", listening: "no" }
+  expect(mainActionId(three)).toBe("open-web")
+  three.roles.web = { state: "ready", desired: "running", listening: "no" }
+  expect(mainActionId(three)).toBe("open-db")
+  expect(
+    ticketActions(three, undefined, {}).some(
+      (action) => action.id === "copy-db"
+    )
+  ).toBe(false)
+  const one: Ticket = {
+    id: "ONE",
+    ready: true,
+    roles: { app: serving() },
+    urls: { app: "http://localhost:3000" },
+  }
+  expect(ticketActions(one, undefined, {}).map((action) => action.id)).toEqual([
+    "open-app",
+    "logs-app",
+    "restart-app",
+    "check-app",
+    "copy-app",
+    "deploy",
+    "sync-staging",
+    "archive",
+    "stop-app",
+    "close",
+    "remove",
+  ])
 })
 it("keeps stable attention ordering and searches titles", () => {
   const values = [
@@ -307,7 +368,7 @@ it.each<[Branch["status"], string]>([
 ])("preserves %s branch text", (status, expected) => {
   expect(
     branchStatusText({
-      role: "api",
+      repo: "backend",
       branch: "feature",
       status,
       commits: 1,

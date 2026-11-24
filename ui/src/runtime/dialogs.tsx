@@ -24,7 +24,6 @@ export type Modal =
       type: "adopt"
       ticket: string
       processes: Unmanaged[]
-      frontendPort: number | null
       submit: () => Promise<unknown>
     }
   | {
@@ -126,11 +125,7 @@ function DialogBody({ modal, close }: { modal: Modal; close: () => void }) {
                 <b>{item.role}</b> · PID {item.pid} · PGID{" "}
                 {item.groupId || "Unavailable"} · port{" "}
                 {item.port || "Unavailable"}
-                {item.role === "frontend" &&
-                modal.frontendPort &&
-                Number(item.port) !== modal.frontendPort
-                  ? ` → :${modal.frontendPort}`
-                  : ""}
+                {item.movesTo ? ` → :${item.movesTo}` : ""}
               </p>
               <p className="font-mono break-all text-ink-2">
                 {item.cwd || "CWD unavailable"}
@@ -160,7 +155,7 @@ function DialogBody({ modal, close }: { modal: Modal; close: () => void }) {
         <>
           <FactList
             facts={preview.branches.map((branch) => ({
-              label: branch.role === "api" ? "Backend" : "Frontend",
+              label: branch.repo ?? "Workspace file",
               value: (
                 <>
                   <span className="font-mono">{branch.branch}</span> ·{" "}

@@ -16,11 +16,15 @@ import { PopoverClose } from "@/components/ui/popover"
 import { STATIONS } from "@/lib/model"
 import { cn } from "@/lib/utils"
 import { client, errorText } from "./client"
-import { deployRoles, deployStatusText, roleStateLabel } from "./model"
+import {
+  deployRoles,
+  deployStatusText,
+  roleStateLabel,
+  serviceLabel,
+  serviceNames,
+} from "./model"
 import { PhaseDrawer } from "./phase-drawer"
 import {
-  ROLES,
-  ROLE_LABELS,
   type Deployments,
   type Factory,
   type PhaseGroup,
@@ -276,11 +280,11 @@ function tileDetail(
       return (
         <>
           <FactList
-            facts={ROLES.flatMap((role) =>
+            facts={serviceNames(ticket).flatMap((role) =>
               ticket.roles[role]
                 ? [
                     {
-                      label: ROLE_LABELS[role],
+                      label: serviceLabel(ticket, role),
                       value: `${roleStateLabel(ticket.roles[role])}${ticket.ports?.[role] ? ` · :${ticket.ports[role]}` : ""}`,
                     },
                   ]
@@ -289,12 +293,10 @@ function tileDetail(
           />
           <Actions>
             {[
-              act("open-frontend"),
+              act(`open-${serviceNames(ticket).at(-1)}`),
               act("start"),
-              act("start-api"),
-              act("start-frontend"),
-              act("logs-api"),
-              act("logs-frontend"),
+              ...serviceNames(ticket).map((role) => act(`start-${role}`)),
+              ...serviceNames(ticket).map((role) => act(`logs-${role}`)),
             ]}
           </Actions>
         </>

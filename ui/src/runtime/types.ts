@@ -1,8 +1,7 @@
 import type { StationId, Tone } from "@/lib/model"
 
-export const ROLES = ["api", "frontend"] as const
-export type RoleName = (typeof ROLES)[number]
-export const ROLE_LABELS = { api: "API", frontend: "Frontend" }
+// A service name from the workspace config.
+export type RoleName = string
 export type RoleState =
   | "ready"
   | "starting"
@@ -32,8 +31,10 @@ export type Unmanaged = {
   addresses?: string[]
   cwd?: string
   startedAt?: string
+  movesTo?: number
 }
 export type RuntimeRole = {
+  label?: string
   state: RoleState | null
   desired: string | null
   next?: string | null
@@ -183,9 +184,10 @@ export type Ticket = {
   id: string
   title?: string
   ready: boolean
-  ports?: Partial<Record<RoleName, number | null>>
-  urls?: Partial<Record<RoleName, string | null>>
-  roles: Partial<Record<RoleName, RuntimeRole | null>>
+  ports?: Record<RoleName, number | null>
+  urls?: Record<RoleName, string | null>
+  // Every configured service, in start order.
+  roles: Record<RoleName, RuntimeRole | null>
   unmanaged?: Unmanaged[]
   archived?: boolean
   archivedAt?: string | null
@@ -285,7 +287,8 @@ export type Deployments = {
   error?: string
 }
 export type Branch = {
-  role: RoleName | "workspace"
+  // Null for the workspace state file.
+  repo: string | null
   branch: string
   status:
     "merged" | "no-changes" | "changed-after-merge" | "unmerged" | "unknown"

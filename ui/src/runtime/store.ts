@@ -3,6 +3,7 @@ import {
   deployActive,
   invalidateApplicationChecks,
   roleRuntimeKey,
+  serviceLabel,
   visibleTickets,
 } from "./model"
 import type {
@@ -227,7 +228,7 @@ export class RuntimeStore {
         checks: new Map(this.snapshot.checks).set(`${ticket}:${role}`, result),
       })
       this.notify(
-        `${role === "api" ? "API" : "Frontend"} check: ${result.status ? `HTTP ${result.status}` : result.detail}`,
+        `${current ? serviceLabel(current, role) : role} check: ${result.status ? `HTTP ${result.status}` : result.detail}`,
         !result.ok
       )
     } catch (error) {

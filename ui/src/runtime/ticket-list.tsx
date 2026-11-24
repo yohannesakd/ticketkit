@@ -5,7 +5,7 @@ import { CircleXIcon } from "lucide-react"
 import { TONES } from "@/components/product/state-mark"
 import type { Tone } from "@/lib/model"
 import { cn } from "@/lib/utils"
-import { ATTENTION_STATES, overallTicketState } from "./model"
+import { ATTENTION_STATES, overallTicketState, serviceNames } from "./model"
 import type { Ticket } from "./types"
 export const tone = (value: string): Tone =>
   (({ ok: "ready", bad: "stop", warn: "gate" })[value] as Tone | undefined) ||
@@ -13,7 +13,9 @@ export const tone = (value: string): Tone =>
 
 // One mark for all local services. Stopped services draw nothing.
 function ServiceMark({ ticket, overall }: { ticket: Ticket; overall: string }) {
-  const port = ticket.ports?.frontend || ticket.ports?.api
+  const port = serviceNames(ticket)
+    .map((name) => ticket.ports?.[name])
+    .findLast(Boolean)
   const label =
     overall === "ready"
       ? `Services ready${port ? ` on :${port}` : ""}`

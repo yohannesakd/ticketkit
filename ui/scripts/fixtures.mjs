@@ -26,6 +26,7 @@ export const states = [
 export function fixtureTicket(state, index = 0) {
   const id = `FIX-${state.toUpperCase()}`
   const role = (name, roleState) => ({
+    label: { api: "API", frontend: "Frontend" }[name],
     state: roleState,
     desired: ["stopped", "unavailable"].includes(roleState)
       ? "stopped"
@@ -198,7 +199,7 @@ export function fixtureClose(ticket) {
     archiveDir: `/fixture/archive/${ticket.id}`,
     branches: [
       {
-        role: "api",
+        repo: "backend",
         branch: "ticket/api",
         status: ticket.id.endsWith("UNKNOWN")
           ? "unknown"
@@ -212,7 +213,7 @@ export function fixtureClose(ticket) {
           : {}),
       },
       {
-        role: "frontend",
+        repo: "frontend",
         branch: "ticket/frontend",
         status: ticket.id.endsWith("ABANDON") ? "unmerged" : "no-changes",
         commits: 2,

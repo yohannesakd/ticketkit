@@ -117,10 +117,6 @@ export function useRuntimeActions(
           type: "adopt",
           ticket: shown.id,
           processes,
-          frontendPort:
-            shown.roles.api?.state === "ready"
-              ? Number(shown.ports?.frontend || 3000)
-              : null,
           submit: () =>
             submit(`Adopting the services for ${shown.id}…`, () =>
               store.mutate(
