@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -9,13 +8,12 @@ import { loadWorkspace } from '../src/config.mjs';
 const execFileAsync = promisify(execFile);
 const runtimeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceElectronApp = path.join(runtimeRoot, 'node_modules', 'electron', 'dist', 'Electron.app');
-const installRoot = path.join(os.homedir(), 'Applications');
-const appPath = path.join(installRoot, 'ticketkit.app');
-const appRoot = path.join(appPath, 'Contents', 'Resources', 'app');
-const markerPath = path.join(appRoot, 'desktop', 'runtime-config.json');
 // The app serves the workspace whose config is found from here (--config, TICKETKIT_CONFIG, or the nearest ticketkit.json).
 const configFlag = process.argv.indexOf('--config');
 const workspace = loadWorkspace({ configPath: configFlag >= 0 ? process.argv[configFlag + 1] : null });
+const { appPath, bundleId } = workspace.desktop;
+const appRoot = path.join(appPath, 'Contents', 'Resources', 'app');
+const markerPath = path.join(appRoot, 'desktop', 'runtime-config.json');
 
 const copiedPaths = [
   'bin',
@@ -72,7 +70,7 @@ async function install() {
     await fs.rm(appPath, { recursive: true, force: true });
   }
 
-  await fs.mkdir(installRoot, { recursive: true });
+  await fs.mkdir(path.dirname(appPath), { recursive: true });
   // Electron's framework bundle contains relative symlinks. fs.cp rewrites
   // some of them to absolute source paths; ditto preserves the bundle layout.
   await execFileAsync('/usr/bin/ditto', [sourceElectronApp, appPath], { maxBuffer: 64 * 1024 });
@@ -95,13 +93,15 @@ async function install() {
   await fs.writeFile(markerPath, `${JSON.stringify({
     configFile: workspace.configFile,
     workspaceRoot: workspace.root,
+    stateDir: workspace.stateDir,
+    launchdLabel: workspace.launchdLabel,
     installedFrom: runtimeRoot,
     installedAt: new Date().toISOString(),
   }, null, 2)}\n`);
   const plistPath = path.join(appPath, 'Contents', 'Info.plist');
   await replacePlistValue(plistPath, 'CFBundleDisplayName', 'ticketkit');
   await replacePlistValue(plistPath, 'CFBundleName', 'ticketkit');
-  await replacePlistValue(plistPath, 'CFBundleIdentifier', 'dev.ticketkit.desktop');
+  await replacePlistValue(plistPath, 'CFBundleIdentifier', bundleId);
   const signed = await signBundle();
   return { appPath, configFile: workspace.configFile, signed };
 }

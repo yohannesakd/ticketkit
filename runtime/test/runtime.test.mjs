@@ -24,15 +24,17 @@ const fixture = new URL('../fixtures/fixture-server.mjs', import.meta.url).pathn
 const cli = path.resolve('bin/ticketkit');
 const execFileAsync = promisify(execFile);
 const managers = [];
+
+// Role temp paths must stay short, so the fixture's configured temp root sits in /tmp, not in its own folder.
+function fixtureTempBase(root) {
+  return path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), `tk-${path.basename(root)}`);
+}
 const externalProcesses = [];
 
-function fixtureTempRoot(stateDir) {
-  return runtimeTempRoot(stateDir);
-}
-
 async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true } = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-'));
-  writeWorkspace(path.join(root, 'workspace'));
+  // The runtime reports canonical paths, and the macOS temp folder is a symlink.
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) } });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -156,7 +158,7 @@ afterEach(async () => {
     await stopManager(item.manager);
     survivors.push(...await stopFixtureDaemon(item.stateDir));
     await fs.rm(item.root, { recursive: true, force: true });
-    await fs.rm(fixtureTempRoot(item.stateDir), { recursive: true, force: true });
+    await fs.rm(fixtureTempBase(item.root), { recursive: true, force: true });
   }
   assert.deepEqual(survivors, [], 'fixture daemons must exit during cleanup');
 });
@@ -722,7 +724,7 @@ test('gives each managed role an isolated temp directory and API build diagnosti
   const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const observed = JSON.parse(await fs.readFile(envFile, 'utf8'));
   const tempDir = observed.TMPDIR;
-  const runtimeRoot = runtimeTempRoot(stateDir);
+  const runtimeRoot = runtimeTempRoot(fixtureTempBase(root), stateDir);
   const msbuildDebugPath = path.join(stateDir, 'logs', 'FIXTURE', 'msbuild');
   assert.equal(observed.TMPDIR, tempDir);
   assert.equal(observed.TMP, tempDir);
@@ -1066,6 +1068,20 @@ test('CLI refuses a daemon that serves another workspace config', async () => {
     assert.equal(JSON.parse(error.stdout).error.code, 'daemon-config-mismatch');
     return true;
   });
+});
+
+test('CLI runs the daemon in the state directory that the workspace config names', async () => {
+  const { root, stateDir } = await makeFixture({ createManager: false });
+  writeWorkspace(path.join(root, 'workspace'), { install: { state_dir: stateDir, temp_root: fixtureTempBase(root) } });
+  const { stdout } = await execFileAsync(process.execPath, [cli, 'status', '--config', configOf(root), '--json'], {
+    cwd: path.dirname(cli),
+    env: { ...process.env },
+    timeout: 15_000,
+    maxBuffer: 64 * 1024,
+  });
+  assert.equal(JSON.parse(stdout).tickets[0].id, 'FIXTURE');
+  const daemon = JSON.parse(await fs.readFile(path.join(stateDir, 'daemon.json'), 'utf8'));
+  assert.equal(daemon.configFile, configOf(root));
 });
 
 test('CLI start JSON includes one bounded actionable startup diagnostic', async () => {

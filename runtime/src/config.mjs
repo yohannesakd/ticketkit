@@ -162,11 +162,17 @@ function platformStateBase() {
   return path.join(process.env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ticketkit');
 }
 
-// The runtime's view of one workspace: where tickets live and what they branch from.
+// The runtime's view of one workspace: where tickets live, what they branch from,
+// and where its daemon, service, and dashboard run.
 export function loadWorkspace(options = {}) {
   const { file, config } = loadConfig(options);
   const { root, base_ref: baseRef, remote, archive_dir: archiveDir } = config.workspace;
-  return { configFile: file, root, baseRef, remote, archiveDir };
+  const { state_dir: stateDir, launchd_label: launchdLabel, temp_root: tempRoot, ui_port: uiPort, desktop } = config.install;
+  return {
+    configFile: file, root, baseRef, remote, archiveDir,
+    stateDir, launchdLabel, tempRoot, uiPort,
+    desktop: { bundleId: desktop.bundle_id, appPath: desktop.app_path },
+  };
 }
 
 // Returns the resolved config: shipped defaults, then the workspace file,
@@ -188,6 +194,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   workspace.templates_dir = expandPath(workspace.templates_dir ?? path.join(kitRoot, 'templates'), base);
   install.state_dir = expandPath(install.state_dir ?? path.join(platformStateBase(), workspace.id), base);
   install.launchd_label ??= `dev.ticketkit.${workspace.id}`;
+  // macOS gives each process its own os.tmpdir(), and role temp paths must stay short.
   install.temp_root = expandPath(install.temp_root ?? path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), 'ticketkit-runtime'), base);
   install.desktop.app_path = expandPath(install.desktop.app_path, base);
   config.repos = config.repos.map((repo) => ({

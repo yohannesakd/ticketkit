@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, shell } from 'electron';
 import { daemonRequest } from '../src/client.mjs';
-import { randomId, runtimeRoot, stateDirFromEnv } from '../src/common.mjs';
+import { randomId, runtimeRoot } from '../src/common.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function readDesktopConfig() {
@@ -16,9 +16,8 @@ function readDesktopConfig() {
 
 const desktopConfig = readDesktopConfig();
 const cliPath = path.join(runtimeRoot(), 'bin', 'ticketkit');
-const stateDir = stateDirFromEnv();
 // desktop:install records the workspace config; the bundle has no schema to resolve it again.
-const { configFile, workspaceRoot } = desktopConfig;
+const { configFile, workspaceRoot, stateDir, launchdLabel } = desktopConfig;
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 460;
 
@@ -53,16 +52,17 @@ function isDashboardUrl(value) {
 }
 
 async function getDashboardUrl() {
-  if (!configFile) throw new Error('Run `npm run desktop:install` from a ticketkit workspace to record its config');
+  if (!configFile || !stateDir) throw new Error('Run `npm run desktop:install` from a ticketkit workspace to record its config');
   const ping = await daemonRequest({
     stateDir,
     configFile,
+    launchdLabel,
     cliPath,
     command: 'ping',
     requestId: randomId('desktop'),
   });
   const url = ping?.ui?.url;
-  if (!url) throw new Error('The aceticket runtime did not publish a dashboard URL');
+  if (!url) throw new Error('The ticketkit runtime did not publish a dashboard URL');
   return url;
 }
 

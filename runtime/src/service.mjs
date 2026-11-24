@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWrite, ensureDir, runtimeRoot, readJson, randomId, sleep, RuntimeError, LAUNCHD_LABEL } from './common.mjs';
+import { atomicWrite, ensureDir, runtimeRoot, readJson, randomId, sleep, RuntimeError } from './common.mjs';
 import { execFileBounded, processInspectionAsync } from './process-utils.mjs';
 import { requestSocket } from './client.mjs';
 import { RuntimeLogger } from './logger.mjs';
@@ -21,11 +21,11 @@ function xml(value) {
     .replaceAll("'", '&apos;');
 }
 
-export function plistPath() {
-  return path.join(process.env.HOME || process.env.USERPROFILE || '', 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
+export function plistPath(launchdLabel) {
+  return path.join(process.env.HOME || process.env.USERPROFILE || '', 'Library', 'LaunchAgents', `${launchdLabel}.plist`);
 }
 
-export function plistContents({ cliPath, stateDir, configFile, pathValue = process.env.PATH || '' }) {
+export function plistContents({ cliPath, stateDir, configFile, launchdLabel, pathValue = process.env.PATH || '' }) {
   const stdout = path.join(stateDir, 'logs', 'daemon.stdout.log');
   const stderr = path.join(stateDir, 'logs', 'daemon.stderr.log');
   const args = [process.execPath, cliPath, 'daemon', '--state-dir', stateDir, '--config', configFile];
@@ -33,7 +33,7 @@ export function plistContents({ cliPath, stateDir, configFile, pathValue = proce
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${xml(LAUNCHD_LABEL)}</string>
+  <key>Label</key><string>${xml(launchdLabel)}</string>
   <key>${MARKER}</key><true/>
   <key>ProgramArguments</key>
   <array>${args.map((arg) => `<string>${xml(arg)}</string>`).join('')}</array>
@@ -60,33 +60,33 @@ async function launchctl(args) {
   }
 }
 
-async function performInstallService({ cliPath, stateDir, configFile, load = true } = {}) {
+async function performInstallService({ cliPath, stateDir, configFile, launchdLabel, load = true } = {}) {
   if (process.platform !== 'darwin') return { installed: false, loaded: false, path: null, detail: 'macOS launchd is only available on macOS' };
-  const file = plistPath();
+  const file = plistPath(launchdLabel);
   await ensureDir(path.dirname(file));
   await ensureDir(path.join(stateDir, 'logs'));
   let existing = null;
   try { existing = await fs.readFile(file, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (existing && (!existing.includes(`<key>Label</key><string>${LAUNCHD_LABEL}</string>`) || !existing.includes(`<key>${MARKER}</key>`))) {
+  if (existing && (!existing.includes(`<key>Label</key><string>${xml(launchdLabel)}</string>`) || !existing.includes(`<key>${MARKER}</key>`))) {
     throw new Error(`Refusing to replace unrelated launchd plist ${file}`);
   }
   const uid = String(process.getuid?.() || '');
-  const loadedBefore = await launchctl(['print', `gui/${uid}/${LAUNCHD_LABEL}`]);
+  const loadedBefore = await launchctl(['print', `gui/${uid}/${launchdLabel}`]);
   if (loadedBefore.ok && !existing) throw new RuntimeError('service-ownership-uncertain', 'An existing launchd job has no managed plist; refusing to replace it');
   if (loadedBefore.ok && existing && !existing.includes(`<string>${xml(stateDir)}</string>`)) {
-    throw new Error(`Refusing to replace the loaded Acelab runtime with another state directory: ${file}`);
+    throw new Error(`Refusing to replace the loaded runtime with another state directory: ${file}`);
   }
-  const plist = plistContents({ cliPath, stateDir, configFile, pathValue: process.env.PATH || '' });
+  const plist = plistContents({ cliPath, stateDir, configFile, launchdLabel, pathValue: process.env.PATH || '' });
   if (loadedBefore.ok && !load && existing !== plist) throw new RuntimeError('service-loaded', 'Refusing to rewrite a loaded service without applying its configuration');
   // Reinstalling the same launchd configuration must still reload the daemon:
   // the CLI path points at mutable source, so an unchanged plist can otherwise
   // keep an older manager process alive after a code update. `--no-load` keeps
   // the existing job untouched because it explicitly asks not to apply it.
   if (loadedBefore.ok && existing === plist && !load) {
-    return {installed:true, loaded:true, path:file, label:LAUNCHD_LABEL, reused:true};
+    return {installed:true, loaded:true, path:file, label:launchdLabel, reused:true};
   }
   if (loadedBefore.ok) {
-    const result = await launchctl(['bootout', `gui/${uid}/${LAUNCHD_LABEL}`]);
+    const result = await launchctl(['bootout', `gui/${uid}/${launchdLabel}`]);
     if (!result.ok) throw new RuntimeError('service-stop-failed', result.error, { operation: 'bootout', stdout: result.stdout, stderr: result.stderr });
   }
   await atomicWrite(file, plist, 0o600);
@@ -152,7 +152,7 @@ async function performInstallService({ cliPath, stateDir, configFile, load = tru
       if (!responding) throw new RuntimeError('service-not-ready', 'launchd loaded the job but the daemon did not respond; inspect its logs', {stateDir});
     }
   }
-  return { installed: true, loaded, path: file, label: LAUNCHD_LABEL, launchctl: launchctlResult };
+  return { installed: true, loaded, path: file, label: launchdLabel, launchctl: launchctlResult };
 }
 
 function serviceResultDetails(result) {
@@ -160,7 +160,7 @@ function serviceResultDetails(result) {
     installed: result?.installed ?? false,
     loaded: result?.loaded ?? false,
     path: result?.path || null,
-    label: result?.label || LAUNCHD_LABEL,
+    label: result?.label || null,
     reused: result?.reused || false,
     detail: result?.detail || null,
     launchctl: result?.launchctl ? {
@@ -172,19 +172,17 @@ function serviceResultDetails(result) {
   };
 }
 
-export { LAUNCHD_LABEL };
-
 export async function installService(options = {}) {
-  const { cliPath, stateDir, configFile, load = true, requestId: suppliedRequestId = null } = options;
+  const { cliPath, stateDir, configFile, launchdLabel, load = true, requestId: suppliedRequestId = null } = options;
   const logger = stateDir ? new RuntimeLogger(stateDir, { component: 'service' }) : null;
   const requestId = suppliedRequestId || randomId('service');
-  await logger?.info('service.install.requested', { requestId, cliPath, stateDir, configFile, load });
+  await logger?.info('service.install.requested', { requestId, cliPath, stateDir, configFile, launchdLabel, load });
   try {
     const result = await performInstallService(options);
     await logger?.info('service.install.succeeded', { requestId, ...serviceResultDetails(result) });
     return result;
   } catch (error) {
-    await logger?.error('service.install.failed', error, { requestId, cliPath, stateDir, configFile, load });
+    await logger?.error('service.install.failed', error, { requestId, cliPath, stateDir, configFile, launchdLabel, load });
     throw error;
   }
 }

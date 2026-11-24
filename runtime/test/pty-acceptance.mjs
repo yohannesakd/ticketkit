@@ -19,13 +19,18 @@ const fixture = path.join(runtimeRoot, 'fixtures', 'fixture-server.mjs');
 const demos = [];
 const externalChildren = [];
 
-function tempRootFor(stateDir) {
-  return runtimeTempRoot(stateDir);
+// Role temp paths must stay short, so the demo's configured temp root sits in /tmp, not in its own folder.
+function tempBaseFor(root) {
+  return path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), `tk-${path.basename(root)}`);
+}
+
+function tempRootFor(demo) {
+  return runtimeTempRoot(tempBaseFor(demo.root), demo.stateDir);
 }
 
 async function createDemo(id, { extraEnv = {}, includeFrontend = true } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aceticket-pty-'));
-  const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'));
+  const { configFile, root: workspaceRoot } = writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: tempBaseFor(root) } });
   const worktree = path.join(workspaceRoot, id);
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -199,7 +204,7 @@ async function dispose(demo) {
   try { runCli(demo, ['stop', demo.id, '--json'], { timeout: 20_000 }); } catch {}
   await stopDaemon(demo);
   await fs.rm(demo.root, { recursive: true, force: true });
-  await fs.rm(tempRootFor(demo.stateDir), { recursive: true, force: true });
+  await fs.rm(tempBaseFor(demo.root), { recursive: true, force: true });
 }
 
 async function scenarioReadyAndLifecycle() {
@@ -237,7 +242,7 @@ async function scenarioReadyAndLifecycle() {
   assert.equal(rebuilt.ready, true);
   assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'build');
   assert.equal(runCli(demo, ['stop', demo.id, '--json']).status, 0);
-  await assert.rejects(fs.stat(tempRootFor(demo.stateDir)), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(tempRootFor(demo)), { code: 'ENOENT' });
   await dispose(demo);
   console.log('[PASS] start, redirect readiness, human output, restart, stop, artifact cleanup');
 }

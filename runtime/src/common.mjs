@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -23,36 +22,20 @@ export const DEFAULT_LATE_PORT_RELEASE_STABLE_MS = 4_000;
 export const MAX_LOG_BYTES = 5 * 1024 * 1024;
 export const LOG_KEEP_BYTES = 2 * 1024 * 1024;
 
-export const LAUNCHD_LABEL = 'dev.ticketkit.runtime';
-
 export function runtimeRoot() {
   return fileURLToPath(new URL('..', import.meta.url));
 }
 
-export function defaultStateDir() {
-  const home = process.env.HOME || os.homedir();
-  if (process.platform === 'darwin') {
-    return path.join(home, 'Library', 'Application Support', 'ticketkit', 'runtime');
-  }
-  return path.join(process.env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ticketkit');
-}
-
-export function stateDirFromEnv() {
-  return path.resolve(process.env.ACELAB_RUNTIME_STATE_DIR || defaultStateDir());
-}
-
 // Runtime-owned temporary files need a stable, private root that both the
 // daemon and its acceptance harness can derive from the same state directory.
-// macOS exposes a per-process os.tmpdir(), so using it directly makes cleanup
-// and diagnostics point at a different tree on every invocation.
-export function runtimeTempRoot(stateDir) {
+// The config's temp root is shared, so each state directory gets its own child.
+export function runtimeTempRoot(tempRoot, stateDir) {
   const stateKey = crypto.createHash('sha256').update(path.resolve(String(stateDir))).digest('hex').slice(0, 8);
-  const base = process.platform === 'darwin' ? '/tmp' : os.tmpdir();
-  return path.join(base, 'ticketkit-runtime', stateKey);
+  return path.join(tempRoot, stateKey);
 }
 
-export function roleTempDir(stateDir, ticketId, role) {
-  return path.join(runtimeTempRoot(stateDir), safeName(ticketId), role);
+export function roleTempDir(tempRoot, stateDir, ticketId, role) {
+  return path.join(runtimeTempRoot(tempRoot, stateDir), safeName(ticketId), role);
 }
 
 export function nowIso() {

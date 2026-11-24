@@ -10,7 +10,7 @@ import {
   ensureDir,
   runtimeRoot,
   randomId,
-  sleep, LAUNCHD_LABEL } from './common.mjs';
+  sleep } from './common.mjs';
 import { execFileBounded, processInspectionAsync } from './process-utils.mjs';
 import { RuntimeLogger } from './logger.mjs';
 const execFileAsync = execFileBounded;
@@ -73,8 +73,8 @@ async function liveDaemonMetadata(stateDir, configFile, cliPath) {
   };
 }
 
-async function kickstartLaunchdService(stateDir, logger) {
-  const target = `gui/${process.getuid()}/${LAUNCHD_LABEL}`;
+async function kickstartLaunchdService(stateDir, launchdLabel, logger) {
+  const target = `gui/${process.getuid()}/${launchdLabel}`;
   try {
     await logger?.warn('client.daemon.launchd-kickstart.requested', { stateDir, target });
     await execFileAsync('/bin/launchctl', ['kickstart', '-k', target], { timeout: 5000, maxBuffer: 32 * 1024 });
@@ -162,7 +162,7 @@ function assertSameConfig(daemon, configFile) {
   throw new RuntimeError('daemon-config-mismatch', `This state directory belongs to the daemon for ${daemon.configFile || 'another workspace'}; stop it or pass --state-dir`, { configFile, actual: daemon.configFile || null });
 }
 
-export async function ensureDaemon({ stateDir, configFile, cliPath, logger = null, quiet = false }) {
+export async function ensureDaemon({ stateDir, configFile, launchdLabel, cliPath, logger = null, quiet = false }) {
   await ensureDir(stateDir);
   const existing = await ping(stateDir);
   assertSameConfig(existing, configFile);
@@ -181,7 +181,7 @@ export async function ensureDaemon({ stateDir, configFile, cliPath, logger = nul
   if (process.platform === 'darwin') {
     let launchdOwnsState = false;
     try {
-      const {stdout} = await execFileAsync('/bin/launchctl', ['print', `gui/${process.getuid()}/${LAUNCHD_LABEL}`], {timeout:2000});
+      const {stdout} = await execFileAsync('/bin/launchctl', ['print', `gui/${process.getuid()}/${launchdLabel}`], {timeout:2000});
       launchdOwnsState = stdout.includes(stateDir);
     } catch {}
     if (launchdOwnsState) {
@@ -191,7 +191,7 @@ export async function ensureDaemon({ stateDir, configFile, cliPath, logger = nul
         await logger?.info('client.daemon.launchd-ready', { stateDir, configFile, pid: ready.pid, identity: ready.identity });
         return ready;
       }
-      const recovery = await kickstartLaunchdService(stateDir, logger);
+      const recovery = await kickstartLaunchdService(stateDir, launchdLabel, logger);
       if (recovery.ok) {
         const recovered = await waitForDaemon(stateDir, 15000);
         if (recovered) {
@@ -244,7 +244,7 @@ export async function ensureDaemon({ stateDir, configFile, cliPath, logger = nul
   }
 }
 
-export async function daemonRequest({ stateDir, configFile, cliPath, ...request }) {
+export async function daemonRequest({ stateDir, configFile, launchdLabel, cliPath, ...request }) {
   const logger = new RuntimeLogger(stateDir, { component: 'client' });
   const requestId = request.requestId || randomId('request');
   const payload = { ...request, requestId };
@@ -265,7 +265,7 @@ export async function daemonRequest({ stateDir, configFile, cliPath, ...request 
   let connectedDaemon = null;
   if (!readOnly) await logger.info('client.request.started', fields);
   try {
-    const daemon = await ensureDaemon({ stateDir, configFile, cliPath, logger, quiet: readOnly });
+    const daemon = await ensureDaemon({ stateDir, configFile, launchdLabel, cliPath, logger, quiet: readOnly });
     connectedDaemon = daemon;
     const configuredAttemptDeadline = request.timeoutMs
       || Math.max(
@@ -293,7 +293,7 @@ export async function daemonRequest({ stateDir, configFile, cliPath, ...request 
     }
     await logger.warn('client.request.retrying', { ...fields, durationMs: Date.now() - startedAt, reason: error.code });
     try {
-      await ensureDaemon({ stateDir, configFile, cliPath, logger, quiet: true });
+      await ensureDaemon({ stateDir, configFile, launchdLabel, cliPath, logger, quiet: true });
       const result = (await requestSocket(daemonSocket(stateDir), payload)).result;
       await logger.info('client.request.retry-succeeded', { ...fields, durationMs: Date.now() - startedAt });
       return result;

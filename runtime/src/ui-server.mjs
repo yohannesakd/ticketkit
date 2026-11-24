@@ -18,7 +18,6 @@ import {
   planDeployment,
 } from './remote-deploy.mjs';
 
-const DEFAULT_UI_PORT = 49_331;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_LOG_BYTES = 16 * 1024;
 const APPLICATION_CHECK_TIMEOUT_MS = 5_000;
@@ -594,7 +593,7 @@ export async function startUiServer({
   getManagerReady = () => manager,
   getManagerStatus = () => 'ready',
   openPath = openLocalPath,
-  preferredPort = Number(process.env.ACELAB_RUNTIME_UI_PORT || DEFAULT_UI_PORT),
+  preferredPort = workspace.uiPort,
 } = {}) {
   if (!manager) throw new Error('UI server requires the runtime manager');
   const deploy = { workspace, store: new DeploymentStore(stateDir), jobs: new DeployJobs({ stateDir, configFile: workspace.configFile }) };
@@ -750,21 +749,17 @@ export async function startUiServer({
     }
   });
 
-  const configuredPort = Number(preferredPort);
-  const port = Number.isInteger(configuredPort) && configuredPort >= 0 && configuredPort <= 65_535
-    ? configuredPort
-    : DEFAULT_UI_PORT;
   let fallback = false;
   try {
-    await listen(server, port);
+    await listen(server, preferredPort);
   } catch (error) {
-    if (error?.code !== 'EADDRINUSE' || port === 0) throw error;
+    if (error?.code !== 'EADDRINUSE' || preferredPort === 0) throw error;
     fallback = true;
     await listen(server, 0);
   }
   actualPort = server.address().port;
   const url = `http://127.0.0.1:${actualPort}`;
-  if (fallback) await logger?.warn('ui.server.port-fallback', { stateDir, workspaceRoot: workspace.root, preferredPort: port, port: actualPort });
+  if (fallback) await logger?.warn('ui.server.port-fallback', { stateDir, workspaceRoot: workspace.root, preferredPort, port: actualPort });
   await logger?.info('ui.server.started', { stateDir, workspaceRoot: workspace.root, port: actualPort, url });
   return {
     server,

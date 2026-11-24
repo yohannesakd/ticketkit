@@ -12,7 +12,6 @@ import {
   normalizeError,
   readTail,
   randomId,
-  stateDirFromEnv,
 } from '../src/common.mjs';
 import { daemonRequest } from '../src/client.mjs';
 import { loadConfig, loadWorkspace, resolveManifest } from '../src/config.mjs';
@@ -148,15 +147,16 @@ function parseOptions(argv) {
   if (bytesValue !== null && (!/^\d+$/.test(bytesValue) || Number(bytesValue) < 1 || Number(bytesValue) > MAX_LOG_BYTES)) {
     throw new RuntimeError('invalid-bytes', `--bytes must be an integer from 1 to ${MAX_LOG_BYTES}`);
   }
-  const stateDir = takeFlag(args, '--state-dir') || stateDirFromEnv();
+  const stateDir = takeFlag(args, '--state-dir');
   const configPath = takeFlag(args, '--config');
-  return { args, json, verbose, logBytes: bytesValue === null ? null : Number(bytesValue), stateDir: path.resolve(stateDir), configPath };
+  return { args, json, verbose, logBytes: bytesValue === null ? null : Number(bytesValue), stateDir: stateDir && path.resolve(stateDir), configPath };
 }
 
+// A failure before the workspace resolves is logged only when --state-dir names the log's folder.
 function stateDirForLogging(argv) {
   const index = argv.indexOf('--state-dir');
   const candidate = index >= 0 ? argv[index + 1] : null;
-  return candidate && !candidate.startsWith('--') ? path.resolve(candidate) : stateDirFromEnv();
+  return candidate && !candidate.startsWith('--') ? path.resolve(candidate) : null;
 }
 
 function printJson(value, { pretty = false } = {}) {
@@ -687,11 +687,11 @@ function printHuman(command, value) {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
 
-async function confirmAdoption({ stateDir, configFile, ticket, json, requestId }) {
+async function confirmAdoption({ daemon, ticket, json, requestId }) {
   if (json || !process.stdin.isTTY || !process.stdout.isTTY) {
     throw new RuntimeError('confirmation-required', `Adoption requires an interactive confirmation or --yes; use ${COMMAND_NAME} adopt ${ticket} --yes for an explicitly authorized non-interactive handoff`);
   }
-  const preview = await daemonRequest({ stateDir, configFile, cliPath, command: 'show', ticket, requestId });
+  const preview = await daemonRequest({ ...daemon, command: 'show', ticket, requestId });
   const unmanaged = preview.ticket?.unmanaged || [];
   if (!unmanaged.length) throw new RuntimeError('no-unmanaged-services', `Ticket ${ticket} has no externally started services to adopt`);
   process.stdout.write(`External services for ${preview.ticket.id}:\n`);
@@ -772,7 +772,7 @@ async function confirmStagingSync(ticket) {
   }
 }
 
-async function followLogs({ stateDir, configFile, ticket = null, role = null, runtime = false, json, maxBytes, requestId = null }) {
+async function followLogs({ daemon, ticket = null, role = null, runtime = false, json, maxBytes, requestId = null }) {
   let offset = 0;
   let running = true;
   const stop = () => { running = false; };
@@ -784,8 +784,8 @@ async function followLogs({ stateDir, configFile, ticket = null, role = null, ru
   try {
     while (running) {
       const value = runtime
-        ? { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(stateDir), ...completeLogTail(await readTail(runtimeLogPath(stateDir), maxBytes), maxBytes) }
-        : await daemonRequest({ stateDir, configFile, cliPath, command: 'logs', ticket, role, runtime, maxBytes, requestId });
+        ? { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(daemon.stateDir), ...completeLogTail(await readTail(runtimeLogPath(daemon.stateDir), maxBytes), maxBytes) }
+        : await daemonRequest({ ...daemon, command: 'logs', ticket, role, runtime, maxBytes, requestId });
       if (value.bytes < offset) offset = 0;
       const content = Buffer.from(value.content, 'utf8');
       const fresh = content.subarray(Math.max(0, offset - Math.max(0, value.bytes - content.length))).toString('utf8');
@@ -913,6 +913,15 @@ async function main(argv = process.argv.slice(2)) {
   if (argv[0] === 'config' || argv[0] === 'manifest') return runConfigCommand(argv);
   const parsed = parseOptions(argv);
   const [command, ...rest] = parsed.args;
+  if (!command || command === 'help' || command === '--help' || command === '-h') {
+    assertNoRemaining(command || 'help', rest);
+    process.stdout.write(usage());
+    return;
+  }
+  // Every command below acts on one workspace, so resolve its config once here.
+  parsed.workspace = loadWorkspace({ configPath: parsed.configPath });
+  parsed.stateDir ??= parsed.workspace.stateDir;
+  parsed.daemon = { stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, launchdLabel: parsed.workspace.launchdLabel, cliPath };
   const logger = new RuntimeLogger(parsed.stateDir, { component: 'cli' });
   const requestId = randomId('cli');
   const startedAt = Date.now();
@@ -921,21 +930,14 @@ async function main(argv = process.argv.slice(2)) {
   if (!readOnly) {
     await logger.info('cli.command.started', {
       requestId,
-      command: command || 'help',
+      command,
       args: redactArgs(argv),
       stateDir: parsed.stateDir,
-      config: parsed.configPath,
+      configFile: parsed.workspace.configFile,
     });
   }
   const run = async () => {
-    if (!command || command === 'help' || command === '--help' || command === '-h') {
-      assertNoRemaining(command || 'help', rest);
-      process.stdout.write(usage());
-      return;
-    }
     if (parsed.logBytes !== null && command !== 'logs') throw new RuntimeError('invalid-option', '--bytes is only supported for logs');
-    // Every command below acts on one workspace, so resolve its config once here.
-    parsed.workspace = loadWorkspace({ configPath: parsed.configPath });
     if (command === 'daemon') {
       assertNoRemaining(command, rest);
       await runDaemon({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile });
@@ -963,7 +965,7 @@ async function main(argv = process.argv.slice(2)) {
         };
         await ensureLink(executable, [canonicalTarget]);
       }
-      const service = await installService({ cliPath, stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, load: !noLoad, requestId });
+      const service = await installService({ ...parsed.daemon, load: !noLoad, requestId });
       if (executable) service.executable = executable;
       if (!noLoad && !service.loaded) process.exitCode = 1;
       parsed.json ? printJson(parsed.verbose ? service : compactService(service), { pretty: parsed.verbose }) : process.stdout.write(`${service.installed ? 'Wrote' : 'Skipped'} launchd service${service.path ? `: ${service.path}` : ''}${service.loaded ? ' and loaded it' : ''}.\n`);
@@ -980,7 +982,7 @@ async function main(argv = process.argv.slice(2)) {
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       for (const port of [frontendPort, apiPort]) if (port !== null && (!Number.isInteger(Number(port)) || Number(port)<1 || Number(port)>65535)) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
-      value = await lifecycleRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
+      value = await lifecycleRequest({ ...parsed.daemon, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
       break;
     }
     case 'adopt': {
@@ -991,11 +993,9 @@ async function main(argv = process.argv.slice(2)) {
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       const expectedProcesses = yes
         ? undefined
-        : await confirmAdoption({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, ticket, json: parsed.json, requestId });
+        : await confirmAdoption({ daemon: parsed.daemon, ticket, json: parsed.json, requestId });
       value = await lifecycleRequest({
-        stateDir: parsed.stateDir,
-        configFile: parsed.workspace.configFile,
-        cliPath,
+        ...parsed.daemon,
         command,
         ticket,
         confirmed: true,
@@ -1008,18 +1008,18 @@ async function main(argv = process.argv.slice(2)) {
     case 'status': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, requestId });
       break;
     }
     case 'show': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, requestId });
       break;
     }
     case 'ui': {
       assertNoRemaining(command, rest);
-      const ping = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command: 'ping', requestId });
+      const ping = await daemonRequest({ ...parsed.daemon, command: 'ping', requestId });
       value = {
         schemaVersion: '1',
         url: ping.ui?.url || null,
@@ -1038,8 +1038,8 @@ async function main(argv = process.argv.slice(2)) {
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       value = command === 'restart'
-        ? await lifecycleRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, rebuild, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket })
-        : await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, timeoutMs: null, requestId });
+        ? await lifecycleRequest({ ...parsed.daemon, command, ticket, role, rebuild, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket })
+        : await daemonRequest({ ...parsed.daemon, command, ticket, role, timeoutMs: null, requestId });
       break;
     }
     case 'sync-staging': {
@@ -1052,14 +1052,14 @@ async function main(argv = process.argv.slice(2)) {
         }
         await confirmStagingSync(ticket);
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: true, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, confirmed: true, requestId });
       break;
     }
     case 'prune': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
-      const request = { stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: false, requestId };
+      const request = { ...parsed.daemon, command, ticket, confirmed: false, requestId };
       const preview = await daemonRequest(request);
       if (!yes) {
         if (parsed.json) {
@@ -1082,7 +1082,7 @@ async function main(argv = process.argv.slice(2)) {
         }
         await confirmRecordAction(command, ticket);
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, confirmed: true, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, confirmed: true, requestId });
       break;
     }
     case 'db': {
@@ -1094,19 +1094,19 @@ async function main(argv = process.argv.slice(2)) {
         if (parsed.json) throw new RuntimeError('confirmation-required', `Stopping the databases affects every ticket API; re-run ${COMMAND_NAME} db stop --yes`);
         await confirmDatabaseStop();
       }
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command: 'databases', action, confirmed: action === 'stop', requestId });
+      value = await daemonRequest({ ...parsed.daemon, command: 'databases', action, confirmed: action === 'stop', requestId });
       break;
     }
     case 'archived': {
       const ticket = rest[0] && !rest[0].startsWith('-') ? rest.shift() : null;
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, requestId });
       break;
     }
     case 'restore': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, requestId });
       break;
     }
       case 'logs': {
@@ -1115,21 +1115,21 @@ async function main(argv = process.argv.slice(2)) {
         const maxBytes = parsed.logBytes ?? (parsed.verbose ? VERBOSE_LOG_BYTES : DEFAULT_LOG_BYTES);
         if (target === 'runtime') {
           assertNoRemaining(command, rest);
-          if (follow) return followLogs({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, runtime: true, json: parsed.json, maxBytes, requestId });
+          if (follow) return followLogs({ daemon: parsed.daemon, runtime: true, json: parsed.json, maxBytes, requestId });
           value = { schemaVersion: '1', scope: 'runtime', path: runtimeLogPath(parsed.stateDir), ...completeLogTail(await readTail(runtimeLogPath(parsed.stateDir), maxBytes), maxBytes) };
           break;
         }
         const ticket = target;
         const role = canonicalRole(rest[0] && !rest[0].startsWith('-') ? rest.shift() : 'api');
         assertNoRemaining(command, rest);
-        if (follow) return followLogs({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, ticket, role, json: parsed.json, maxBytes, requestId });
-        value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, role, maxBytes, requestId });
+        if (follow) return followLogs({ daemon: parsed.daemon, ticket, role, json: parsed.json, maxBytes, requestId });
+        value = await daemonRequest({ ...parsed.daemon, command, ticket, role, maxBytes, requestId });
         break;
       }
     case 'doctor': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       assertNoRemaining(command, rest);
-      value = await daemonRequest({ stateDir: parsed.stateDir, configFile: parsed.workspace.configFile, cliPath, command, ticket, requestId });
+      value = await daemonRequest({ ...parsed.daemon, command, ticket, requestId });
       break;
     }
     case 'deploy': {
@@ -1205,10 +1205,10 @@ async function main(argv = process.argv.slice(2)) {
   };
   try {
     const result = await run();
-    if (!readOnly) await logger.info('cli.command.succeeded', { requestId, command: command || 'help', durationMs: Date.now() - startedAt, exitCode: process.exitCode || 0 });
+    if (!readOnly) await logger.info('cli.command.succeeded', { requestId, command, durationMs: Date.now() - startedAt, exitCode: process.exitCode || 0 });
     return result;
   } catch (error) {
-    await logger.error('cli.command.failed', error, { requestId, command: command || 'help', durationMs: Date.now() - startedAt });
+    await logger.error('cli.command.failed', error, { requestId, command, durationMs: Date.now() - startedAt });
     throw error;
   }
 }
@@ -1217,8 +1217,9 @@ try {
   await main();
 } catch (error) {
   const normalized = normalizeError(error);
-  if (!activeInvocation) {
-    const logger = new RuntimeLogger(stateDirForLogging(process.argv.slice(2)), { component: 'cli' });
+  const parseFailureStateDir = activeInvocation ? null : stateDirForLogging(process.argv.slice(2));
+  if (parseFailureStateDir) {
+    const logger = new RuntimeLogger(parseFailureStateDir, { component: 'cli' });
     await logger.error('cli.command.failed', normalized, { command: process.argv[2] || 'help', args: redactArgs(process.argv.slice(2)), parseFailure: true });
   }
   const json = process.argv.includes('--json');

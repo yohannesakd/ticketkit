@@ -430,7 +430,7 @@ export class RuntimeManager {
   }
 
   async cleanupRoleArtifacts(record, role, { eventFile = null } = {}) {
-    const runtimeRoleDir = roleTempDir(this.stateDir, record.id, role);
+    const runtimeRoleDir = roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role);
     const paths = [
       eventFile,
       runtimeRoleDir,
@@ -782,7 +782,7 @@ export class RuntimeManager {
     const runtimeId = `ticketkit-runtime:${safeName(record.id)}:${role}:${randomId()}`;
     const ticketLog = logPath(this.stateDir, record, role);
     const eventFile = path.join(this.stateDir, 'events', `${safeName(record.id)}-${role}-${randomId()}.json`);
-    const tempDir = roleTempDir(this.stateDir, record.id, role);
+    const tempDir = roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role);
     const msbuildDebugPath = path.join(path.dirname(ticketLog), 'msbuild');
     const spawnDetails = {
       ticket: record.id,
@@ -2983,7 +2983,7 @@ export class RuntimeManager {
       if (process.platform === 'darwin') {
         for (const role of ['api', 'frontend']) {
           if (!(role === 'api' ? record.backendRoot : record.frontendRoot)) continue;
-          const tempDir = roleTempDir(this.stateDir, record.id, role);
+          const tempDir = roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role);
           const bytes = Buffer.byteLength(tempDir, 'utf8');
           temporaryChecks.push({ name: `${role} temporary path`, role, ok: bytes + 40 < 104, path: tempDir, detail: `${bytes} bytes before framework socket suffix` });
         }
