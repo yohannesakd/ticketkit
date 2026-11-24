@@ -74,16 +74,16 @@ async function gitText(cwd, args, operation, timeoutMs) {
   return (await runGit(cwd, args, operation, timeoutMs)).stdout.trim();
 }
 
-function roleResult(repository) {
+function repoResult(repository) {
   return {
-    role: repository.role,
+    repo: repository.repo,
     branch: repository.branch,
     root: repository.root,
     status: 'pending',
   };
 }
 
-function roleFailure(result, error, fallbackCode = 'sync-staging-failed') {
+function repoFailure(result, error, fallbackCode = 'sync-staging-failed') {
   if (error instanceof GitCommandError) {
     result.error = publicCommandError(error.cause, error.operation);
   } else if (error instanceof RuntimeError) {
@@ -110,14 +110,14 @@ function ensureRepositoryConfig(config) {
       { expected, actual: baseRef },
     );
   }
-  const repositories = (config?.roles || [])
+  const repositories = (config?.repositories || [])
     .filter((repository) => repository?.root)
     .map((repository) => ({
-      role: repository.role,
+      repo: repository.repo,
       root: path.resolve(repository.root),
-      branch: safeGitRef(repository.branch, `${repository.role} branch`),
+      branch: safeGitRef(repository.branch, `${repository.repo} branch`),
     }));
-  if (!repositories.length) throw new RuntimeError('no-sync-repositories', 'The ticket has no declared frontend or backend Git worktrees to sync');
+  if (!repositories.length) throw new RuntimeError('no-sync-repositories', 'The ticket has no Git worktrees to sync');
   return { remote, baseRef, repositories };
 }
 
@@ -126,19 +126,19 @@ async function verifyRepository(repository, remote, timeoutMs) {
   try {
     await fs.access(root);
   } catch (error) {
-    throw new RuntimeError('missing-worktree', `${repository.role} worktree is missing: ${root}`, { path: root });
+    throw new RuntimeError('missing-worktree', `${repository.repo} worktree is missing: ${root}`, { path: root });
   }
 
   const topLevel = path.resolve(await gitText(root, ['rev-parse', '--show-toplevel'], 'verify repository', timeoutMs));
   const [realRoot, realTopLevel] = await Promise.all([fs.realpath(root), fs.realpath(topLevel)]);
   if (realTopLevel !== realRoot) {
-    throw new RuntimeError('wrong-worktree', `${repository.role} path is not the declared Git worktree`, { expected: realRoot, actual: realTopLevel });
+    throw new RuntimeError('wrong-worktree', `${repository.repo} path is not the declared Git worktree`, { expected: realRoot, actual: realTopLevel });
   }
   const currentBranch = await gitText(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], 'read current branch', timeoutMs);
   if (currentBranch !== repository.branch) {
     throw new RuntimeError(
       'branch-mismatch',
-      `${repository.role} is on ${currentBranch || 'a detached HEAD'}, expected ${repository.branch}`,
+      `${repository.repo} is on ${currentBranch || 'a detached HEAD'}, expected ${repository.branch}`,
       { expected: repository.branch, actual: currentBranch || null },
     );
   }
@@ -146,7 +146,7 @@ async function verifyRepository(repository, remote, timeoutMs) {
   if (dirty) {
     throw new RuntimeError(
       'dirty-worktree',
-      `${repository.role} worktree has uncommitted changes; sync stopped before merge`,
+      `${repository.repo} worktree has uncommitted changes; sync stopped before merge`,
       { files: listLines(dirty) },
     );
   }
@@ -154,24 +154,24 @@ async function verifyRepository(repository, remote, timeoutMs) {
   return { currentBranch, head: await gitText(root, ['rev-parse', '--verify', 'HEAD'], 'read HEAD', timeoutMs) };
 }
 
-function syncSummary({ ticket, remote, baseRef, roles, status }) {
+function syncSummary({ ticket, remote, baseRef, repos, status }) {
   return {
     schemaVersion: '1',
     ticket,
     remote,
     baseRef,
     status,
-    roles: roles.map((role) => ({
-      role: role.role,
-      branch: role.branch,
-      status: role.status,
-      ...(role.root ? { root: role.root } : {}),
-      ...(role.fetchedCommit ? { fetchedCommit: role.fetchedCommit } : {}),
-      ...(role.commit ? { commit: role.commit } : {}),
-      ...(role.files?.length ? { files: role.files.slice(0, MAX_FILES) } : {}),
-      ...(role.conflictFiles?.length ? { conflictFiles: role.conflictFiles.slice(0, MAX_FILES) } : {}),
-      ...(role.error ? { error: role.error } : {}),
-      ...(role.output ? { output: role.output } : {}),
+    repos: repos.map((repo) => ({
+      repo: repo.repo,
+      branch: repo.branch,
+      status: repo.status,
+      ...(repo.root ? { root: repo.root } : {}),
+      ...(repo.fetchedCommit ? { fetchedCommit: repo.fetchedCommit } : {}),
+      ...(repo.commit ? { commit: repo.commit } : {}),
+      ...(repo.files?.length ? { files: repo.files.slice(0, MAX_FILES) } : {}),
+      ...(repo.conflictFiles?.length ? { conflictFiles: repo.conflictFiles.slice(0, MAX_FILES) } : {}),
+      ...(repo.error ? { error: repo.error } : {}),
+      ...(repo.output ? { output: repo.output } : {}),
     })),
   };
 }
@@ -179,63 +179,62 @@ function syncSummary({ ticket, remote, baseRef, roles, status }) {
 export function buildGitSyncConfig(ticket, workspaceBaseRef) {
   const metadata = ticket?.metadata || {};
   const entries = Array.isArray(metadata.repos) ? metadata.repos : [];
-  const entryFor = (name) => entries.find((entry) => entry?.name === name);
   return {
     remote: metadata.remote || 'origin',
     baseRef: ticket?.baseRef || metadata.base_ref || workspaceBaseRef,
     workspaceBaseRef,
-    roles: [
-      { role: 'api', root: ticket?.repoRoots?.backend || null, branch: entryFor('backend')?.branch || null },
-      { role: 'frontend', root: ticket?.repoRoots?.frontend || null, branch: entryFor('frontend')?.branch || null },
-    ],
+    // Every repository worktree of the ticket, in manifest order.
+    repositories: entries
+      .filter((entry) => ticket?.repoRoots?.[entry?.name])
+      .map((entry) => ({ repo: entry.name, root: ticket.repoRoots[entry.name], branch: entry.branch || null })),
   };
 }
 
 export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const normalized = ensureRepositoryConfig(config);
-  const results = normalized.repositories.map(roleResult);
+  const results = normalized.repositories.map(repoResult);
   const remoteRef = `refs/remotes/${normalized.remote}/${normalized.baseRef}`;
   const sync = () => syncSummary({
     ticket,
     remote: normalized.remote,
     baseRef: normalized.baseRef,
-    roles: results,
-    status: results.some((role) => role.status === 'conflict') ? 'conflict' : 'failed',
+    repos: results,
+    status: results.some((result) => result.status === 'conflict') ? 'conflict' : 'failed',
   });
 
   for (const result of results) {
-    const repository = normalized.repositories.find((item) => item.role === result.role);
+    const repository = normalized.repositories.find((item) => item.repo === result.repo);
     try {
       result.verification = await verifyRepository(repository, normalized.remote, timeoutMs);
       result.status = 'verified';
     } catch (error) {
-      roleFailure(result, error);
+      repoFailure(result, error);
       for (const skipped of results.filter((item) => item.status === 'pending')) {
         skipped.status = 'skipped';
-        skipped.error = { code: 'sync-preflight-failed', message: `Skipped because ${result.role} preflight failed` };
+        skipped.error = { code: 'sync-preflight-failed', message: `Skipped because ${result.repo} preflight failed` };
       }
-      throw new RuntimeError('sync-staging-failed', `Staging sync stopped during ${result.role} preflight`, { sync: sync() });
+      throw new RuntimeError('sync-staging-failed', `Staging sync stopped during ${result.repo} preflight`, { sync: sync() });
     }
   }
 
   for (const result of results) {
-    const repository = normalized.repositories.find((item) => item.role === result.role);
+    const repository = normalized.repositories.find((item) => item.repo === result.repo);
     try {
       await runGit(repository.root, ['fetch', '--no-tags', normalized.remote, `${normalized.baseRef}:${remoteRef}`], 'fetch staging', timeoutMs);
       result.fetchedCommit = await gitText(repository.root, ['rev-parse', '--verify', `${remoteRef}^{commit}`], 'read fetched staging commit', timeoutMs);
       result.status = 'fetched';
     } catch (error) {
-      roleFailure(result, error);
+      repoFailure(result, error);
       for (const skipped of results.filter((item) => item.status === 'verified')) {
         skipped.status = 'skipped';
-        skipped.error = { code: 'sync-fetch-failed', message: `Skipped because ${result.role} fetch failed` };
+        skipped.error = { code: 'sync-fetch-failed', message: `Skipped because ${result.repo} fetch failed` };
       }
-      throw new RuntimeError('sync-staging-failed', `Staging fetch failed for ${result.role}`, { sync: sync() });
+      throw new RuntimeError('sync-staging-failed', `Staging fetch failed for ${result.repo}`, { sync: sync() });
     }
   }
 
   for (const result of results) {
-    const repository = normalized.repositories.find((item) => item.role === result.role);
+    const repository = normalized.repositories.find((item) => item.repo === result.repo);
     try {
       await verifyRepository(repository, normalized.remote, timeoutMs);
       const before = await gitText(repository.root, ['rev-parse', '--verify', 'HEAD'], 'read pre-merge HEAD', timeoutMs);
@@ -248,28 +247,28 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
           result.conflictFiles = conflictFiles;
           result.error = {
             code: 'merge-conflict',
-            message: `${result.role} has merge conflicts; resolve them in the worktree before retrying`,
+            message: `${result.repo} has merge conflicts; resolve them in the worktree before retrying`,
           };
           result.output = trimText(error.cause?.stderr || error.cause?.stdout);
           for (const skipped of results.filter((item) => item.status === 'fetched')) {
             skipped.status = 'skipped';
-            skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.role} has merge conflicts` };
+            skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.repo} has merge conflicts` };
           }
-          throw new RuntimeError('sync-staging-conflict', `Staging merge stopped on ${result.role} conflicts`, { sync: sync() });
+          throw new RuntimeError('sync-staging-conflict', `Staging merge stopped on ${result.repo} conflicts`, { sync: sync() });
         }
-        roleFailure(result, error);
+        repoFailure(result, error);
         for (const skipped of results.filter((item) => item.status === 'fetched')) {
           skipped.status = 'skipped';
-          skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.role} merge failed` };
+          skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.repo} merge failed` };
         }
-        throw new RuntimeError('sync-staging-failed', `Staging merge failed for ${result.role}`, { sync: sync() });
+        throw new RuntimeError('sync-staging-failed', `Staging merge failed for ${result.repo}`, { sync: sync() });
       }
       result.commit = await gitText(repository.root, ['rev-parse', '--verify', 'HEAD'], 'read post-merge HEAD', timeoutMs);
       result.status = result.commit === before ? 'up-to-date' : 'merged';
     } catch (error) {
       if (error instanceof RuntimeError && ['sync-staging-conflict', 'sync-staging-failed'].includes(error.code)) throw error;
-      roleFailure(result, error);
-      throw new RuntimeError('sync-staging-failed', `Staging merge preflight failed for ${result.role}`, { sync: sync() });
+      repoFailure(result, error);
+      throw new RuntimeError('sync-staging-failed', `Staging merge preflight failed for ${result.repo}`, { sync: sync() });
     }
   }
 
@@ -278,7 +277,7 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
     ticket,
     remote: normalized.remote,
     baseRef: normalized.baseRef,
-    roles: results,
+    repos: results,
     status,
   });
 }

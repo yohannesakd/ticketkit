@@ -310,8 +310,8 @@ export type Sync = {
   remote: string
   baseRef: string
   status: string
-  roles: {
-    role: RoleName
+  repos: {
+    repo: string
     branch: string
     status: string
     commit?: string

@@ -412,10 +412,10 @@ export async function startFixture({
               remote: "origin",
               baseRef: "staging",
               status: "merged",
-              roles: roles.map((role) => ({
-                role,
-                branch: `ticket/${role}`,
-                status: role === "api" ? "merged" : "up-to-date",
+              repos: ["backend", "frontend"].map((repo) => ({
+                repo,
+                branch: `ticket/${repo}`,
+                status: repo === "backend" ? "merged" : "up-to-date",
                 commit: "fixture-commit",
               })),
             },

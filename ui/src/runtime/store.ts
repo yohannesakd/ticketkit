@@ -241,13 +241,13 @@ export class RuntimeStore {
       if (body.action === "sync-staging") {
         const sync = result.sync
         const changed =
-          sync?.roles
-            .filter((role) => role.status === "merged")
-            .map((role) => `${role.role} (${role.branch})`) || []
+          sync?.repos
+            .filter((item) => item.status === "merged")
+            .map((item) => `${item.repo} (${item.branch})`) || []
         const unchanged =
-          sync?.roles
-            .filter((role) => role.status === "up-to-date")
-            .map((role) => `${role.role} (${role.branch})`) || []
+          sync?.repos
+            .filter((item) => item.status === "up-to-date")
+            .map((item) => `${item.repo} (${item.branch})`) || []
         this.notify(
           sync?.status === "up-to-date"
             ? `${sync.ticket}: staging is already up to date`
@@ -266,15 +266,15 @@ export class RuntimeStore {
         error instanceof RequestError
           ? error.payload?.error.details?.sync
           : null
-      const conflicts = (sync?.roles || [])
+      const conflicts = (sync?.repos || [])
         .filter(
-          (role) =>
-            (role.status === "conflict" && role.conflictFiles?.length) ||
-            role.files?.length
+          (item) =>
+            (item.status === "conflict" && item.conflictFiles?.length) ||
+            item.files?.length
         )
         .map(
-          (role) =>
-            `${role.role}: ${(role.conflictFiles || role.files || []).slice(0, 4).join(", ")}`
+          (item) =>
+            `${item.repo}: ${(item.conflictFiles || item.files || []).slice(0, 4).join(", ")}`
         )
       this.notify(
         `${errorText(error)}${conflicts.length ? ` (${conflicts.join(" · ")})` : ""}`,

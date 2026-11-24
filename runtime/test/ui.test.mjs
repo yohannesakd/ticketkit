@@ -98,9 +98,9 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
       calls.sync = options;
       return {
         ticket: 'FIXTURE', remote: 'origin', baseRef: 'staging', status: 'merged',
-        roles: [
-          { role: 'api', branch: 'ticket/api', status: 'merged', commit: 'api-commit' },
-          { role: 'frontend', branch: 'ticket/frontend', status: 'up-to-date', commit: 'frontend-commit' },
+        repos: [
+          { repo: 'backend', branch: 'ticket/backend', status: 'merged', commit: 'backend-commit' },
+          { repo: 'frontend', branch: 'ticket/frontend', status: 'up-to-date', commit: 'frontend-commit' },
         ],
       };
     },

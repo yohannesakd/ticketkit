@@ -305,20 +305,20 @@ function compactSyncStaging(value, { includePaths = false } = {}) {
     remote: sync.remote || null,
     baseRef: sync.baseRef || null,
     status: sync.status || null,
-    roles: (sync.roles || []).map((role) => ({
-      role: role.role,
-      branch: role.branch,
-      status: role.status,
-      ...(includePaths && role.root ? { root: role.root } : {}),
-      ...(role.fetchedCommit ? { fetchedCommit: role.fetchedCommit } : {}),
-      ...(role.commit ? { commit: role.commit } : {}),
-      ...(role.files?.length ? { files: role.files.slice(0, 50) } : {}),
-      ...(role.conflictFiles?.length ? { conflictFiles: role.conflictFiles.slice(0, 50) } : {}),
-      ...(role.error ? {
+    repos: (sync.repos || []).map((item) => ({
+      repo: item.repo,
+      branch: item.branch,
+      status: item.status,
+      ...(includePaths && item.root ? { root: item.root } : {}),
+      ...(item.fetchedCommit ? { fetchedCommit: item.fetchedCommit } : {}),
+      ...(item.commit ? { commit: item.commit } : {}),
+      ...(item.files?.length ? { files: item.files.slice(0, 50) } : {}),
+      ...(item.conflictFiles?.length ? { conflictFiles: item.conflictFiles.slice(0, 50) } : {}),
+      ...(item.error ? {
         error: {
-          code: role.error.code,
-          message: role.error.message,
-          ...(role.error.output ? { output: String(role.error.output).slice(0, 2_000) } : {}),
+          code: item.error.code,
+          message: item.error.message,
+          ...(item.error.output ? { output: String(item.error.output).slice(0, 2_000) } : {}),
         },
       } : {}),
     })),
@@ -637,9 +637,9 @@ function printHuman(command, value) {
   }
   if (command === 'sync-staging') {
     const sync = value.sync || value;
-    const roles = sync.roles || [];
-    const merged = roles.filter((role) => role.status === 'merged').map((role) => role.role);
-    const current = roles.filter((role) => role.status === 'up-to-date').map((role) => role.role);
+    const repos = sync.repos || [];
+    const merged = repos.filter((item) => item.status === 'merged').map((item) => item.repo);
+    const current = repos.filter((item) => item.status === 'up-to-date').map((item) => item.repo);
     process.stdout.write(`${sync.ticket}: ${sync.remote}/${sync.baseRef} ${sync.status === 'up-to-date' ? colors.dim('already up to date') : colors.green('merged cleanly')}\n`);
     if (merged.length) process.stdout.write(`  merged: ${merged.join(', ')}\n`);
     if (current.length) process.stdout.write(`  unchanged: ${current.join(', ')}\n`);

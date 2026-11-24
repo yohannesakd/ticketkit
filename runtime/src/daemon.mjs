@@ -2273,7 +2273,7 @@ export class RuntimeManager {
         remote: sync.remote,
         baseRef: sync.baseRef,
         status: sync.status,
-        roles: sync.roles.map((role) => ({ role: role.role, branch: role.branch, status: role.status })),
+        repos: sync.repos.map((item) => ({ repo: item.repo, branch: item.branch, status: item.status })),
       });
       return sync;
     }));

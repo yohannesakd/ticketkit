@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { syncTicketRepositories } from '../src/git-sync.mjs';
+import { buildGitSyncConfig, syncTicketRepositories } from '../src/git-sync.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,9 +52,9 @@ async function createGitFixture() {
       remote: 'origin',
       baseRef: 'staging',
       workspaceBaseRef: 'staging',
-      roles: [
-        { role: 'api', root: api, branch: 'ticket/api' },
-        { role: 'frontend', root: frontend, branch: 'ticket/frontend' },
+      repositories: [
+        { repo: 'backend', root: api, branch: 'ticket/api' },
+        { repo: 'frontend', root: frontend, branch: 'ticket/frontend' },
       ],
     },
   };
@@ -73,13 +73,13 @@ test('syncs remote staging into declared branches and becomes up to date on repe
     await commitStaging(fixture, 'staging-change');
     const first = await syncTicketRepositories({ ticket: 'FIXTURE', config: fixture.config });
     assert.equal(first.status, 'merged');
-    assert.deepEqual(first.roles.map((role) => role.status), ['merged', 'merged']);
+    assert.deepEqual(first.repos.map((item) => item.status), ['merged', 'merged']);
     assert.equal((await git(fixture.api, ['show', 'HEAD:state.txt'])).stdout, 'staging-change\n');
     assert.equal((await git(fixture.frontend, ['show', 'HEAD:state.txt'])).stdout, 'staging-change\n');
 
     const second = await syncTicketRepositories({ ticket: 'FIXTURE', config: fixture.config });
     assert.equal(second.status, 'up-to-date');
-    assert.deepEqual(second.roles.map((role) => role.status), ['up-to-date', 'up-to-date']);
+    assert.deepEqual(second.repos.map((item) => item.status), ['up-to-date', 'up-to-date']);
   } finally {
     await fs.rm(fixture.root, { recursive: true, force: true });
   }
@@ -94,11 +94,11 @@ test('stops on a merge conflict and leaves the worktree for explicit resolution'
     await commitStaging(fixture, 'staging-change');
 
     await assert.rejects(
-      syncTicketRepositories({ ticket: 'FIXTURE', config: { ...fixture.config, roles: [fixture.config.roles[0]] } }),
+      syncTicketRepositories({ ticket: 'FIXTURE', config: { ...fixture.config, repositories: [fixture.config.repositories[0]] } }),
       (error) => {
         assert.equal(error.code, 'sync-staging-conflict');
-        assert.equal(error.details.sync.roles[0].status, 'conflict');
-        assert.deepEqual(error.details.sync.roles[0].conflictFiles, ['state.txt']);
+        assert.equal(error.details.sync.repos[0].status, 'conflict');
+        assert.deepEqual(error.details.sync.repos[0].conflictFiles, ['state.txt']);
         return true;
       },
     );
@@ -106,4 +106,15 @@ test('stops on a merge conflict and leaves the worktree for explicit resolution'
   } finally {
     await fs.rm(fixture.root, { recursive: true, force: true });
   }
+});
+
+test('syncs every repository worktree of the ticket, in manifest order', () => {
+  const metadata = { repos: [{ name: 'web', branch: 'dev/web' }, { name: 'api', branch: 'dev/api' }, { name: 'tools', branch: 'dev/tools' }, { name: 'docs' }] };
+  const repoRoots = { web: '/w/web', api: '/w/api', tools: '/w/tools' };
+  const config = buildGitSyncConfig({ metadata, repoRoots }, 'develop');
+  assert.deepEqual(config.repositories, [
+    { repo: 'web', root: '/w/web', branch: 'dev/web' },
+    { repo: 'api', root: '/w/api', branch: 'dev/api' },
+    { repo: 'tools', root: '/w/tools', branch: 'dev/tools' },
+  ]);
 });
