@@ -367,6 +367,10 @@ test('keeps an intentional secondary listener as a warning without demoting the 
   assert.equal(reused.unmanaged[0].port, extraPort);
   assert.equal(reused.roles.frontend.process.pid, started.roles.frontend.process.pid);
   assert.ok(processInfo(external.pid));
+  // Adoption cannot replace a service that already runs under the manager.
+  await assert.rejects(manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 }), { code: 'adoption-ambiguous' });
+  assert.ok(processInfo(external.pid));
+  assert.ok(processMatches(manager.state.tickets.FIXTURE.roles.frontend.process));
   await manager.stopTicket('FIXTURE');
 });
 
@@ -387,6 +391,7 @@ test('adopts verified external API and frontend groups onto their existing ports
   assert.equal(observed.ports.api, null);
   assert.equal(observed.ports.frontend, null);
 
+  manager.state.tickets.FIXTURE.roles.api.launchMode = 'build';
   const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
   assert.equal(adopted.ports.api, apiPort);
   assert.equal(adopted.ports.frontend, frontendPort);

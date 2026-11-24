@@ -659,7 +659,7 @@ export class RuntimeManager {
         root: record.root || null,
         reason: 'worktree-missing',
         archived: Boolean(candidate?.archivedAt),
-        ports: { api: record.ports?.api || null, frontend: record.ports?.frontend || null },
+        ports: { ...record.ports },
       });
     }
     if (removed.length) await this.persist();
@@ -2112,7 +2112,9 @@ export class RuntimeManager {
       const running = new Set();
       for (const role of this.roleOrder) {
         const state = roleState(record, role);
-        if (!byRole.has(role) && state.desired === 'running' && await processMatchesAsync(state.process)) running.add(role);
+        if (state.desired !== 'running' || !await processMatchesAsync(state.process)) continue;
+        if (byRole.has(role)) throw new RuntimeError('adoption-ambiguous', `${role} for ${record.id} already runs under the manager; stop the external ${role} process first`, { ticket: record.id, role, processes: unmanaged.map(publicUnmanaged) });
+        running.add(role);
       }
       for (const role of byRole.keys()) {
         const missing = this.service(role).after.find((name) => !byRole.has(name) && !running.has(name));
@@ -2312,7 +2314,7 @@ export class RuntimeManager {
         candidates.push({
           id: record.id,
           root: record.root || null,
-          ports: { api: record.ports?.api || null, frontend: record.ports?.frontend || null },
+          ports: { ...record.ports },
           reason: 'worktree-missing',
         });
       }
