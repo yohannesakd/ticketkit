@@ -19,7 +19,7 @@ export function createDeployer({ store }) {
     plan: async (ticket, roles, { note = null } = {}) => ({ ticket: ticket.id, targets: roles.map((role) => ({ role })), note, warnings: [] }),
     confirmation: (plan) => plan.targets.map((target) => target.role),
     async run(plan) {
-      const entry = await store.update(plan.ticket, 'web', { status: 'deployed', url: 'https://web.fixture.invalid', note: plan.note });
+      const entry = await store.update(plan.ticket, 'web', { status: 'deployed', url: 'https://web.fixture.invalid', runUrl: 'https://runs.fixture.invalid/1', note: plan.note });
       return { schemaVersion: '1', ticket: plan.ticket, status: 'deployed', roles: { web: entry } };
     },
     async undeploy(ticketId, roles) {

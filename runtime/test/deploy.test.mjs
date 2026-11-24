@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { RuntimeError } from '../src/common.mjs';
 import { DeployJobs, loadDeployer } from '../src/deploy.mjs';
-import { githubRepository } from '../src/github.mjs';
+import { createGh, ghEnvironment, githubRepository } from '../src/github.mjs';
 import { writeWorkspace } from './workspace-fixture.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -37,6 +37,15 @@ test('reads owner/repository from SSH aliases and HTTPS remotes', () => {
   assert.equal(githubRepository('git@github-ace:example-org/api-service.git'), 'example-org/api-service');
   assert.equal(githubRepository('https://github.com/example-org/web-app.git'), 'example-org/web-app');
   assert.equal(githubRepository('ssh://git@github.com/example-org/api-service'), 'example-org/api-service');
+});
+
+test('gh uses install.gh_config_dir unless the environment sets GH_CONFIG_DIR', async () => {
+  const seen = [];
+  const exec = async (file, args, options) => { seen.push(options.env.GH_CONFIG_DIR); return { stdout: 'ok' }; };
+  await createGh({ configDir: '/config/gh-work', env: ghEnvironment('/config/gh-work', { PATH: '/bin' }), exec })(['api', 'user']);
+  await createGh({ env: ghEnvironment('/config/gh-work', { GH_CONFIG_DIR: '/env/gh' }), exec })(['api', 'user']);
+  await createGh({ env: ghEnvironment(null, {}), exec })(['api', 'user']);
+  assert.deepEqual(seen, ['/config/gh-work', '/env/gh', undefined]);
 });
 
 test('deploy commands are refused when the config names no deploy module', async () => {

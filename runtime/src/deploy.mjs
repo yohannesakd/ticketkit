@@ -73,7 +73,8 @@ function reportedAsRuntimeError(fn) {
   };
 }
 
-// Loaded on each use, so a module that fails to load fails only the deploy commands.
+// Loaded on first use, so a module that fails to load fails only the deploy commands. Node keeps
+// the imported code, so the daemon uses a changed module after it restarts.
 export async function loadDeployer(workspace, stateDir) {
   const file = workspace.deployModule;
   if (!file) throw new RuntimeError('deploy-not-configured', `${path.basename(workspace.configFile)} names no deploy module (deploy.module)`);
