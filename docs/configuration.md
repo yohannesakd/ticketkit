@@ -1,0 +1,71 @@
+# Configuration
+
+Each workspace has one `ticketkit.json` file. It holds every project setting: repositories, branch names, paths, and the runtime installation. ticketkit ships its defaults in `defaults.json`, so the file holds only the values that differ.
+
+The smallest config names one repository:
+
+```json
+{
+  "$schema": "path/to/ticketkit/schema/config.schema.json",
+  "repos": [{ "name": "app", "source": "~/code/app" }]
+}
+```
+
+## How ticketkit finds the file
+
+ticketkit uses the first match:
+
+1. The `--config PATH` option. The CLI and the desktop installer accept it; the workspace scripts do not.
+2. The `TICKETKIT_CONFIG` environment variable.
+3. The nearest `ticketkit.json` in the current folder or a parent folder.
+
+ticketkit resolves symbolic links in this path. The daemon serves one config file, and the CLI refuses a daemon that serves another file.
+
+## How ticketkit resolves the config
+
+1. ticketkit merges the file into `defaults.json`. Objects merge key by key. Arrays and other values replace the default.
+2. ticketkit validates the result once against `schema/config.schema.json`. An unknown key is an error.
+3. ticketkit fills the derived defaults in the table below.
+4. ticketkit makes paths absolute. A relative path starts at the folder of the config file. A leading `~` is the home folder.
+
+| Key | Derived default |
+| --- | --- |
+| `workspace.root` | The folder of the config file. |
+| `workspace.id` | The name of `workspace.root` in lowercase, with characters other than letters, digits, and hyphens changed to hyphens. |
+| `workspace.manager_root` | The parent folder of `workspace.root`. |
+| `workspace.templates_dir` | The `templates/` folder of ticketkit. |
+| `install.state_dir` | `~/Library/Application Support/ticketkit/<workspace.id>` on macOS. On other systems, `$XDG_STATE_HOME/ticketkit/<workspace.id>`, or `~/.local/state/ticketkit/<workspace.id>` when `XDG_STATE_HOME` is not set. |
+| `install.launchd_label` | `dev.ticketkit.<workspace.id>` |
+| `install.temp_root` | `/tmp/ticketkit-runtime` on macOS. On other systems, the system temporary folder plus `ticketkit-runtime`. |
+| `repos[].short` | `repos[].name` |
+| `repos[].target` | `repos[].name` |
+
+## See the resolved config
+
+```sh
+ticketkit config show [--config PATH]
+ticketkit manifest resolve MANIFEST [--with-config] [--config PATH]
+```
+
+`config show` prints the resolved config. `manifest resolve` prints a ticket manifest with the repository sources, worktree targets, and branch names from the config. The provisioning scripts use `manifest resolve --with-config`.
+
+## Settings
+
+The schema describes every key. Editors that read `$schema` show these descriptions and complete the keys.
+
+| Section | Contents |
+| --- | --- |
+| `install` | The runtime state directory, launchd label, temporary folder, dashboard port, desktop app, and command aliases. |
+| `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
+| `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
+| `records` | The manifest field that holds the ticket link, and its label. |
+
+For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.
+
+## Run two workspaces on one computer
+
+Each workspace gets its own state directory, launchd label, and temporary folder from its `workspace.id`. Two workspaces with different folder names do not share runtime state. If the folder names are the same, set a different `workspace.id` in one workspace.
+
+Both workspaces use the same default dashboard port, 49331. When the port is in use, the second dashboard uses a free port. To keep a fixed dashboard address, set a different `install.ui_port` in one workspace. To install the desktop app for both workspaces, set a different `install.desktop.app_path` and `install.desktop.bundle_id` in one workspace.
+
+The `--state-dir PATH` option replaces `install.state_dir` for one command. Use it for tests and isolated runs.

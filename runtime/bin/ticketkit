@@ -64,7 +64,7 @@ process.stdout.on('error', (error) => {
 });
 
 function usage() {
-  return `Acelab local ticket runtime
+  return `Local ticket runtime
 
 Usage:
   ${COMMAND_NAME} start TICKET [--json] [--frontend-port N] [--api-port N] [--timeout SECONDS]
@@ -99,12 +99,12 @@ Options:
   --bytes N    Return up to N log bytes (logs only, maximum 1048576).
   --config PATH  Use this ticketkit.json (default: TICKETKIT_CONFIG, then the
                nearest ticketkit.json above the current folder).
+  --state-dir PATH  Use this runtime state directory instead of install.state_dir.
 
 Remote deploys run the repositories' GitHub Actions workflows through gh: the API with
 "Deploy Feature Branch", then the frontend with "Deploy Custom" against the API URL.
 
 Environment:
-  ACELAB_RUNTIME_STATE_DIR  Override the per-user runtime state directory.
   TICKETKIT_CONFIG          The workspace ticketkit.json.
   ACETICKET_GH_CONFIG_DIR   gh configuration for deploys (default ~/.config/gh-acelab).
 `;

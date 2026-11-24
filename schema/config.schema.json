@@ -39,11 +39,12 @@
           "maximum": 65535
         },
         "desktop": {
+          "description": "The desktop app that shows the dashboard. macOS only.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "bundle_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$" },
-            "app_path": { "type": "string", "minLength": 1 }
+            "bundle_id": { "description": "Bundle identifier of the installed app.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]*$" },
+            "app_path": { "description": "Where `npm run desktop:install` puts the app.", "type": "string", "minLength": 1 }
           }
         }
       }
@@ -103,9 +104,9 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "max_tracked_file_bytes": { "type": "integer", "minimum": 1 },
-            "max_tracked_total_bytes": { "type": "integer", "minimum": 1 },
-            "max_archive_bytes": { "type": "integer", "minimum": 1 }
+            "max_tracked_file_bytes": { "description": "Largest file that the ticket repository can track.", "type": "integer", "minimum": 1 },
+            "max_tracked_total_bytes": { "description": "Largest total size of the tracked files.", "type": "integer", "minimum": 1 },
+            "max_archive_bytes": { "description": "Largest archive that archiving can write.", "type": "integer", "minimum": 1 }
           }
         }
       }
@@ -119,7 +120,7 @@
         "additionalProperties": false,
         "required": ["name", "source"],
         "properties": {
-          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+          "name": { "description": "Repository name. Ticket manifests select repositories by this name.", "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
           "short": {
             "description": "Short name for {repo_short} in branch_pattern. Default: name.",
             "type": "string",
@@ -198,8 +199,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-            "label": { "type": "string", "minLength": 1 }
+            "field": { "description": "Manifest field that holds the ticket link.", "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "label": { "description": "Label of the link in ticket documents.", "type": "string", "minLength": 1 }
           }
         }
       }
