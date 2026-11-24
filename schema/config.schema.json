@@ -195,7 +195,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "repo"],
+        "required": ["name", "repo", "run"],
         "properties": {
           "name": { "description": "Service name. It keys the runtime state, logs, and temporary folder, and selects the service in commands.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
           "repo": { "description": "Name of the repository whose worktree the service runs in.", "type": "string", "minLength": 1 },
@@ -203,6 +203,21 @@
             "description": "Services that must be ready before this service starts. A ticket that includes this service must include them.",
             "type": "array",
             "items": { "type": "string", "minLength": 1 }
+          },
+          "run": {
+            "description": "The command and its arguments. A command with a slash is a path from the folder of ticketkit.json; another command is found on the PATH. Each item can use the placeholders that env lists.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "env": {
+            "description": "Environment variables for the service. Values can use {port}, {url}, {port:SERVICE}, {url:SERVICE}, {repo_root}, {ticket}, {temp_dir}, {diagnostics_dir}, and {build_mode}.",
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "rebuild": {
+            "description": "The service has a warm start and a full build. {build_mode} gives warm, or build after restart --rebuild. Default: false.",
+            "type": "boolean"
           },
           "port": {
             "description": "The port the runtime assigns. A ticket keeps its port until the user changes it. Default: the first free port from 3000 to 59999.",

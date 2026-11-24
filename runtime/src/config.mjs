@@ -111,6 +111,9 @@ function expandPath(value, base) {
   return path.resolve(base, expanded);
 }
 
+// The values a service's run and env templates can use. port and url also take :SERVICE.
+const SERVICE_FIELDS = ['port', 'url', 'repo_root', 'ticket', 'temp_dir', 'diagnostics_dir', 'build_mode'];
+
 function placeholders(pattern) {
   return [...pattern.matchAll(/\{([^}]*)\}/g)].map((match) => match[1]);
 }
@@ -156,6 +159,20 @@ function checkConfig(config, file) {
     if (!names.has(service.repo)) throw invalid(`must name a repository: ${service.repo}`, `services[${index}].repo`, file);
     const { preferred, min, max } = service.port;
     if (!(min <= preferred && preferred <= max)) throw invalid(`must have min <= preferred <= max`, `services[${index}].port`, file);
+  });
+  config.services.forEach((service, index) => {
+    const templates = [
+      ...service.run.map((part, i) => [part, `services[${index}].run[${i}]`]),
+      ...Object.entries(service.env).map(([key, value]) => [value, `services[${index}].env.${key}`]),
+    ];
+    for (const [text, where] of templates) {
+      for (const field of placeholders(text)) {
+        const [name, other] = field.split(':');
+        if (!SERVICE_FIELDS.includes(name) || (other !== undefined && !['port', 'url'].includes(name))) throw invalid(`uses unknown placeholder {${field}}`, where, file);
+        if (other !== undefined && !services.has(other)) throw invalid(`must name a service: {${field}}`, where, file);
+        if (name === 'build_mode' && !service.rebuild) throw invalid('uses {build_mode}, which needs rebuild: true', where, file);
+      }
+    }
   });
   config.services.forEach((service, index) => service.after.forEach((name, i) => {
     if (!services.has(name) || name === service.name) throw invalid(`must name another service: ${name}`, `services[${index}].after[${i}]`, file);
@@ -241,7 +258,15 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   }));
   config.services = config.services.map((service) => {
     const min = service.port?.min ?? 3000;
-    return { name: service.name, repo: service.repo, after: service.after ?? [], port: { preferred: service.port?.preferred ?? min, min, max: service.port?.max ?? 59999 } };
+    return {
+      name: service.name,
+      repo: service.repo,
+      run: service.run,
+      env: service.env ?? {},
+      rebuild: service.rebuild === true,
+      after: service.after ?? [],
+      port: { preferred: service.port?.preferred ?? min, min, max: service.port?.max ?? 59999 },
+    };
   });
   checkConfig(config, file);
   return { file, config };

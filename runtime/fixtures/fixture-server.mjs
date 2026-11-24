@@ -25,8 +25,10 @@ if (process.env.FIXTURE_ENV_FILE && role === 'api') {
     TMP: process.env.TMP || null,
     TEMP: process.env.TEMP || null,
     TEMPDIR: process.env.TEMPDIR || null,
-    MSBUILDDEBUGPATH: process.env.MSBUILDDEBUGPATH || null,
-    ACELAB_RUNTIME_API_BUILD_MODE: process.env.ACELAB_RUNTIME_API_BUILD_MODE || null,
+    argv: process.argv.slice(3),
+    FIXTURE_ECHO: process.env.FIXTURE_ECHO || null,
+    DIAGNOSTICS_DIR: process.env.DIAGNOSTICS_DIR || null,
+    BUILD_MODE: process.env.BUILD_MODE || null,
   })}\n`);
 }
 const apiUrl = process.env.ASPNETCORE_URLS || '';

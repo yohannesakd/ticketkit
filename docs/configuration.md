@@ -59,11 +59,41 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, and command aliases. |
 | `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
-| `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, the services that must be ready first, and the port range. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. Each service gets a free port from its range, starting at the preferred port, and keeps it until the user changes it. The default range is 3000 to 59999. |
+| `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, the command, the environment, the services that must be ready first, and the port range. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. Each service gets a free port from its range, starting at the preferred port, and keeps it until the user changes it. The default range is 3000 to 59999. See [Service commands](#service-commands). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 
 For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.
+
+## Service commands
+
+`services[].run` is the command and its arguments. The service starts in its repository worktree. A command that contains a slash is a path from the folder of `ticketkit.json`; another command is found on the `PATH` of the runtime daemon. If the command is not on that `PATH`, `start` fails with `dependency-unavailable`.
+
+`services[].env` adds environment variables. The runtime sets `PATH`, `TMPDIR`, `TMP`, `TEMP`, `TEMPDIR`, and its own process variables after these, so the service cannot change them.
+
+The items of `run` and the values of `env` can use these placeholders:
+
+| Placeholder | Value |
+| --- | --- |
+| `{port}`, `{url}` | The port of this service, and `http://localhost:` with that port. |
+| `{port:SERVICE}`, `{url:SERVICE}` | The same for another service. If the ticket does not run that service, its preferred port. |
+| `{repo_root}` | The worktree of the service. |
+| `{ticket}` | The ticket ID. |
+| `{temp_dir}` | The temporary folder of the service for this ticket. The runtime removes it when the service stops. |
+| `{diagnostics_dir}` | `logs/<ticket>/<service>-diagnostics` in the state directory. The runtime makes it before the service starts and keeps it after the service stops. |
+| `{build_mode}` | `warm`, or `build` after `restart --rebuild`. Only for a service with `"rebuild": true`. |
+
+For example, a web service that calls an API:
+
+```json
+{
+  "name": "web",
+  "repo": "web",
+  "after": ["api"],
+  "run": ["npm", "run", "dev", "--", "--port", "{port}"],
+  "env": { "API_URL": "{url:api}" }
+}
+```
 
 ## Run two workspaces on one computer
 

@@ -62,10 +62,15 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos: [{ name: 'app', source: '.', requires: ['api'] }] }, /must name another repository: api/],
     [{ repos: [{ name: 'app', source: '.', copy: ['../secret'] }] }, /copy\[0\] must be a relative path/],
     [{}, /repos is required/],
-    [{ repos, services: [{ name: 'web', repo: 'site' }] }, /services\[0\]\.repo must name a repository: site/],
-    [{ repos, services: [{ name: 'web', repo: 'app', after: ['api'] }] }, /services\[0\]\.after\[0\] must name another service: api/],
-    [{ repos, services: [{ name: 'a', repo: 'app', after: ['b'] }, { name: 'b', repo: 'app', after: ['a'] }] }, /services have a cycle in after: a, b/],
-    [{ repos, services: [{ name: 'web', repo: 'app', port: { min: 5000, max: 4000 } }] }, /services\[0\]\.port must have min <= preferred <= max/],
+    [{ repos, services: [{ name: 'web', repo: 'site', run: ['x'] }] }, /services\[0\]\.repo must name a repository: site/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['x'], after: ['api'] }] }, /services\[0\]\.after\[0\] must name another service: api/],
+    [{ repos, services: [{ name: 'a', repo: 'app', run: ['x'], after: ['b'] }, { name: 'b', repo: 'app', run: ['x'], after: ['a'] }] }, /services have a cycle in after: a, b/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['x'], port: { min: 5000, max: 4000 } }] }, /services\[0\]\.port must have min <= preferred <= max/],
+    [{ repos, services: [{ name: 'web', repo: 'app' }] }, /services\[0\]\.run is required/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve', '{host}'] }] }, /services\[0\]\.run\[1\] uses unknown placeholder \{host\}/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve'], env: { API: '{url:api}' } }] }, /services\[0\]\.env\.API must name a service: \{url:api\}/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve'], env: { ROOT: '{repo_root:web}' } }] }, /uses unknown placeholder \{repo_root:web\}/],
+    [{ repos, services: [{ name: 'web', repo: 'app', run: ['serve', '{build_mode}'] }] }, /services\[0\]\.run\[1\] uses \{build_mode\}, which needs rebuild: true/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });
@@ -79,7 +84,7 @@ test('orders services after the services they wait for and keeps config order ot
     { name: 'worker', repo: 'app' },
     { name: 'api', repo: 'app', after: ['db'] },
     { name: 'db', repo: 'app' },
-  ];
+  ].map((service) => ({ ...service, run: ['serve'] }));
   const { config } = loadConfig({ configPath: writeConfig({ repos, services }), env: {} });
   assert.deepEqual(config.services.map((service) => service.name), ['worker', 'db', 'api', 'web']);
 });

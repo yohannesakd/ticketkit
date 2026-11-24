@@ -1,11 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadWorkspace } from '../src/config.mjs';
 
-// The Acelab services, so fixtures keep their behavior and port ranges.
+const FIXTURE_SERVER = fileURLToPath(new URL('../fixtures/fixture-server.mjs', import.meta.url));
+
+// An API and a frontend that run the fixture server. The API reports its build mode
+// and diagnostics folder through FIXTURE_ENV_FILE.
 export const FIXTURE_SERVICES = [
-  { name: 'api', repo: 'backend', port: { preferred: 5100, min: 4000, max: 59999 } },
-  { name: 'frontend', repo: 'frontend', after: ['api'], port: { preferred: 3000, min: 3000, max: 39999 } },
+  {
+    name: 'api',
+    repo: 'backend',
+    run: [process.execPath, FIXTURE_SERVER, 'api'],
+    rebuild: true,
+    port: { preferred: 5100, min: 4000, max: 59999 },
+    env: { PORT: '{port}', FRONTEND_BASE_URL: '{url:frontend}', BUILD_MODE: '{build_mode}', DIAGNOSTICS_DIR: '{diagnostics_dir}' },
+  },
+  {
+    name: 'frontend',
+    repo: 'frontend',
+    after: ['api'],
+    run: [process.execPath, FIXTURE_SERVER, 'frontend'],
+    port: { preferred: 3000, min: 3000, max: 39999 },
+    env: { PORT: '{port}' },
+  },
 ];
 
 // Writes a ticketkit.json for a fixture workspace and returns the runtime view of it.

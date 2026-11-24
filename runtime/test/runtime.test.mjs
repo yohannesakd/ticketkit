@@ -14,7 +14,7 @@ import { discoverTickets, StateStore } from '../src/registry.mjs';
 import { RuntimeLogger } from '../src/logger.mjs';
 import { allocatePort, classifyConsoleFailure, classifyFailure, execFileBounded, httpProbe, processGroupId, processGroupPids, processInspectionAsync, processMatches, processInfo, signalOwnedGroup, waitForGroupExit } from '../src/process-utils.mjs';
 import { loadWorkspace } from '../src/config.mjs';
-import { writeWorkspace } from './workspace-fixture.mjs';
+import { FIXTURE_SERVICES, writeWorkspace } from './workspace-fixture.mjs';
 
 // Each fixture keeps its workspace (ticket folders and ticketkit.json) in <root>/workspace.
 const configOf = (root) => path.join(root, 'workspace', 'ticketkit.json');
@@ -32,9 +32,10 @@ function fixtureTempBase(root) {
 const externalProcesses = [];
 
 // Preferred ports away from the Acelab defaults, so tests do not take a live ticket's port.
+const [FIXTURE_API, FIXTURE_FRONTEND] = FIXTURE_SERVICES;
 const RUNTIME_SERVICES = [
-  { name: 'api', repo: 'backend', port: { preferred: 6200, min: 4000, max: 59999 } },
-  { name: 'frontend', repo: 'frontend', after: ['api'], port: { preferred: 4200, min: 3000, max: 39999 } },
+  { ...FIXTURE_API, port: { ...FIXTURE_API.port, preferred: 6200 } },
+  { ...FIXTURE_FRONTEND, port: { ...FIXTURE_FRONTEND.port, preferred: 4200 } },
 ];
 
 async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES } = {}) {
@@ -61,10 +62,6 @@ async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true
     stateDir,
     workspace: workspaceOf(root),
     config: {
-      apiLauncher: process.execPath,
-      apiArgs: [fixture, 'api'],
-      frontendCommand: process.execPath,
-      frontendArgs: () => [fixture, 'frontend'],
       extraEnv,
       dependencyCheck: async () => ({ok: true}),
       retryInitialMs: 50,
@@ -230,7 +227,7 @@ test('starts API before frontend, reuses concurrent starts, and preserves stable
 });
 
 test('starts services in the order their after lists give, not config order', async () => {
-  const { manager, stateDir } = await makeFixture({ services: [{ name: 'frontend', repo: 'frontend', after: ['api'] }, { name: 'api', repo: 'backend' }] });
+  const { manager, stateDir } = await makeFixture({ services: [FIXTURE_FRONTEND, { ...FIXTURE_API, after: [] }] });
   await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const events = (await fs.readFile(path.join(stateDir, 'runtime.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(events.filter((event) => event.event === 'role.spawned').map((event) => event.role), ['api', 'frontend']);
@@ -240,8 +237,8 @@ test('starts services in the order their after lists give, not config order', as
 test('assigns each service a port from its own range and refuses a port for a service the ticket lacks', async () => {
   const ranges = { api: { min: 6340, max: 6349 }, frontend: { min: 4340, max: 4349 } };
   const { manager } = await makeFixture({ services: [
-    { name: 'api', repo: 'backend', port: { preferred: 6340, ...ranges.api } },
-    { name: 'frontend', repo: 'frontend', after: ['api'], port: { preferred: 4340, ...ranges.frontend } },
+    { ...FIXTURE_API, port: { preferred: 6340, ...ranges.api } },
+    { ...FIXTURE_FRONTEND, port: { preferred: 4340, ...ranges.frontend } },
   ] });
   // The preferred API port is busy, so the API takes another port in its range.
   const blocker = http.createServer();
@@ -257,6 +254,32 @@ test('assigns each service a port from its own range and refuses a port for a se
   } finally {
     blocker.close();
   }
+});
+
+test('renders run and env templates, resolves a relative command from the config folder, and keeps runtime variables', async () => {
+  const { manager, root, stateDir, worktree } = await makeFixture({
+    includeFrontend: false,
+    services: [
+      { ...FIXTURE_API, run: ['./launch.sh', fixture, 'api', '{ticket}', '{repo_root}'], env: { ...FIXTURE_API.env, FIXTURE_ECHO: '{url:frontend} {port:frontend}', TMPDIR: '/not-the-runtime-temp' } },
+      FIXTURE_FRONTEND,
+    ],
+  });
+  await fs.writeFile(path.join(root, 'workspace', 'launch.sh'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  const envFile = path.join(root, 'fixture-env.json');
+  manager.config.extraEnv.FIXTURE_ENV_FILE = envFile;
+  await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  const observed = JSON.parse(await fs.readFile(envFile, 'utf8'));
+  assert.deepEqual(observed.argv, ['FIXTURE', path.join(worktree, 'backend')]);
+  // The ticket has no frontend, so the frontend reference gets its preferred port.
+  assert.equal(observed.FIXTURE_ECHO, `http://localhost:${FIXTURE_FRONTEND.port.preferred} ${FIXTURE_FRONTEND.port.preferred}`);
+  assert.ok(observed.TMPDIR.endsWith(path.join('FIXTURE', 'api')), observed.TMPDIR);
+  assert.equal(observed.DIAGNOSTICS_DIR, path.join(stateDir, 'logs', 'FIXTURE', 'api-diagnostics'));
+  await manager.stopTicket('FIXTURE');
+});
+
+test('refuses to start a service whose command is not on the PATH', async () => {
+  const { manager } = await makeFixture({ includeFrontend: false, services: [{ ...FIXTURE_API, run: ['ticketkit-no-such-command'] }, FIXTURE_FRONTEND] });
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 500 }), { code: 'dependency-unavailable' });
 });
 
 test('reads a ticket but refuses to start it when the config declares no services', async () => {
@@ -551,10 +574,6 @@ test('normalizes legacy startup deadlines to the current defaults on manager boo
     stateDir,
     workspace: workspaceOf(root),
     config: {
-      apiLauncher: process.execPath,
-      apiArgs: [fixture, 'api'],
-      frontendCommand: process.execPath,
-      frontendArgs: () => [fixture, 'frontend'],
       dependencyCheck: async () => ({ ok: true }),
       startupDeadlineMs: 2_000,
       startupPollIntervalMs: 50,
@@ -738,11 +757,11 @@ test('restart reuses the API build and supports an explicit rebuild', async () =
   const envFile = path.join(root, 'fixture-build-mode.json');
   manager.config.extraEnv.FIXTURE_ENV_FILE = envFile;
   const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
-  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'warm');
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).BUILD_MODE, 'warm');
   await manager.stopTicket('FIXTURE');
   const startedAgain = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   assert.equal(startedAgain.roles.api.state, 'ready');
-  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'warm');
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).BUILD_MODE, 'warm');
   const restarted = await manager.restartTicket('FIXTURE', null, { timeoutMs: 5_000 });
   assert.equal(restarted.roles.api.state, 'ready');
   assert.equal(restarted.roles.frontend.state, 'ready');
@@ -751,9 +770,9 @@ test('restart reuses the API build and supports an explicit rebuild', async () =
   assert.equal(manager.state.tickets.FIXTURE.roles.frontend.startupDeadlineMs, 5_000);
   assert.notEqual(restarted.roles.api.process.pid, started.roles.api.process.pid);
   assert.notEqual(restarted.roles.frontend.process.pid, started.roles.frontend.process.pid);
-  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'warm');
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).BUILD_MODE, 'warm');
   await manager.restartTicket('FIXTURE', 'api', { timeoutMs: 5_000, rebuild: true });
-  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'build');
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).BUILD_MODE, 'build');
   await manager.stopTicket('FIXTURE');
 });
 
@@ -776,7 +795,7 @@ test('gives each managed role an isolated temp directory and API build diagnosti
   const observed = JSON.parse(await fs.readFile(envFile, 'utf8'));
   const tempDir = observed.TMPDIR;
   const runtimeRoot = runtimeTempRoot(fixtureTempBase(root), stateDir);
-  const msbuildDebugPath = path.join(stateDir, 'logs', 'FIXTURE', 'msbuild');
+  const diagnosticsDir = path.join(stateDir, 'logs', 'FIXTURE', 'api-diagnostics');
   assert.equal(observed.TMPDIR, tempDir);
   assert.equal(observed.TMP, tempDir);
   assert.equal(observed.TEMP, tempDir);
@@ -784,10 +803,10 @@ test('gives each managed role an isolated temp directory and API build diagnosti
   assert.equal(tempDir.startsWith(stateDir), false);
   assert.ok(tempDir.endsWith(path.join('FIXTURE', 'api')));
   assert.ok(Buffer.byteLength(tempDir, 'utf8') < 80);
-  assert.equal(observed.MSBUILDDEBUGPATH, msbuildDebugPath);
+  assert.equal(observed.DIAGNOSTICS_DIR, diagnosticsDir);
   assert.equal((await fs.stat(tempDir)).isDirectory(), true);
   const eventFile = manager.state.tickets.FIXTURE.roles.api.process.eventFile;
-  assert.equal((await fs.stat(msbuildDebugPath)).isDirectory(), true);
+  assert.equal((await fs.stat(diagnosticsDir)).isDirectory(), true);
   assert.equal((await fs.stat(runtimeRoot)).isDirectory(), true);
   await manager.stopTicket('FIXTURE');
   await assert.rejects(fs.stat(tempDir), { code: 'ENOENT' });
@@ -1043,10 +1062,6 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
   const { root, stateDir } = await makeFixture({ createManager: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
-    ACELAB_RUNTIME_FRONTEND_COMMAND: process.execPath,
-    ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
   const started = await run(['start', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--timeout', '5', '--json']);
@@ -1139,8 +1154,6 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
   const { root, stateDir } = await makeFixture({ createManager: false, includeFrontend: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
     FIXTURE_MSBUILD_FAILURE: '1',
     ACELAB_RUNTIME_MAX_RETRIES: '0',
   };
@@ -1173,8 +1186,6 @@ test('CLI adopt JSON includes the startup diagnostic without a log follow-up', a
   const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
     ACELAB_RUNTIME_MAX_RETRIES: '0',
     FIXTURE_MSBUILD_FAILURE: '1',
   };
@@ -1204,8 +1215,6 @@ test('CLI archives, lists, restores, and removes a ticket record', async () => {
   const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], {
     cwd: path.dirname(cli),
@@ -1245,10 +1254,6 @@ test('records structured lifecycle events and exposes the runtime log through th
   const { root, stateDir } = await makeFixture({ createManager: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
-    ACELAB_RUNTIME_FRONTEND_COMMAND: process.execPath,
-    ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 256 * 1024 });
   const common = ['--state-dir', stateDir, '--config', configOf(root), '--json'];
@@ -1317,10 +1322,6 @@ test('logs follow emits only new role output', async () => {
   const { root, stateDir } = await makeFixture({ createManager: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
-    ACELAB_RUNTIME_FRONTEND_COMMAND: process.execPath,
-    ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
   const common = ['--state-dir', stateDir, '--config', configOf(root), '--json'];
@@ -1379,10 +1380,6 @@ test('CLI adopts verified external services through the daemon handoff', async (
   const { root, stateDir, worktree } = await makeFixture({ createManager: false });
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
-    ACELAB_RUNTIME_FRONTEND_COMMAND: process.execPath,
-    ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
   const apiPort = await allocatePort({ preferred: 5900, min: 5900, max: 5999 });
@@ -1534,8 +1531,6 @@ test('start reports an API launched from an older backend HEAD', async () => {
   await git('commit', '-q', '--allow-empty', '-m', 'launched');
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
   };
   const start = async () => JSON.parse((await execFileAsync(process.execPath, [cli, 'start', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--timeout', '5', '--json'], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 })).stdout);
 

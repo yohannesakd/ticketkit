@@ -70,7 +70,7 @@ import {
   waitForGroupExitAsync,
 } from './process-utils.mjs';
 import { runtimeRoot } from './common.mjs';
-import { loadWorkspace } from './config.mjs';
+import { loadWorkspace, renderPattern } from './config.mjs';
 import { RuntimeLogger, redactArgs, runtimeLogPath, trimRuntimeLog } from './logger.mjs';
 import { startUiServer } from './ui-server.mjs';
 import { syncTicketRepositories } from './git-sync.mjs';
@@ -386,10 +386,6 @@ export class RuntimeManager {
       reconcileIntervalMs: Number(config.reconcileIntervalMs || DEFAULT_RECONCILE_INTERVAL_MS),
       unhealthyGraceMs: Number(config.unhealthyGraceMs ?? process.env.ACELAB_RUNTIME_UNHEALTHY_GRACE_MS ?? 30_000),
       stableResetMs: Number(config.stableResetMs ?? 30_000),
-      apiLauncher: config.apiLauncher || process.env.ACELAB_RUNTIME_API_LAUNCHER || null,
-      apiArgs: config.apiArgs || jsonEnv('ACELAB_RUNTIME_API_ARGS_JSON'),
-      frontendCommand: config.frontendCommand || process.env.ACELAB_RUNTIME_FRONTEND_COMMAND || null,
-      frontendArgs: config.frontendArgs || jsonEnv('ACELAB_RUNTIME_FRONTEND_ARGS_JSON'),
       extraEnv: config.extraEnv || jsonEnv('ACELAB_RUNTIME_EXTRA_ENV_JSON', {}),
     };
   }
@@ -729,27 +725,31 @@ export class RuntimeManager {
     return this.roleOrder.some((role) => (previous[role] ?? null) !== (record.ports[role] ?? null));
   }
 
-  async rolePaths(record, role) {
+  service(role) {
+    return this.services.find((service) => service.name === role);
+  }
+
+  // The folder, command, and env for one service, from its run and env templates.
+  // A service the ticket lacks resolves to its preferred port.
+  launchSpec(record, role, { tempDir, diagnosticsDir, buildMode }) {
+    const service = this.service(role);
     const root = this.roleRoot(record, role);
-    if (role === 'api') {
-      const launcher = this.config.apiLauncher || path.join(this.workspace.root, 'run-backend-localdb.sh');
-      if (!root) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend worktree in its manifest`, { ticket: record.id, role });
-      return { cwd: root, command: launcher, args: this.config.apiArgs || [root] };
+    if (!root) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no ${service.repo} worktree in its manifest`, { ticket: record.id, role });
+    const values = { repo_root: root, ticket: record.id, temp_dir: tempDir, diagnostics_dir: diagnosticsDir, build_mode: buildMode };
+    for (const other of this.services) {
+      const port = record.ports?.[other.name] || other.port.preferred;
+      values[`port:${other.name}`] = port;
+      values[`url:${other.name}`] = formatUrl(port);
     }
-    if (!root) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no frontend worktree in its manifest`, { ticket: record.id, role });
-    const packageFile = path.join(root, 'package.json');
-    try {
-      await fs.access(packageFile);
-    } catch {
-      throw new RuntimeError('missing-worktree', `Frontend package.json is missing for ${record.id}`, { ticket: record.id, path: packageFile });
-    }
+    values.port = values[`port:${role}`];
+    values.url = values[`url:${role}`];
+    const [command, ...args] = service.run.map((part) => renderPattern(part, values));
     const envPath = this.state.environmentPath || process.env.PATH || '';
-    const npm = this.config.frontendCommand || executableOnPath('npm', envPath);
-    if (!npm) throw new RuntimeError('dependency-unavailable', 'npm is not available on the captured PATH', { path: envPath });
-    const args = typeof this.config.frontendArgs === 'function'
-      ? this.config.frontendArgs(record)
-      : this.config.frontendArgs || ['run', 'dev', '--', '--port', String(record.ports.frontend)];
-    return { cwd: root, command: npm, args };
+    const executable = command.includes('/') ? path.resolve(path.dirname(this.workspace.configFile), command) : executableOnPath(command, envPath);
+    if (!executable) throw new RuntimeError('dependency-unavailable', `${command} is not available on the captured PATH`, { role, command, path: envPath });
+    const env = Object.fromEntries(Object.entries(service.env).map(([key, value]) => [key, renderPattern(value, values)]));
+    const usesDiagnostics = [...service.run, ...Object.values(service.env)].some((part) => part.includes('{diagnostics_dir}'));
+    return { cwd: root, command: executable, args, env, diagnosticsDir: usesDiagnostics ? diagnosticsDir : null };
   }
 
   async portConflict(record, role, processSnapshot = null) {
@@ -776,10 +776,9 @@ export class RuntimeManager {
 
   async spawnRole(record, role, { resetFailure = false, buildMode = null } = {}) {
     const state = roleState(record, role);
-    const selectedBuildMode = role === 'api'
-      ? (buildMode || state.launchMode || 'warm')
-      : null;
-    if (role === 'api') state.launchMode = selectedBuildMode;
+    const { rebuild } = this.service(role);
+    const selectedBuildMode = rebuild ? (buildMode || state.launchMode || 'warm') : null;
+    if (rebuild) state.launchMode = selectedBuildMode;
     const existing = await processMatchesAsync(state.process);
     if (existing) {
       state.process.startedAt ||= existing.startedAt;
@@ -804,12 +803,11 @@ export class RuntimeManager {
       await this.writeError('role.spawn.port-conflict', error, { ticket: record.id, role, port: conflict.port });
       throw error;
     }
-    const paths = await this.rolePaths(record, role);
     const runtimeId = `ticketkit-runtime:${safeName(record.id)}:${role}:${randomId()}`;
     const ticketLog = logPath(this.stateDir, record, role);
     const eventFile = path.join(this.stateDir, 'events', `${safeName(record.id)}-${role}-${randomId()}.json`);
     const tempDir = roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role);
-    const msbuildDebugPath = path.join(path.dirname(ticketLog), 'msbuild');
+    const paths = this.launchSpec(record, role, { tempDir, diagnosticsDir: path.join(path.dirname(ticketLog), `${role}-diagnostics`), buildMode: selectedBuildMode });
     const spawnDetails = {
       ticket: record.id,
       role,
@@ -818,8 +816,8 @@ export class RuntimeManager {
       command: paths.command,
       args: redactArgs(paths.args),
       tempDir,
-      ...(role === 'api' ? { buildMode: selectedBuildMode } : {}),
-      ...(role === 'api' ? { msbuildDebugPath } : {}),
+      ...(rebuild ? { buildMode: selectedBuildMode } : {}),
+      ...(paths.diagnosticsDir ? { diagnosticsDir: paths.diagnosticsDir } : {}),
     };
     await this.writeLog('info', 'role.spawn.requested', spawnDetails);
     try {
@@ -840,11 +838,11 @@ export class RuntimeManager {
     const env = {
       ...process.env,
       ...this.config.extraEnv,
+      ...paths.env,
       PATH: envPath,
       ACELAB_RUNTIME_ID: runtimeId,
       ACELAB_RUNTIME_TICKET: record.id,
       ACELAB_RUNTIME_ROLE: role,
-      ACELAB_LOCAL_ONLY: 'true',
       // .NET/MSBuild and Node both use these variables for temporary files.
       // Keep every ticket role out of the shared macOS temp root so a failed
       // build or a cancelled retry cannot collide with another ticket.
@@ -854,24 +852,8 @@ export class RuntimeManager {
       TEMP: tempDir,
       TEMPDIR: tempDir,
     };
-    if (role === 'api') {
-      env.ASPNETCORE_URLS = `http://127.0.0.1:${record.ports.api}`;
-      env.FRONTEND_BASE_URL = formatUrl(record.ports.frontend || 3000);
-      env.EnvironmentBaseUrl = env.FRONTEND_BASE_URL;
-      env.CorsOrigins = env.FRONTEND_BASE_URL;
-      // MSBuild writes child-node crash reports here. Keep them next to the
-      // bounded API log so a failed startup remains diagnosable after retries.
-      env.MSBUILDDEBUGPATH = msbuildDebugPath;
-      env.ACELAB_RUNTIME_API_BUILD_MODE = selectedBuildMode;
-    } else {
-      env.NUXT_PUBLIC_BASE_URL = `${formatUrl(record.ports.api || 5100)}/api/`;
-      // nuxt.config.js otherwise falls back to the staging channel-auth URL.
-      env.NUXT_PUBLIC_PUSHER_AUTH_ENDPOINT = `${env.NUXT_PUBLIC_BASE_URL}notification/channel-auth`;
-      env.PORT = String(record.ports.frontend);
-      env.BROWSER = 'none';
-    }
     await ensureDir(tempDir);
-    if (role === 'api') await ensureDir(msbuildDebugPath);
+    if (paths.diagnosticsDir) await ensureDir(paths.diagnosticsDir);
     await ensureDir(path.dirname(eventFile));
     let spawned;
     try {
@@ -1264,10 +1246,8 @@ export class RuntimeManager {
     state.orphaned = null;
     state.startupDeadlineExplicit = timeoutMs !== null && timeoutMs !== undefined;
     state.startupDeadlineMs = Number(timeoutMs ?? this.startupDeadline(role));
-    const selectedBuildMode = role === 'api'
-      ? (buildMode || 'warm')
-      : null;
-    if (role === 'api') state.launchMode = selectedBuildMode;
+    const selectedBuildMode = this.service(role).rebuild ? (buildMode || 'warm') : null;
+    if (selectedBuildMode) state.launchMode = selectedBuildMode;
     await this.spawnRole(record, role, { resetFailure: true, buildMode: selectedBuildMode });
   }
 
@@ -1467,9 +1447,7 @@ export class RuntimeManager {
 
   recordRoleHealthy(record, role, state = roleState(record, role)) {
     this.recordHealthy(state);
-    if (role === 'api') {
-      state.launchMode = 'warm';
-    }
+    if (this.service(role).rebuild) state.launchMode = 'warm';
   }
 
   async reconcile({ allowLaunch = true } = {}) {
@@ -1968,7 +1946,7 @@ export class RuntimeManager {
       for (const role of this.roleOrder) {
         const state = roleState(record, role);
         state.desired = this.roleRoot(record, role) ? 'running' : 'stopped';
-        if (role === 'api') state.launchMode = 'warm';
+        if (this.service(role).rebuild) state.launchMode = 'warm';
         state.startupDeadlineExplicit = options.timeoutMs !== null && options.timeoutMs !== undefined;
         state.startupDeadlineMs = options.timeoutMs ?? this.startupDeadline(role);
         const processObserved = state.process

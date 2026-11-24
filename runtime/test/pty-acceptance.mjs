@@ -50,10 +50,6 @@ async function createDemo(id, { extraEnv = {}, includeFrontend = true } = {}) {
   const stateDir = path.join(root, 'state');
   const env = {
     ...process.env,
-    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
-    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
-    ACELAB_RUNTIME_FRONTEND_COMMAND: process.execPath,
-    ACELAB_RUNTIME_FRONTEND_ARGS_JSON: JSON.stringify([fixture, 'frontend']),
     ...extraEnv,
   };
   const demo = { id, root, configFile, worktree, stateDir, env, disposed: false };
@@ -226,7 +222,7 @@ async function scenarioReadyAndLifecycle() {
   }
   assert.equal(immediateStatus.tickets[0].roles.api.state, 'ready', JSON.stringify(immediateStatus));
   assert.equal(immediateStatus.tickets[0].roles.frontend.state, 'ready', JSON.stringify(immediateStatus));
-  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'warm');
+  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).BUILD_MODE, 'warm');
 
   console.log('\n[PTY] human status view for a live managed ticket:');
   assert.equal(runCliInherit(demo, ['status', demo.id]).status, 0);
@@ -237,10 +233,10 @@ async function scenarioReadyAndLifecycle() {
   await waitFor(started.urls.frontend, { status: 302 });
   const warmRestart = jsonOutput(runCli(demo, ['restart', demo.id, '--timeout', '5', '--json']));
   assert.equal(warmRestart.ready, true);
-  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'warm');
+  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).BUILD_MODE, 'warm');
   const rebuilt = jsonOutput(runCli(demo, ['restart', demo.id, '--rebuild', '--timeout', '5', '--json']));
   assert.equal(rebuilt.ready, true);
-  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).ACELAB_RUNTIME_API_BUILD_MODE, 'build');
+  assert.equal(JSON.parse(await fs.readFile(buildModeFile, 'utf8')).BUILD_MODE, 'build');
   assert.equal(runCli(demo, ['stop', demo.id, '--json']).status, 0);
   await assert.rejects(fs.stat(tempRootFor(demo)), { code: 'ENOENT' });
   await dispose(demo);
