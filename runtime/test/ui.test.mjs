@@ -446,3 +446,17 @@ test('dashboard starts and stops the shared databases, and stopping needs confir
   assert.equal(started.value.settled, true);
   assert.equal(await fs.readFile(calls, 'utf8'), 'stop fixture-store fixture-cache\nstart fixture-store fixture-cache\n');
 });
+
+test('dashboard status has no databases when the config declares no dependencies', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-no-deps-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const workspace = writeWorkspace(path.join(root, 'workspace'));
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace }).init();
+  const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
+  t.after(() => ui.close());
+  // The dashboard hides its database actions when status has no databases.
+  const status = await readResponse(await fetch(`${ui.url}/api/status`));
+  assert.equal(status.status, 200);
+  assert.ok(Array.isArray(status.value.tickets));
+  assert.equal('databases' in status.value, false);
+});
