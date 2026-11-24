@@ -1,6 +1,6 @@
-# acelab-handoff (Muxy extension)
+# ticketkit-handoff (Muxy extension)
 
-Opens an Acelab ticket worker session in a new Muxy terminal tab.
+Opens a ticket worker session in a new Muxy terminal tab.
 
 ## Why it exists
 
@@ -14,10 +14,12 @@ identity.
 
 ## How it works
 
-`ticket-handoff.sh` writes `<coordinator-root>/tools/muxy-acelab-handoff/requests/request.json`:
+The handoff uses Muxy only when `terminal.muxy.enabled` is `true` in `ticketkit.json` and it runs inside Muxy.
+
+`ticket-handoff.sh` writes `<workspace-root>/tools/muxy-ticketkit-handoff/requests/request.json`:
 
 ```json
-{ "id": "…", "createdAt": 1780000000000, "directory": "acelab-worktrees/DEMO-700", "command": "/…/.local/start-worker.sh" }
+{ "id": "…", "createdAt": 1780000000000, "directory": "DEMO-700", "command": "/…/.local/start-worker.sh" }
 ```
 
 The file sits inside the active worktree, so Muxy delivers a `file.changed`

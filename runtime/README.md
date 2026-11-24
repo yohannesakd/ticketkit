@@ -148,8 +148,7 @@ Found threads retain archive and deletion timestamps, pending requests, and the 
 `environmentId` comes from the database directory's `environment-id` file.
 A missing environment ID does not make an otherwise readable database unavailable.
 
-The database defaults to `~/.t3-stable-client/userdata/statev2.sqlite`.
-`ACETICKET_T3_STATE_DB` overrides its path. Tests use temporary databases.
+The daemon reads the database that `harness.t3.state_db` names (see `docs/configuration.md`). Tests use temporary databases.
 `RuntimeManager` configuration accepts `t3StateDb` and `t3EnvironmentFile` for isolated embedding.
 The reader uses `node:sqlite` with `readOnly: true`, a 100 ms busy timeout, and a two-second snapshot cache.
 It closes every connection after the snapshot. An unavailable SQLite module is reported as unavailable worker data.

@@ -335,7 +335,7 @@ export class RuntimeManager {
     this.servicePatterns = new Map(this.services.map((service) => [service.name, compileServicePatterns(service)]));
     this.store = new StateStore(stateDir);
     this.factory = new FactoryReader({
-      t3: new T3Threads({ database: config.t3StateDb, environmentFile: config.t3EnvironmentFile }),
+      t3: new T3Threads({ database: config.t3StateDb ?? workspace.t3StateDb, environmentFile: config.t3EnvironmentFile }),
       history: stateDir ? new PhaseHistory(path.join(stateDir, 'phase-history.json')) : null,
     });
     this.state = null;

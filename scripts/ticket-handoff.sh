@@ -7,20 +7,18 @@ set -euo pipefail
 # records, and never starts application services; it only appends verified
 # lifecycle identity after the worker is ready.
 #
-# Muxy is driven directly, because its control socket can open a tab in the
-# ticket's own project. Every other terminal gets a detached session to attach
-# to, which works the same whether the manager runs under iTerm, Ghostty,
-# Terminal, a multiplexer, or an editor's terminal pane.
+# With terminal.muxy.enabled, Muxy is driven directly, because its control
+# socket can open a tab in the ticket's own project. Every other terminal gets a
+# detached session to attach to, which works the same whether the manager runs
+# under iTerm, Ghostty, Terminal, a multiplexer, or an editor's terminal pane.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-COORDINATOR_ROOT="${ACELAB_WORKTREES_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+KIT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TICKET_SESSION_SCRIPT="$SCRIPT_DIR/ticket-session"
 DRY_RUN=0
 PRINT_ONLY=0
 BACKGROUND=0
 PRE_TRUST=1
-CLAUDE_READY_ATTEMPTS="${CLAUDE_READY_ATTEMPTS:-100}"
-CLAUDE_READY_INTERVAL="${CLAUDE_READY_INTERVAL:-0.1}"
 harness=""
 surface_override=""
 model=""
@@ -39,9 +37,9 @@ Usage: ticket-handoff.sh [options] <ticket-id-or-root>
 Starts a worker session for a prepared ticket workspace and hands it the
 verified per-launch prompt prepared by ticket-session.
 
-Under Muxy the session opens as a tab in the ticket's own project. Under any
-other terminal it starts detached, and the command that attaches to it is
-printed.
+Under Muxy, with terminal.muxy.enabled, the session opens as a tab in the
+ticket's own project. Under any other terminal it starts detached, and the
+command that attaches to it is printed.
 
 Options:
   --harness <claude|codex>  Worker harness (default: workspace launch profile, else codex)
@@ -101,6 +99,12 @@ target="${1:-}"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v shasum >/dev/null 2>&1 || die "shasum is required"
 [[ -x "$TICKET_SESSION_SCRIPT" ]] || die "missing ticket session helper: $TICKET_SESSION_SCRIPT"
+load_workspace_config
+CLAUDE_COMMAND="$(config_value '.harness.claude.command')"
+CLAUDE_CONFIG_JSON="$(config_value '.harness.claude.config_json')"
+CLAUDE_READY_ATTEMPTS="$(config_value '.harness.claude.ready_attempts')"
+CLAUDE_READY_INTERVAL="$(config_value '.harness.claude.ready_interval_ms / 1000')"
+MUXY_ENABLED="$(config_value '.terminal.muxy.enabled')"
 
 if [[ "$target" == */* || "$target" == /* ]]; then
   ticket_root="$(cd "$target" 2>/dev/null && pwd -P)" || die "ticket root not found: $target"
@@ -109,6 +113,7 @@ else
 fi
 [[ -d "$ticket_root" ]] || die "ticket root not found: $ticket_root"
 ticket_root="$(cd "$ticket_root" && pwd -P)"
+require_workspace_ticket "$ticket_root"
 
 workspace_state="$ticket_root/.ticket-workspace.json"
 [[ -f "$workspace_state" ]] || die "not a prepared ticket workspace (no .ticket-workspace.json): $ticket_root"
@@ -128,7 +133,7 @@ current_surface="$("$TICKET_SESSION_SCRIPT" detect-surface "$ticket_root" | jq -
 case "$harness" in
   claude) ;;
   codex)
-    die "codex workers are handed off as a standalone Codex task in the acelab-worktrees project, not by this script; no session was started"
+    die "codex workers are handed off as a standalone Codex task in the workspace root project, not by this script; no session was started"
     ;;
   *) die "unsupported harness: $harness" ;;
 esac
@@ -141,9 +146,8 @@ validate_ticket_launch "$ticket_root"
 # Claude asks the worker to confirm trust the first time a session starts in a
 # new directory, which stalls an unattended handoff. The manager prepared this
 # workspace from its own checkouts, so record the answer here instead. Other
-# sessions write the work account's config too, so only install the update when the file has
-# not changed while it was being built.
-CLAUDE_CONFIG_JSON="${CLAUDE_CONFIG_JSON:-$HOME/.claudew/.claude.json}"
+# sessions write harness.claude.config_json too, so only install the update when
+# the file has not changed while it was being built.
 
 ensure_workspace_trust() {
   local config="$CLAUDE_CONFIG_JSON"
@@ -161,7 +165,7 @@ ensure_workspace_trust() {
     return 0
   fi
 
-  local lock="$config.acelab-handoff.lock" lock_attempt lock_acquired=0
+  local lock="$config.ticketkit-handoff.lock" lock_attempt lock_acquired=0
   for lock_attempt in {1..100}; do
     if mkdir "$lock" 2>/dev/null; then
       lock_acquired=1
@@ -172,13 +176,13 @@ ensure_workspace_trust() {
   [[ "$lock_acquired" == "1" ]] || die "timed out waiting for the Claude config lock"
   trap 'rmdir "$lock" 2>/dev/null || true' RETURN EXIT
 
-  local backup="$config.acelab-handoff-backup"
+  local backup="$config.ticketkit-handoff-backup"
   [[ -f "$backup" ]] || cp "$config" "$backup"
 
   local attempt before after tmp
   for attempt in 1 2 3 4 5; do
     before="$(shasum -a 256 "$config" | awk '{print $1}')"
-    tmp="$(mktemp "$config.acelab.XXXXXX")"
+    tmp="$(mktemp "$config.ticketkit.XXXXXX")"
     if ! jq --arg path "$ticket_root" '.projects[$path].hasTrustDialogAccepted = true' "$config" > "$tmp"; then
       rm -f "$tmp"
       note "warning: could not update $config; the worker will answer the trust prompt"
@@ -242,8 +246,12 @@ write_launcher() {
   local detached="$1"
   local bg_flag=""
   local session_flag=""
+  local command unset_line=""
   [[ "$detached" == "1" ]] && bg_flag=" --bg"
   [[ "$detached" != "1" ]] && session_flag=" --session-id \"$session_id\""
+  command="$(printf '%q' "$CLAUDE_COMMAND")"
+  # The config schema limits these to variable names.
+  unset_line="$(config_value '.harness.claude.unset_env | if length == 0 then empty else "unset " + join(" ") + " 2>/dev/null || true" end')"
 
   mkdir -p "$ticket_root/.local"
   cat > "$launcher" <<LAUNCHER_EOF
@@ -253,18 +261,12 @@ set -euo pipefail
 # Generated by ticket-handoff.sh. Starts the worker session for $ticket_id.
 cd "$ticket_root"
 
-# A terminal started from a claudex session re-exports gateway variables that
-# silently route native claude to another provider on API billing. Strip them,
-# along with the manager session's own Claude Code variables.
-unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY \\
-      ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \\
-      ANTHROPIC_DEFAULT_HAIKU_MODEL ANTHROPIC_SMALL_FAST_MODEL CLAUDE_CONFIG_DIR \\
-      CLAUDE_CODE_EFFORT_LEVEL CLAUDE_EFFORT CLAUDECODE CLAUDE_PID \\
-      CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_ENTRYPOINT \\
-      CLAUDE_CODE_EXECPATH CLAUDE_CODE_SESSION_ATTENDED \\
-      CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN 2>/dev/null || true
+# A manager session can export gateway, account, and session variables that
+# route the worker to another provider or account. harness.claude.unset_env
+# lists the variables to remove.
+$unset_line
 
-exec claudew${bg_flag}${session_flag} --name "$session_name" --model "$model" --effort "$effort"${permission_mode:+ --permission-mode \"$permission_mode\"} "\$(cat "$prompt_file")"
+exec $command${bg_flag}${session_flag} --name "$session_name" --model "$model" --effort "$effort"${permission_mode:+ --permission-mode \"$permission_mode\"} "\$(cat "$prompt_file")"
 LAUNCHER_EOF
   chmod +x "$launcher"
 }
@@ -274,15 +276,16 @@ LAUNCHER_EOF
 # Muxy has no CLI, but its control socket takes `open-tab|<json>` from any local
 # process. A directory-only tab needs no consent; a startup command does, and
 # Muxy only asks for consent on behalf of an installed extension, so the
-# acelab-handoff extension under tools/ carries that request when it is present.
+# ticketkit-handoff extension (tools/muxy-handoff) carries that request when it
+# is installed.
 
 MUXY_SUPPORT_DIR="$HOME/Library/Application Support/Muxy"
-MUXY_EXTENSION_DIR="$HOME/.config/muxy/extensions/acelab-handoff"
+MUXY_EXTENSION_DIR="$HOME/.config/muxy/extensions/ticketkit-handoff"
 muxy_tab_only=0
 muxy_project_name=""
 
 muxy_available() {
-  [[ -n "${MUXY_SOCKET_PATH:-}" && -S "${MUXY_SOCKET_PATH:-}" ]] && command -v nc >/dev/null 2>&1
+  [[ "$MUXY_ENABLED" == "true" && -n "${MUXY_SOCKET_PATH:-}" && -S "${MUXY_SOCKET_PATH:-}" ]] && command -v nc >/dev/null 2>&1
 }
 
 muxy_send() {
@@ -300,7 +303,7 @@ muxy_worktree_root() {
 # A tab always opens into the active workspace, so a ticket that lives inside a
 # registered project belongs under that project, not under whichever one happens
 # to be in front. Pick the deepest worktree that contains the ticket root, so a
-# ticket under acelab-worktrees lands there rather than under its acelab parent.
+# ticket lands in the workspace project rather than in a project that contains it.
 muxy_resolve_project() {
   local projects="$MUXY_SUPPORT_DIR/projects.json"
   [[ -f "$projects" ]] || return 1
@@ -342,7 +345,7 @@ muxy_open_via_extension() {
   local relative="$1"
   [[ -d "$MUXY_EXTENSION_DIR" ]] || return 1
 
-  local bridge="$COORDINATOR_ROOT/tools/muxy-acelab-handoff/requests"
+  local bridge="$COORDINATOR_ROOT/tools/muxy-ticketkit-handoff/requests"
   local request="$bridge/request.json"
   local result="$bridge/result.json"
   local request_id="$$-$(date +%s)"
@@ -423,7 +426,7 @@ wait_for_claude_ready() {
   local expected_session="${1:-}" expected_agent="${2:-}"
   local attempt agents_json match
   for ((attempt = 1; attempt <= CLAUDE_READY_ATTEMPTS; attempt++)); do
-    agents_json="$(claudew agents --json --all 2>/dev/null || echo '[]')"
+    agents_json="$("$CLAUDE_COMMAND" agents --json --all 2>/dev/null || echo '[]')"
     match="$(jq -c --arg session "$expected_session" --arg agent "$expected_agent" --arg root "$ticket_root" \
       '[.[] | select(.cwd == $root) | select(if $session != "" then .sessionId == $session else ((.id // "") | ascii_downcase) == ($agent | ascii_downcase) end)] | if length == 1 then {session_id:.[0].sessionId,agent_id:(.[0].id // "")} else empty end' \
       <<< "$agents_json")"
@@ -451,10 +454,10 @@ background_agent_id() {
 
 stop_failed_background() {
   local agent_id="$1"
-  if claudew stop "$agent_id" >/dev/null 2>&1; then
+  if "$CLAUDE_COMMAND" stop "$agent_id" >/dev/null 2>&1; then
     note "stopped unregistered background worker $agent_id"
   else
-    note "warning: could not stop unregistered background worker $agent_id; run: claudew stop $agent_id"
+    note "warning: could not stop unregistered background worker $agent_id; run: $CLAUDE_COMMAND stop $agent_id"
   fi
 }
 
@@ -488,7 +491,7 @@ start_background() {
   write_launcher 1
   bg_output="$("$launcher" 2>&1)" || { printf '%s\n' "$bg_output" >&2; die "the detached session did not start"; }
   printf '%s\n' "$bg_output"
-  agent_id="$(background_agent_id "$bg_output")" || die "Claude started a background session but its exact agent ID could not be read; inspect claudew agents before starting another worker"
+  agent_id="$(background_agent_id "$bg_output")" || die "Claude started a background session but its exact agent ID could not be read; inspect $CLAUDE_COMMAND agents before starting another worker"
   if ! ready="$(wait_for_claude_ready "" "$agent_id")"; then
     stop_failed_background "$agent_id"
     die "Claude did not report background worker $agent_id ready for $ticket_root; launch attempt $launch_id remains recoverable and unregistered"
@@ -501,9 +504,9 @@ start_background() {
   fi
   echo
   if [[ -n "$agent_id" ]]; then
-    note "verified worker $session_id; attach with: claudew attach $agent_id"
+    note "verified worker $session_id; attach with: $CLAUDE_COMMAND attach $agent_id"
   else
-    note "verified worker $session_id; find it with: claudew agents"
+    note "verified worker $session_id; find it with: $CLAUDE_COMMAND agents"
   fi
   summary
 }
@@ -540,9 +543,9 @@ if [[ "$BACKGROUND" == "0" ]] && muxy_available; then
     else
       note "opened a Muxy tab in the ticket root${muxy_project_name:+ under the $muxy_project_name project}; tab creation is not worker readiness"
       if [[ -d "$MUXY_EXTENSION_DIR" ]]; then
-        note "restart Muxy so the acelab-handoff extension can start workers in the tab"
+        note "restart Muxy so the ticketkit-handoff extension can start workers in the tab"
       else
-        note "install tools/muxy-acelab-handoff to start workers directly in the tab"
+        note "run $KIT_ROOT/tools/muxy-handoff/install.sh to start workers directly in the tab"
       fi
       note "starting a background session and resolving its harness-assigned canonical ID"
       start_background

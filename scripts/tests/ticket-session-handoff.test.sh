@@ -5,22 +5,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKTREE_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 TICKET_SESSION="$WORKTREE_ROOT/scripts/ticket-session"
 TICKET_HANDOFF="$WORKTREE_ROOT/scripts/ticket-handoff.sh"
-TEST_ROOT="$(mktemp -d /tmp/acelab-ticket-session-test.XXXXXX)"
-t3_root=""
-auto_root=""
-trap 'rm -rf "$TEST_ROOT" "$t3_root" "$auto_root"' EXIT
+TEST_ROOT="$(cd "$(mktemp -d /tmp/ticketkit-session-test.XXXXXX)" && pwd -P)"
+trap 'rm -rf "$TEST_ROOT"' EXIT
 # A host T3 session must not leak into surface detection; T3 cases set these explicitly.
-unset CODEX_THREAD_ID CODEX_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID
+unset CODEX_THREAD_ID CODEX_SESSION_ID CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID TICKETKIT_RESOLVED_CONFIG
 
+# The workspace config names the claude-wrapper command. Each mock folder holds
+# the mock under the selected name and a failing decoy under the other name.
 MOCK_BIN="$TEST_ROOT/bin"
-mkdir -p "$MOCK_BIN"
+DEFAULT_BIN="$TEST_ROOT/default-bin"
+mkdir -p "$MOCK_BIN" "$DEFAULT_BIN"
 
-cat > "$MOCK_BIN/claude" <<'MOCK_GENERIC_CLAUDE'
+cat > "$TEST_ROOT/decoy" <<'MOCK_DECOY'
 #!/usr/bin/env bash
-echo "Acelab used the generic Claude account instead of claudew" >&2
+echo "the handoff ran $(basename "$0"), which the config does not select" >&2
 exit 1
-MOCK_GENERIC_CLAUDE
-cat > "$MOCK_BIN/claudew" <<'MOCK_CLAUDE'
+MOCK_DECOY
+cat > "$TEST_ROOT/mock-claude" <<'MOCK_CLAUDE'
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -50,7 +51,25 @@ case "${1:-}" in
     ;;
 esac
 MOCK_CLAUDE
-chmod +x "$MOCK_BIN/claude" "$MOCK_BIN/claudew"
+chmod +x "$TEST_ROOT/decoy" "$TEST_ROOT/mock-claude"
+ln -s "$TEST_ROOT/mock-claude" "$MOCK_BIN/claude-wrapper"
+ln -s "$TEST_ROOT/decoy" "$MOCK_BIN/claude"
+ln -s "$TEST_ROOT/mock-claude" "$DEFAULT_BIN/claude"
+ln -s "$TEST_ROOT/decoy" "$DEFAULT_BIN/claude-wrapper"
+
+# write_config FILE JSON: a workspace config at FILE, merged with JSON.
+write_config() {
+  jq -n --arg root "$TEST_ROOT" --argjson extra "$2" '{
+    workspace: {root: $root},
+    repos: [{name: "backend", source: ($root + "/source")}],
+    harness: {
+      claude: {command: "claude-wrapper", config_json: ($root + "/claude.json")},
+      t3: {state_db: ($root + "/t3-state.sqlite"), provider_instance: "work_instance"}
+    }
+  } * $extra' > "$1"
+}
+write_config "$TEST_ROOT/ticketkit.json" '{}'
+export TICKETKIT_CONFIG="$TEST_ROOT/ticketkit.json"
 
 new_fixture() {
   local name="$1"
@@ -122,9 +141,33 @@ jq -n --arg session "$interactive_session" --arg cwd "$(cd "$interactive_root" &
 jq -e '.worker.sessions[0].verification.identity_mode == "preassigned"' \
   "$interactive_root/.ticket-workspace.json" >/dev/null
 
+# A plain claude configuration: the default command, and its own trust file.
+default_root="$(new_fixture default-command)"
+jq 'del(.harness.claude.command)' "$TEST_ROOT/ticketkit.json" > "$TEST_ROOT/default-config.json"
+printf '{"projects":{}}\n' > "$TEST_ROOT/claude.json"
+PATH="$DEFAULT_BIN:$PATH" TICKETKIT_CONFIG="$TEST_ROOT/default-config.json" MOCK_CLAUDE_MODE=ready \
+  "$TICKET_HANDOFF" --harness claude --background "$default_root" > "$TEST_ROOT/default-output.txt"
+jq -e --arg session "$MOCK_SESSION_ID" '.worker.sessions[0].ref.session_id == $session' \
+  "$default_root/.ticket-workspace.json" >/dev/null
+rg -x 'exec claude --bg .*' "$default_root/.local/start-worker.sh" >/dev/null
+jq -e --arg root "$default_root" '.projects[$root].hasTrustDialogAccepted == true' "$TEST_ROOT/claude.json" >/dev/null
+rg 'attach with: claude attach a1b2c3d4' "$TEST_ROOT/default-output.txt" >/dev/null
+rg -x 'unset ANTHROPIC_BASE_URL .* CLAUDE_CODE_MESSAGING_TOKEN 2>/dev/null \|\| true' "$ready_root/.local/start-worker.sh" >/dev/null
+rg -x 'exec claude-wrapper --bg .*' "$ready_root/.local/start-worker.sh" >/dev/null
+
+# A ticket folder outside the workspace root is refused before any change.
+outside_root="$(new_fixture outside "$TEST_ROOT/nested/outside")"
+if "$TICKET_SESSION" prepare "$outside_root" --to claude > "$TEST_ROOT/outside-output.txt" 2>&1; then
+  echo "ticket-session accepted a ticket outside the workspace root" >&2
+  exit 1
+fi
+rg 'ticket root is not in the workspace root' "$TEST_ROOT/outside-output.txt" >/dev/null
+[[ ! -d "$outside_root/.local" ]]
+
 timeout_root="$(new_fixture timeout)"
 rm -f "$MOCK_CLAUDE_AGENTS" "$MOCK_CLAUDE_STOP_LOG"
-if MOCK_CLAUDE_MODE=timeout CLAUDE_READY_ATTEMPTS=1 CLAUDE_READY_INTERVAL=0.01 \
+write_config "$TEST_ROOT/timeout.json" '{"harness":{"claude":{"ready_attempts":1,"ready_interval_ms":10}}}'
+if MOCK_CLAUDE_MODE=timeout TICKETKIT_CONFIG="$TEST_ROOT/timeout.json" \
   "$TICKET_HANDOFF" --harness claude --background --no-trust "$timeout_root" \
   > "$TEST_ROOT/timeout-output.txt" 2>&1; then
   echo "timed-out background launch unexpectedly succeeded" >&2
@@ -168,8 +211,8 @@ rg 'legacy session records need exact recovery' "$TEST_ROOT/legacy-output.txt" >
 cmp "$TEST_ROOT/legacy-state.json" "$legacy_root/.ticket-workspace.json"
 [[ ! -d "$legacy_root/.local" ]]
 
-t3_root="$(new_fixture t3 "$(mktemp -d "$WORKTREE_ROOT/.ticket-session-t3.XXXXXX")")"
-export T3_STATE_DB="$TEST_ROOT/t3-state.sqlite"
+t3_root="$(new_fixture t3)"
+T3_STATE_DB="$TEST_ROOT/t3-state.sqlite"
 t3_thread="33333333-3333-4333-8333-333333333333"
 t3_project="t3-manager-project"
 t3_provider_thread="44444444-4444-4444-8444-444444444444"
@@ -267,7 +310,7 @@ import sys
 with sqlite3.connect(sys.argv[1]) as connection:
     connection.execute("UPDATE projection_threads SET model_selection_json = '{\"instanceId\":\"codex\",\"model\":\"gpt-6-luna\"}' WHERE thread_id = ?", (sys.argv[2],))
 PY
-python3 - "$T3_STATE_DB" "$t3_project" "$WORKTREE_ROOT" <<'PY'
+python3 - "$T3_STATE_DB" "$t3_project" "$TEST_ROOT" <<'PY'
 from pathlib import Path
 import sqlite3
 import sys
@@ -278,10 +321,10 @@ PY
 if "$TICKET_SESSION" register "$t3_root" --launch-id "$t3_launch" --harness t3 \
   --provider codex --session-id "$t3_thread" --project-id "$t3_project" \
   --verification-source t3-thread-create-result > "$TEST_ROOT/t3-parent-project.txt" 2>&1; then
-  echo "T3 registration accepted the parent acelab project" >&2
+  echo "T3 registration accepted the parent project of the workspace root" >&2
   exit 1
 fi
-python3 - "$T3_STATE_DB" "$t3_project" "$WORKTREE_ROOT" <<'PY'
+python3 - "$T3_STATE_DB" "$t3_project" "$TEST_ROOT" <<'PY'
 import sqlite3
 import sys
 with sqlite3.connect(sys.argv[1]) as connection:
@@ -298,35 +341,38 @@ jq -e --arg id "$t3_thread" '
 ' "$t3_root/.ticket-workspace.json" >/dev/null
 CODEX_THREAD_ID="$t3_provider_thread" "$TICKET_SESSION" detect-surface "$t3_root" \
   | jq -e --arg id "$t3_thread" '.surface == "t3" and .thread_id == $id and .model == "gpt-6-luna" and .compatible == true' >/dev/null
-python3 - "$T3_STATE_DB" "$t3_project" "$t3_root" "$t3_launch" "$WORKTREE_ROOT/scripts/t3-thread-state.py" <<'PY'
+python3 - "$T3_STATE_DB" "$t3_project" "$t3_root" "$t3_launch" "$WORKTREE_ROOT/scripts/t3-thread-state.py" "$TEST_ROOT" <<'PY'
 import json
 import sqlite3
 import subprocess
 import sys
 
-database, project, root, launch, helper = sys.argv[1:]
+database, project, root, launch, helper, workspace = sys.argv[1:]
 thread = '55555555-5555-4555-8555-555555555555'
 with sqlite3.connect(database) as connection:
     connection.execute("INSERT INTO projection_threads VALUES (?, ?, NULL, 'turn-1', '{}', NULL)", (thread, project))
     connection.execute("INSERT INTO projection_thread_sessions VALUES (?, 'claudeAgent', 'ready')", (thread,))
     connection.execute("INSERT INTO projection_thread_messages VALUES (?, 'user', ?, '2026-01-01T00:00:00Z', 'claude-message')",
                        (thread, f'Launch ID: `{launch}`'))
-command = [sys.executable, helper, 'verify', '--thread-id', thread, '--project-id', project,
-           '--provider', 'claude', '--model', 'claude-opus-5-5', '--ticket-root', root, '--launch-id', launch]
-for instance in (None, 'claude_personal', 'claudeAgent', 'claude_work'):
+command = [sys.executable, helper, '--state-db', database, 'verify', '--thread-id', thread, '--project-id', project,
+           '--provider', 'claude', '--model', 'claude-opus-5-5', '--ticket-root', root, '--launch-id', launch,
+           '--workspace-root', workspace]
+for instance in (None, 'other_instance', 'claudeAgent', 'work_instance'):
     selection = {'model': 'claude-opus-5-5'}
     if instance is not None:
         selection['instanceId'] = instance
     with sqlite3.connect(database) as connection:
         connection.execute('UPDATE projection_threads SET model_selection_json = ? WHERE thread_id = ?',
                            (json.dumps(selection), thread))
-    result = subprocess.run(command, capture_output=True, text=True)
-    if instance == 'claude_work':
+    # Without a configured instance, any instance is accepted.
+    assert subprocess.run(command, capture_output=True, text=True).returncode == 0, instance
+    result = subprocess.run(command + ['--provider-instance', 'work_instance'], capture_output=True, text=True)
+    if instance == 'work_instance':
         assert result.returncode == 0, result.stderr
     else:
-        assert result.returncode != 0 and 'must use the claude_work' in result.stderr, (instance, result)
+        assert result.returncode != 0 and 'must use the work_instance' in result.stderr, (instance, result)
 PY
-auto_root="$(new_fixture t3-auto "$(mktemp -d "$WORKTREE_ROOT/.ticket-session-t3-auto.XXXXXX")")"
+auto_root="$(new_fixture t3-auto)"
 CODEX_THREAD_ID="$t3_provider_thread" "$TICKET_SESSION" prepare "$auto_root" --to codex \
   | jq -e '.target.surface == "t3" and .target.model == "gpt-6-luna"' >/dev/null
 if CODEX_THREAD_ID="$t3_provider_thread" "$TICKET_HANDOFF" --dry-run "$auto_root" \

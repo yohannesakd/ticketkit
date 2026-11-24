@@ -51,5 +51,48 @@
       "field": "source_url",
       "label": "Source"
     }
+  },
+  "harness": {
+    "claude": {
+      "command": "claude",
+      "config_json": "~/.claude.json",
+      "unset_env": [
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL",
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_CODE_EFFORT_LEVEL",
+        "CLAUDE_EFFORT",
+        "CLAUDECODE",
+        "CLAUDE_PID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CLAUDE_CODE_EXECPATH",
+        "CLAUDE_CODE_SESSION_ATTENDED",
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_MESSAGING_TOKEN"
+      ],
+      "ready_attempts": 100,
+      "ready_interval_ms": 100
+    },
+    "t3": {
+      "state_db": null,
+      "provider_instance": null
+    }
+  },
+  "terminal": {
+    "muxy": {
+      "enabled": false
+    }
+  },
+  "sessions": {
+    "takeover_skill": "session-takeover",
+    "transcript_tool": "~/.agents/skills/agent-transcript/scripts/agent-transcript"
   }
 }

@@ -1,4 +1,4 @@
-// Acelab worker handoff bridge.
+// Ticket worker handoff bridge.
 //
 // Muxy's own socket accepts `open-tab` from any local caller, but a startup
 // command needs runtime consent, and consent can only be attributed to an
@@ -9,7 +9,7 @@
 // The consent prompt appears the first time a command runs. Choose
 // "Allow & remember" and later handoffs open without a prompt.
 
-const REQUEST_SUFFIX = "/muxy-acelab-handoff/requests/request.json";
+const REQUEST_SUFFIX = "/muxy-ticketkit-handoff/requests/request.json";
 const MAX_REQUEST_AGE_MS = 60000;
 const handled = new Set();
 
@@ -21,7 +21,7 @@ async function writeResult(requestPath, payload) {
   try {
     await muxy.files.write(resultPathFor(requestPath), JSON.stringify(payload));
   } catch (err) {
-    console.error("[acelab-handoff] could not write result:", String(err));
+    console.error("[ticketkit-handoff] could not write result:", String(err));
   }
 }
 
@@ -66,4 +66,4 @@ muxy.events.subscribe("file.changed", (payload) => {
   }
 });
 
-console.log("[acelab-handoff] watching for worker handoff requests");
+console.log("[ticketkit-handoff] watching for worker handoff requests");

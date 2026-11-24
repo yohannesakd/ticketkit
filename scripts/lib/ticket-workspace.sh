@@ -11,7 +11,14 @@ load_workspace_config() {
     command -v node >/dev/null 2>&1 || die "node is required"
     TICKETKIT_RESOLVED_CONFIG="$(node "$TICKETKIT_CLI" config show)" || die "could not resolve the ticketkit config"
   fi
+  export TICKETKIT_RESOLVED_CONFIG
   set_workspace_root
+}
+
+# Ticket folders are direct children of the workspace root. A ticket elsewhere
+# would get the harness settings of this workspace, so refuse it.
+require_workspace_ticket() {
+  [[ "$(dirname "$1")" == "$COORDINATOR_ROOT" ]] || die "ticket root is not in the workspace root $COORDINATOR_ROOT: $1"
 }
 
 set_workspace_root() {

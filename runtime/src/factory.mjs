@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { T3Threads, MAX_THREADS } from './t3-threads.mjs';
+import { MAX_THREADS } from './t3-threads.mjs';
 
 export const STATIONS = ['workspace', 'current-state', 'product', 'technical-plan', 'build', 'delivery', 'close'];
 const FILE_LIMIT = 1024 * 1024;
@@ -175,7 +175,7 @@ export function deriveFactory(fields, workers, { workspace = false, archived = f
 }
 
 export class FactoryReader {
-  constructor({ t3 = new T3Threads(), history = null, cacheLimit = CACHE_LIMIT } = {}) {
+  constructor({ t3, history = null, cacheLimit = CACHE_LIMIT } = {}) {
     this.t3 = t3;
     this.history = history;
     this.cache = new Map();

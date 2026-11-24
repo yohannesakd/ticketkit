@@ -70,6 +70,7 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `runtime` | The retry, startup, and stop timing of the runtime. See [Runtime timing](#runtime-timing). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
+| `harness`, `terminal`, `sessions` | How the scripts start, find, and verify worker sessions. See [Worker sessions](#worker-sessions). |
 
 For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.
 
@@ -175,6 +176,24 @@ The names `ok` and `check` are reserved.
 | `stop_grace_ms`, `stop_kill_grace_ms` | 5000, 3000 | The wait after SIGTERM, then after SIGKILL. |
 | `port_release_grace_ms`, `port_release_stable_ms` | 5000, 250 | The wait for a stopped service to release its port, and how long the port must stay free. |
 | `late_port_release_stable_ms` | 4000 | How long the port must stay free after a stop that watches for a late listener. |
+
+## Worker sessions
+
+`ticket-handoff.sh` and `ticket-session` read these keys. They look up the config like the other workspace scripts, and they refuse a ticket folder that is not directly in `workspace.root`.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `harness.claude.command` | `claude` | The command that starts and lists native Claude workers. Use a wrapper to select an account. A value that contains a slash is a path from the folder of `ticketkit.json`. |
+| `harness.claude.config_json` | `~/.claude.json` | The config file of that command. The handoff records workspace trust for the ticket folder in it, and keeps one backup next to it. |
+| `harness.claude.unset_env` | The Anthropic gateway and Claude Code session variables | The variables that the worker launcher removes. A manager session can export variables that route the worker to another account. A list replaces the default list. |
+| `harness.claude.ready_attempts`, `ready_interval_ms` | 100, 100 | How often, and how many times, the handoff reads `<command> agents` before the worker is not ready. |
+| `harness.t3.state_db` | `userdata/statev2.sqlite` in `T3CODE_HOME`, else in the folder above the `bin` folder of `T3CODE_CLI_PATH`, else in `~/.t3` | The T3 server database that registration and the dashboard read. The runtime daemon has no T3 variables, so set this key for a T3 server outside `~/.t3`. |
+| `harness.t3.provider_instance` | none | When set, a Claude worker in T3 must use this provider instance. |
+| `terminal.muxy.enabled` | `false` | Open the worker in a Muxy tab when the handoff runs inside Muxy. Install `tools/muxy-handoff` to let the tab start the worker. |
+| `sessions.takeover_skill` | `session-takeover` | The skill that the takeover prompt tells a successor to use. |
+| `sessions.transcript_tool` | `~/.agents/skills/agent-transcript/scripts/agent-transcript` | The command that `ticket-session recover` and `adopt` use to find and resolve exact sessions. |
+
+A T3 worker thread must belong to the T3 project of `workspace.root`.
 
 ## Run two workspaces on one computer
 

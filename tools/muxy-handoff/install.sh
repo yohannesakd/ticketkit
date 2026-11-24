@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs (or removes) the acelab-handoff Muxy extension. Muxy loads extensions
+# Installs (or removes) the ticketkit-handoff Muxy extension. Muxy loads extensions
 # from ~/.config/muxy/extensions/<id> and enables them through its own defaults
 # key, so installing is a copy plus that flag. Muxy must be restarted, or the
 # extension reloaded from its Extensions modal, before the change takes effect.
 
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EXTENSION_ID="acelab-handoff"
+EXTENSION_ID="ticketkit-handoff"
 TARGET_DIR="$HOME/.config/muxy/extensions/$EXTENSION_ID"
 DEFAULTS_DOMAIN="com.muxy.app"
 DEFAULTS_KEY="muxy.ext.enabled.$EXTENSION_ID"

@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 
 export const MAX_THREADS = 128;
@@ -12,7 +11,7 @@ const ACTIVITY_TYPES = ['command_execution', 'file_change', 'dynamic_tool', 'fil
 const TERMINAL = new Set(['completed', 'interrupted', 'failed', 'cancelled']);
 
 export class T3Threads {
-  constructor({ database = process.env.ACETICKET_T3_STATE_DB || path.join(os.homedir(), '.t3-stable-client/userdata/statev2.sqlite'), environmentFile = path.join(path.dirname(database), 'environment-id'), ttlMs = 2_000 } = {}) {
+  constructor({ database, environmentFile = path.join(path.dirname(database), 'environment-id'), ttlMs = 2_000 } = {}) {
     this.database = database;
     this.environmentFile = environmentFile;
     this.ttlMs = ttlMs;

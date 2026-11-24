@@ -3,7 +3,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_LIB="$SCRIPT_DIR/lib/ticket-session-state.jq"
-AGENT_TRANSCRIPT="${AGENT_TRANSCRIPT:-$HOME/.agents/skills/agent-transcript/scripts/agent-transcript}"
 T3_STATE="$SCRIPT_DIR/t3-thread-state.py"
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
 ISO_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
@@ -38,6 +37,19 @@ die() {
 }
 
 source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+
+t3_state() {
+  python3 "$T3_STATE" --state-db "$T3_STATE_DB" "$@"
+}
+
+load_session_settings() {
+  load_workspace_config
+  AGENT_TRANSCRIPT="$(config_value '.sessions.transcript_tool')"
+  TAKEOVER_SKILL="$(config_value '.sessions.takeover_skill')"
+  CLAUDE_COMMAND="$(config_value '.harness.claude.command')"
+  T3_STATE_DB="$(config_value '.harness.t3.state_db')"
+  T3_PROVIDER_INSTANCE="$(config_value '.harness.t3.provider_instance // empty')"
+}
 
 require_tools() {
   command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -281,7 +293,7 @@ command_prepare() {
   profile_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$state")"
   if [[ -z "$surface" ]]; then
     surface="$profile_surface"
-    detected_context="$(python3 "$T3_STATE" detect --ticket-root "$root")" || die "could not detect current thread surface"
+    detected_context="$(t3_state detect --ticket-root "$root")" || die "could not detect current thread surface"
     detected_surface="$(jq -r '.surface' <<< "$detected_context")"
     [[ "$detected_surface" == "t3" ]] && surface="t3"
     if [[ "$detected_surface" == "t3" ]] && ! jq -e '.compatible == true' <<< "$detected_context" >/dev/null; then
@@ -337,7 +349,7 @@ command_prepare() {
     printf 'Launch ID: `%s`\n\n' "$launch_id"
     printf 'Remain read-only until `.ticket-workspace.json` contains a `primary-worker` session with this exact launch ID. Registration happens after harness readiness, so the entry may not exist when this prompt first runs. Wait and re-read the file until it appears; do not exit, begin takeover, or change ticket or application state while waiting. Stop only if the manager explicitly reports that this launch was failed or cancelled.\n'
     if [[ "$session_count" != "0" ]]; then
-      printf '\nBefore normal ticket work, use the `session-takeover` skill. Read these exact registered predecessors oldest first (the skill expands their registered ancestry):\n\n%s\n' "$predecessor_lines"
+      printf '\nBefore normal ticket work, use the `%s` skill. Read these exact registered predecessors oldest first (the skill expands their registered ancestry):\n\n%s\n' "$TAKEOVER_SKILL" "$predecessor_lines"
       printf '\nReconcile them with current records and state the recovered position before changing application code. Resume the phase already reached.\n'
     fi
   } > "$prompt_file"
@@ -437,13 +449,15 @@ command_register() {
   if [[ "$harness" == "t3" ]]; then
     [[ "$verification_source" == "t3-thread-create-result" ]] || die "T3 registration requires --verification-source t3-thread-create-result"
     [[ -n "$project_id" ]] || die "T3 registration requires --project-id"
-    python3 "$T3_STATE" verify --thread-id "$session_id" --project-id "$project_id" \
+    local instance_args=()
+    [[ -n "$T3_PROVIDER_INSTANCE" ]] && instance_args=(--provider-instance "$T3_PROVIDER_INSTANCE")
+    t3_state verify --thread-id "$session_id" --project-id "$project_id" \
       --provider "$provider" --model "$(jq -r '.target.model' "$attempt_file")" \
-      --ticket-root "$root" --launch-id "$launch_id" \
+      --ticket-root "$root" --launch-id "$launch_id" --workspace-root "$COORDINATOR_ROOT" "${instance_args[@]}" \
       --prompt-file "$(jq -r '.prompt_file' "$attempt_file")" >/dev/null || die "T3 thread readiness or identity verification failed"
   elif [[ "$harness" == "claude" ]]; then
     [[ "$verification_source" == "claude-agents" ]] || die "Claude registration requires --verification-source claude-agents"
-    command -v claudew >/dev/null 2>&1 || die "claudew is required to verify Claude work-account registration"
+    command -v "$CLAUDE_COMMAND" >/dev/null 2>&1 || die "$CLAUDE_COMMAND is required to verify Claude registration"
 
     local expected_session agents_json matching_agents
     expected_session="$(jq -r '.expected_session_id // empty' "$attempt_file")"
@@ -455,11 +469,11 @@ command_register() {
       verification_identity_mode="background-discovered"
     fi
 
-    agents_json="$(claudew agents --json --all 2>/dev/null || echo '[]')"
+    agents_json="$("$CLAUDE_COMMAND" agents --json --all 2>/dev/null || echo '[]')"
     matching_agents="$(jq --arg session "${session_id,,}" --arg root "$(jq -r '.ticket_root' "$attempt_file")" --arg agent "${agent_id,,}" \
       '[.[] | select(((.sessionId // "") | ascii_downcase) == $session and .cwd == $root and ($agent == "" or ((.id // "") | ascii_downcase) == $agent))] | length' \
       <<< "$agents_json")"
-    [[ "$matching_agents" == "1" ]] || die "Claude registration requires exactly one matching claudew agents record"
+    [[ "$matching_agents" == "1" ]] || die "Claude registration requires exactly one matching $CLAUDE_COMMAND agents record"
   else
     [[ "$verification_source" == "codex-create-thread-result" ]] || die "Codex registration requires --verification-source codex-create-thread-result"
     [[ -n "$project_id" ]] || die "Codex registration requires --project-id"
@@ -524,8 +538,10 @@ main() {
   shift
   local root
   root="$(resolve_root "$input")"
+  load_session_settings
+  require_workspace_ticket "$root"
   case "$command" in
-    detect-surface) python3 "$T3_STATE" detect --ticket-root "$root" ;;
+    detect-surface) t3_state detect --ticket-root "$root" ;;
     migrate) command_migrate "$root" "$@" ;;
     lineage) command_lineage "$root" "$@" ;;
     recover) command_recover "$root" "$@" ;;

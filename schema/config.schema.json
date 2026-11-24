@@ -348,6 +348,78 @@
           }
         }
       }
+    },
+    "harness": {
+      "description": "How the scripts start and verify worker sessions.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claude": {
+          "description": "Native Claude Code workers.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "description": "The Claude Code command, for example a wrapper that selects an account. A command that contains a slash is a path from the folder of ticketkit.json. Default: claude.",
+              "type": "string",
+              "minLength": 1
+            },
+            "config_json": {
+              "description": "The Claude config file of that command. The handoff records workspace trust for the ticket folder in it. Default: ~/.claude.json.",
+              "type": "string",
+              "minLength": 1
+            },
+            "unset_env": {
+              "description": "Variables that the worker launcher removes before it starts Claude, so that a manager session cannot pass its account, gateway, or session to the worker. Replaces the default list.",
+              "type": "array",
+              "items": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" }
+            },
+            "ready_attempts": { "description": "How many times the handoff reads the agents of the command before the worker is not ready. Default: 100.", "type": "integer", "minimum": 1 },
+            "ready_interval_ms": { "description": "The wait between those reads. Default: 100.", "type": "integer", "minimum": 1 }
+          }
+        },
+        "t3": {
+          "description": "T3 Code workers.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state_db": {
+              "description": "The statev2.sqlite file of the T3 server. Default: userdata/statev2.sqlite in T3CODE_HOME, else in the folder above the bin folder of T3CODE_CLI_PATH, else in ~/.t3. The runtime daemon has no T3 variables, so set this for a T3 server outside ~/.t3.",
+              "type": ["string", "null"],
+              "minLength": 1
+            },
+            "provider_instance": {
+              "description": "The T3 provider instance that Claude workers must use, for example one that a work account owns. Without one, any instance is accepted.",
+              "type": ["string", "null"],
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "terminal": {
+      "description": "Terminal integrations of the handoff.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "muxy": {
+          "description": "Muxy tabs.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "description": "Open the worker in a Muxy tab of the ticket project when the handoff runs inside Muxy. Default: false.", "type": "boolean" }
+          }
+        }
+      }
+    },
+    "sessions": {
+      "description": "Session lineage tools.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "takeover_skill": { "description": "The skill that a successor worker uses to read its predecessors. The takeover prompt names it. Default: session-takeover.", "type": "string", "minLength": 1 },
+        "transcript_tool": { "description": "The agent-transcript command that finds and resolves exact sessions for recover and adopt.", "type": "string", "minLength": 1 }
+      }
     }
   }
 }

@@ -235,6 +235,12 @@ function safeId(name) {
   return id || 'workspace';
 }
 
+// T3 exports T3CODE_HOME, or only its CLI wrapper path <T3CODE_HOME>/bin/t3, to its sessions.
+function defaultT3StateDb(env) {
+  const home = env.T3CODE_HOME || (env.T3CODE_CLI_PATH ? path.dirname(path.dirname(env.T3CODE_CLI_PATH)) : path.join(env.HOME || os.homedir(), '.t3'));
+  return path.join(home, 'userdata', 'statev2.sqlite');
+}
+
 function platformStateBase() {
   const home = process.env.HOME || os.homedir();
   if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'ticketkit');
@@ -257,6 +263,7 @@ export function loadWorkspace(options = {}) {
     dependencies: config.dependencies,
     runtime: config.runtime,
     containerCommand: config.install.container_command,
+    t3StateDb: config.harness.t3.state_db,
   };
 }
 
@@ -284,6 +291,11 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   install.gh_config_dir = expandPath(install.gh_config_dir, base);
   if (install.container_command.includes('/')) install.container_command = expandPath(install.container_command, base);
   config.deploy.module = expandPath(config.deploy.module, base);
+  const { claude, t3 } = config.harness;
+  if (claude.command.includes('/')) claude.command = expandPath(claude.command, base);
+  claude.config_json = expandPath(claude.config_json, base);
+  t3.state_db = expandPath(t3.state_db ?? defaultT3StateDb(env), base);
+  config.sessions.transcript_tool = expandPath(config.sessions.transcript_tool, base);
   config.dependencies = config.dependencies.map((dependency) => ({
     name: dependency.name,
     label: dependency.label ?? dependency.name,

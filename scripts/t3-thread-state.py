@@ -11,26 +11,9 @@ import sys
 import time
 
 
-def database_path() -> Path:
-    configured = os.environ.get("T3_STATE_DB")
-    if configured:
-        return Path(configured).expanduser()
-    home = os.environ.get("T3CODE_HOME")
-    cli = os.environ.get("T3CODE_CLI_PATH")
-    if home:
-        base = Path(home).expanduser()
-    elif cli:
-        # T3 writes its CLI wrapper to <T3CODE_HOME>/bin/t3 and exports only the CLI path to provider sessions.
-        base = Path(cli).parents[1]
-    else:
-        base = Path.home() / ".t3"
-    return base / "userdata" / "statev2.sqlite"
-
-
-def connect() -> sqlite3.Connection:
-    database = database_path()
+def connect(database: Path) -> sqlite3.Connection:
     if not database.is_file():
-        raise ValueError(f"T3 state database not found: {database}; set T3_STATE_DB to the T3 server's statev2.sqlite")
+        raise ValueError(f"T3 state database not found: {database}; set harness.t3.state_db to the T3 server's statev2.sqlite")
     connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
     connection.row_factory = sqlite3.Row
     return connection
@@ -40,15 +23,15 @@ def provider_name(value: str) -> str:
     return "claude" if value == "claudeAgent" else value
 
 
-def find_current(ticket_root: Path) -> dict:
+def find_current(database: Path, ticket_root: Path) -> dict:
     candidates = [
         ("codex", os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")),
         ("claude", os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID")),
     ]
     candidates = [(provider, session) for provider, session in candidates if session]
-    if not candidates or not database_path().is_file():
+    if not candidates or not database.is_file():
         return {"surface": "unknown", "reason": "no provider session identity or T3 state database"}
-    with closing(connect()) as connection:
+    with closing(connect(database)) as connection:
         load = v2_sessions if has_table(connection, "orchestration_v2_projection_threads") else legacy_sessions
         matches = []
         for provider, session in candidates:
@@ -143,10 +126,10 @@ def v2_thread(connection: sqlite3.Connection, thread_id: str):
     return rows, message
 
 
-def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_root: Path, launch_id: str,
-           prompt_file=None) -> dict:
+def verify(database: Path, workspace_root: Path, provider_instance, thread_id: str, project_id: str, provider: str,
+           model: str, ticket_root: Path, launch_id: str, prompt_file=None) -> dict:
     expected_prompt = prompt_file.read_text().strip() if prompt_file else None
-    with closing(connect()) as connection:
+    with closing(connect(database)) as connection:
         load = v2_thread if has_table(connection, "orchestration_v2_projection_threads") else legacy_thread
         deadline = time.monotonic() + 30
         while True:
@@ -157,16 +140,15 @@ def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_ro
             root = Path(row["workspace_root"]).resolve()
             if row["project_id"] != project_id:
                 raise ValueError("T3 thread belongs to a different project")
-            expected_root = Path(__file__).resolve().parent.parent
-            if root != expected_root or ticket_root.parent != expected_root:
-                raise ValueError("T3 worker thread must use the acelab-worktrees project")
+            if root != workspace_root or ticket_root.parent != workspace_root:
+                raise ValueError(f"T3 worker thread must use the project of the workspace root {workspace_root}")
             if row["worktree_path"]:
                 raise ValueError("T3 created another worktree; ticket workers must use the prepared workspace")
             if row["provider_name"] and provider_name(row["provider_name"]) != provider:
                 raise ValueError("T3 thread started with a different provider")
             selection = json.loads(row["model_selection_json"] or "{}")
-            if provider == "claude" and selection.get("instanceId") != "claude_work":
-                raise ValueError("Acelab Claude workers must use the claude_work provider instance")
+            if provider == "claude" and provider_instance and selection.get("instanceId") != provider_instance:
+                raise ValueError(f"Claude workers must use the {provider_instance} provider instance")
             if selection.get("model") != model:
                 raise ValueError("T3 thread started with a different model")
             if first_message and f"Launch ID: `{launch_id}`" not in first_message["text"]:
@@ -183,6 +165,7 @@ def verify(thread_id: str, project_id: str, provider: str, model: str, ticket_ro
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--state-db", type=Path, required=True)
     subcommands = parser.add_subparsers(dest="command", required=True)
     detect = subcommands.add_parser("detect")
     detect.add_argument("--ticket-root", type=Path, required=True)
@@ -194,10 +177,13 @@ def main() -> None:
     check.add_argument("--ticket-root", type=Path, required=True)
     check.add_argument("--launch-id", required=True)
     check.add_argument("--prompt-file", type=Path)
+    check.add_argument("--workspace-root", type=Path, required=True)
+    check.add_argument("--provider-instance")
     args = parser.parse_args()
-    result = find_current(args.ticket_root.resolve()) if args.command == "detect" else verify(
-        args.thread_id, args.project_id, args.provider, args.model, args.ticket_root.resolve(), args.launch_id,
-        args.prompt_file
+    database = args.state_db.expanduser()
+    result = find_current(database, args.ticket_root.resolve()) if args.command == "detect" else verify(
+        database, args.workspace_root.resolve(), args.provider_instance, args.thread_id, args.project_id, args.provider,
+        args.model, args.ticket_root.resolve(), args.launch_id, args.prompt_file
     )
     print(json.dumps(result))
 

@@ -29,6 +29,17 @@ test('derives workspace and install settings from the config location', () => {
   assert.deepEqual([tuned.max_retries, tuned.stop_grace_ms], [0, 5000]);
 });
 
+test('finds the T3 database from the config, then from the T3 variables, then in ~/.t3', () => {
+  const configPath = writeConfig({ repos: [{ name: 'app', source: '.' }], harness: { claude: { command: 'bin/claude' } } });
+  const stateDb = (env) => loadConfig({ configPath, env }).config.harness.t3.state_db;
+  assert.equal(stateDb({ T3CODE_HOME: '/t3home', T3CODE_CLI_PATH: '/other/bin/t3' }), '/t3home/userdata/statev2.sqlite');
+  assert.equal(stateDb({ T3CODE_CLI_PATH: '/t3cli/bin/t3' }), '/t3cli/userdata/statev2.sqlite');
+  assert.equal(stateDb({ HOME: '/home/me' }), '/home/me/.t3/userdata/statev2.sqlite');
+  const explicit = writeConfig({ repos: [{ name: 'app', source: '.' }], harness: { t3: { state_db: 'state.sqlite' } } });
+  assert.equal(loadConfig({ configPath: explicit, env: { T3CODE_HOME: '/t3home' } }).config.harness.t3.state_db, path.join(fs.realpathSync(path.dirname(explicit)), 'state.sqlite'));
+  assert.equal(loadConfig({ configPath, env: {} }).config.harness.claude.command, path.join(fs.realpathSync(path.dirname(configPath)), 'bin/claude'));
+});
+
 test('finds the nearest config above the working folder unless one is named', () => {
   const nested = path.join(fixtures, 'web-and-api', 'some', 'folder');
   assert.equal(findConfigPath({ env: {}, cwd: nested }), path.join(fixtures, 'web-and-api', 'ticketkit.json'));
@@ -86,6 +97,7 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos, dependencies: [{ name: 'db', port: 5432, container: 'db', checks: [{ name: 'responds', exec: ['true'], match: '(' }] }] }, /dependencies\[0\]\.checks\[0\]\.match is not a valid regular expression/],
     [{ repos, dependencies: [{ name: 'db' }] }, /dependencies\[0\]\.port is required/],
     [{ repos, runtime: { retry_ms: 1 } }, /runtime\.retry_ms is not a known setting/],
+    [{ repos, harness: { claude: { unset_env: ['OK', 'X; rm -rf ~'] } } }, /harness\.claude\.unset_env\[1\] must match/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });
