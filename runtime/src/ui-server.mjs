@@ -193,6 +193,7 @@ function projectTicket(ticket, manager, { includePaths = false } = {}) {
     schemaVersion: '1',
     id: ticket?.id || null,
     ...(ticket?.title ? { title: ticket.title } : {}),
+    ...(ticket?.baseRef ? { baseRef: String(ticket.baseRef).replace(/^refs\/heads\//, '') } : {}),
     ready,
     ...(ticket?.factory ? { factory: ticket.factory } : {}),
     ports: ticket?.ports || {},
@@ -419,7 +420,7 @@ async function checkApplication(manager, ticketInput, role) {
 function actionStatus(error) {
   if (error instanceof RuntimeError && ['confirmation-required', 'invalid-request', 'ticket-required', 'invalid-role', 'invalid-link', 'request-content-type-required', 'request-origin-refused', 'invalid-option', 'invalid-git-ref'].includes(error.code)) return 400;
   if (error instanceof RuntimeError && ['link-not-found', 'ticket-not-found'].includes(error.code)) return 404;
-  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'deploy-in-progress', 'deploy-not-configured', 'not-deployed', 'no-services'].includes(error.code)) return 409;
+  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-conflict', 'deploy-in-progress', 'deploy-not-configured', 'not-deployed', 'no-services'].includes(error.code)) return 409;
   // A deploy module reports expected failures, such as an unpushed branch, as DeployError.
   if (error instanceof RuntimeError && error.fromDeployModule) return 409;
   return 500;
@@ -510,12 +511,12 @@ async function performAction(manager, body, deploy) {
     };
   }
 
-  if (action === 'sync-staging') {
+  if (action === 'sync') {
     const ticket = requiredTicket(body.ticket);
-    if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Confirm staging sync before merging remote changes');
+    if (body.confirmed !== true) throw new RuntimeError('confirmation-required', 'Confirm the sync before merging remote changes');
     return {
       action,
-      sync: await manager.syncStagingTicket(ticket, { confirmed: true, requestId }),
+      sync: await manager.syncTicket(ticket, { confirmed: true, requestId }),
     };
   }
 

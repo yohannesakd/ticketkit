@@ -96,7 +96,7 @@ test('stops on a merge conflict and leaves the worktree for explicit resolution'
     await assert.rejects(
       syncTicketRepositories({ ticket: 'FIXTURE', config: { ...fixture.config, repositories: [fixture.config.repositories[0]] } }),
       (error) => {
-        assert.equal(error.code, 'sync-staging-conflict');
+        assert.equal(error.code, 'sync-conflict');
         assert.equal(error.details.sync.repos[0].status, 'conflict');
         assert.deepEqual(error.details.sync.repos[0].conflictFiles, ['state.txt']);
         return true;

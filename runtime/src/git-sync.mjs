@@ -83,7 +83,7 @@ function repoResult(repository) {
   };
 }
 
-function repoFailure(result, error, fallbackCode = 'sync-staging-failed') {
+function repoFailure(result, error, fallbackCode = 'sync-failed') {
   if (error instanceof GitCommandError) {
     result.error = publicCommandError(error.cause, error.operation);
   } else if (error instanceof RuntimeError) {
@@ -194,6 +194,7 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
   const normalized = ensureRepositoryConfig(config);
   const results = normalized.repositories.map(repoResult);
   const remoteRef = `refs/remotes/${normalized.remote}/${normalized.baseRef}`;
+  const base = `${normalized.remote}/${normalized.baseRef}`;
   const sync = () => syncSummary({
     ticket,
     remote: normalized.remote,
@@ -213,15 +214,15 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
         skipped.status = 'skipped';
         skipped.error = { code: 'sync-preflight-failed', message: `Skipped because ${result.repo} preflight failed` };
       }
-      throw new RuntimeError('sync-staging-failed', `Staging sync stopped during ${result.repo} preflight`, { sync: sync() });
+      throw new RuntimeError('sync-failed', `Sync of ${base} stopped during ${result.repo} preflight`, { sync: sync() });
     }
   }
 
   for (const result of results) {
     const repository = normalized.repositories.find((item) => item.repo === result.repo);
     try {
-      await runGit(repository.root, ['fetch', '--no-tags', normalized.remote, `${normalized.baseRef}:${remoteRef}`], 'fetch staging', timeoutMs);
-      result.fetchedCommit = await gitText(repository.root, ['rev-parse', '--verify', `${remoteRef}^{commit}`], 'read fetched staging commit', timeoutMs);
+      await runGit(repository.root, ['fetch', '--no-tags', normalized.remote, `${normalized.baseRef}:${remoteRef}`], `fetch ${base}`, timeoutMs);
+      result.fetchedCommit = await gitText(repository.root, ['rev-parse', '--verify', `${remoteRef}^{commit}`], `read fetched ${base} commit`, timeoutMs);
       result.status = 'fetched';
     } catch (error) {
       repoFailure(result, error);
@@ -229,7 +230,7 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
         skipped.status = 'skipped';
         skipped.error = { code: 'sync-fetch-failed', message: `Skipped because ${result.repo} fetch failed` };
       }
-      throw new RuntimeError('sync-staging-failed', `Staging fetch failed for ${result.repo}`, { sync: sync() });
+      throw new RuntimeError('sync-failed', `Fetch of ${base} failed for ${result.repo}`, { sync: sync() });
     }
   }
 
@@ -239,7 +240,7 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
       await verifyRepository(repository, normalized.remote, timeoutMs);
       const before = await gitText(repository.root, ['rev-parse', '--verify', 'HEAD'], 'read pre-merge HEAD', timeoutMs);
       try {
-        await runGit(repository.root, ['merge', '--no-edit', remoteRef], 'merge staging', timeoutMs);
+        await runGit(repository.root, ['merge', '--no-edit', remoteRef], `merge ${base}`, timeoutMs);
       } catch (error) {
         const conflictFiles = listLines(await gitText(repository.root, ['diff', '--name-only', '--diff-filter=U'], 'list merge conflicts', timeoutMs).catch(() => ''));
         if (conflictFiles.length) {
@@ -254,21 +255,21 @@ export async function syncTicketRepositories({ ticket, config, timeoutMs = DEFAU
             skipped.status = 'skipped';
             skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.repo} has merge conflicts` };
           }
-          throw new RuntimeError('sync-staging-conflict', `Staging merge stopped on ${result.repo} conflicts`, { sync: sync() });
+          throw new RuntimeError('sync-conflict', `Merge of ${base} stopped on ${result.repo} conflicts`, { sync: sync() });
         }
         repoFailure(result, error);
         for (const skipped of results.filter((item) => item.status === 'fetched')) {
           skipped.status = 'skipped';
           skipped.error = { code: 'sync-merge-stopped', message: `Skipped because ${result.repo} merge failed` };
         }
-        throw new RuntimeError('sync-staging-failed', `Staging merge failed for ${result.repo}`, { sync: sync() });
+        throw new RuntimeError('sync-failed', `Merge of ${base} failed for ${result.repo}`, { sync: sync() });
       }
       result.commit = await gitText(repository.root, ['rev-parse', '--verify', 'HEAD'], 'read post-merge HEAD', timeoutMs);
       result.status = result.commit === before ? 'up-to-date' : 'merged';
     } catch (error) {
-      if (error instanceof RuntimeError && ['sync-staging-conflict', 'sync-staging-failed'].includes(error.code)) throw error;
+      if (error instanceof RuntimeError && ['sync-conflict', 'sync-failed'].includes(error.code)) throw error;
       repoFailure(result, error);
-      throw new RuntimeError('sync-staging-failed', `Staging merge preflight failed for ${result.repo}`, { sync: sync() });
+      throw new RuntimeError('sync-failed', `Merge preflight of ${base} failed for ${result.repo}`, { sync: sync() });
     }
   }
 

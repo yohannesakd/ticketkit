@@ -103,7 +103,7 @@ async function branchStatus({ repo, root, branch, remote, baseRef, git, gh }) {
       return { ...result, status: 'changed-after-merge', commits: after === null ? null : Number(after), pr: { number: merged[0].number, url: merged[0].url } };
     }
     const ahead = Number(await git(root, ['rev-list', '--count', `${remote}/${baseRef}..HEAD`]));
-    if (ahead === 0) return { ...result, status: 'no-changes' };
+    if (ahead === 0) return { ...result, status: 'no-changes', base: `${remote}/${baseRef}` };
     const open = pulls.find((pull) => pull.state === 'OPEN');
     return { ...result, status: 'unmerged', commits: ahead, ...(open ? { pr: { number: open.number, url: open.url } } : {}) };
   } catch (error) {

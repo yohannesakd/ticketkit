@@ -304,7 +304,7 @@ export function branchStatusText(branch: Branch) {
     case "merged":
       return `merged in #${branch.pr?.number}`
     case "no-changes":
-      return "no changes beyond staging"
+      return `no changes beyond ${branch.base ?? "the base branch"}`
     case "changed-after-merge":
       return `${branch.commits ?? "some"} commit${branch.commits === 1 ? "" : "s"} after merged #${branch.pr?.number}`
     case "unmerged":
@@ -334,7 +334,7 @@ export function ticketActions(
       ...(role ? { role } : {}),
       confirmed: true as const,
     },
-    success: `${({ start: "Start", stop: "Stop", restart: "Restart", archive: "Archive", restore: "Restore", "sync-staging": "Sync staging" } as Record<string, string>)[action]} requested for ${role ? `${label(role)} for ${ticket.id}` : ticket.id}`,
+    success: `${({ start: "Start", stop: "Stop", restart: "Restart", archive: "Archive", restore: "Restore", sync: "Sync" } as Record<string, string>)[action]} requested for ${role ? `${label(role)} for ${ticket.id}` : ticket.id}`,
   })
   const logs = (role: RoleName) =>
     add(`logs-${role}`, `${label(role)} log`, "logs", { role })
@@ -416,7 +416,7 @@ export function ticketActions(
       modal: true,
       disabled: deployBusy,
     })
-  add("sync-staging", "Sync staging", "mutation", lifecycle("sync-staging"))
+  add("sync", ticket.baseRef ? `Sync ${ticket.baseRef}` : "Sync base branch", "mutation", lifecycle("sync"))
   add("archive", "Archive", "mutation", lifecycle("archive"))
   if (active.length > 1)
     add("stop", "Stop ticket", "mutation", {

@@ -20,7 +20,7 @@ const mutations = [
   "stop",
   "restart",
   "adopt",
-  "sync-staging",
+  "sync",
   "archive",
   "restore",
   "remove",
@@ -406,7 +406,7 @@ export async function startFixture({
               close: { ticket: ticket.id, archivePath: preview.archiveDir },
             })
         }
-        if (action === "sync-staging")
+        if (action === "sync")
           return json(response, 200, {
             action,
             sync: {

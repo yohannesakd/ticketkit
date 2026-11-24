@@ -145,7 +145,7 @@ it("preserves partial, archived, and external action contracts", () => {
     "restart-api",
     "check-api",
     "deploy",
-    "sync-staging",
+    "sync",
     "archive",
     "stop-api",
     "close",
@@ -226,7 +226,7 @@ it("acts on each configured service by its name and label", () => {
     "check-app",
     "copy-app",
     "deploy",
-    "sync-staging",
+    "sync",
     "archive",
     "stop-app",
     "close",
@@ -361,7 +361,7 @@ it("preserves deploy availability and text", () => {
 })
 it.each<[Branch["status"], string]>([
   ["merged", "merged in #1"],
-  ["no-changes", "no changes beyond staging"],
+  ["no-changes", "no changes beyond upstream/main"],
   ["changed-after-merge", "1 commit after merged #1"],
   ["unmerged", "not merged · 1 commit · #1 open"],
   ["unknown", "merge status unknown: offline"],
@@ -374,6 +374,13 @@ it.each<[Branch["status"], string]>([
       commits: 1,
       pr: { number: 1 },
       error: "offline",
+      base: "upstream/main",
     })
   ).toBe(expected)
+})
+it("names the sync action after the ticket base branch", () => {
+  const sync = (ticket: Ticket) =>
+    ticketActions(ticket, undefined, {}).find((action) => action.id === "sync")?.label
+  expect(sync({ ...ticket(), baseRef: "develop" })).toBe("Sync develop")
+  expect(sync(ticket())).toBe("Sync base branch")
 })

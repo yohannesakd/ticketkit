@@ -68,7 +68,7 @@ Usage:
   ${COMMAND_NAME} logs runtime [--follow]
   ${COMMAND_NAME} stop TICKET [SERVICE]
   ${COMMAND_NAME} restart TICKET [SERVICE] [--timeout SECONDS] [--rebuild] [--json]
-  ${COMMAND_NAME} sync-staging TICKET [--yes] [--json]
+  ${COMMAND_NAME} sync TICKET [--yes] [--json]
   ${COMMAND_NAME} config show [--config PATH]
   ${COMMAND_NAME} render [--check] [--out DIR] [--config PATH]
   ${COMMAND_NAME} render --template FILE --fields FILE
@@ -295,7 +295,7 @@ function compactDoctor(value) {
   };
 }
 
-function compactSyncStaging(value, { includePaths = false } = {}) {
+function compactSync(value, { includePaths = false } = {}) {
   const sync = value?.sync || value || {};
   return {
     schemaVersion: sync.schemaVersion || '1',
@@ -369,7 +369,7 @@ function compactResponse(command, value) {
   }
   if (command === 'doctor') return compactDoctor(value);
   if (command === 'db') return { schemaVersion: value.schemaVersion || '1', command: value.command, settled: value.settled, databases: compactDatabases(value.databases) };
-  if (command === 'sync-staging') return compactSyncStaging(value);
+  if (command === 'sync') return compactSync(value);
   if (command === 'prune') return {
     schemaVersion: value.schemaVersion || '1',
     dryRun: Boolean(value.dryRun),
@@ -402,7 +402,7 @@ function compactErrorDetails(details) {
   if (compact.item?.role && compact.item?.pid) compact.item = compactUnmanaged(compact.item, { includeCwd: true });
   if (compact.probe) compact.probe = compactProbe(compact.probe);
   if (compact.dependencies) compact.dependencies = compactDatabases(compact.dependencies);
-  if (compact.sync) compact.sync = compactSyncStaging(compact.sync);
+  if (compact.sync) compact.sync = compactSync(compact.sync);
   return compact;
 }
 
@@ -645,7 +645,7 @@ function printHuman(command, value) {
     if (command === 'remove') process.stdout.write('  Worktrees and log files were left untouched.\n');
     return;
   }
-  if (command === 'sync-staging') {
+  if (command === 'sync') {
     const sync = value.sync || value;
     const repos = sync.repos || [];
     const merged = repos.filter((item) => item.status === 'merged').map((item) => item.repo);
@@ -793,14 +793,14 @@ async function confirmRecordAction(command, ticket) {
   }
 }
 
-async function confirmStagingSync(ticket) {
+async function confirmSync(ticket, base) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Syncing staging merges remote changes; re-run ${COMMAND_NAME} sync-staging ${ticket} --yes after reviewing the ticket worktrees`);
+    throw new RuntimeError('confirmation-required', `Sync merges ${base}; re-run ${COMMAND_NAME} sync ${ticket} --yes after reviewing the ticket worktrees`);
   }
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await prompt.question(`Fetch origin/staging and merge it into the declared branches for ${ticket}? [y/N] `);
-    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('sync-staging-cancelled', 'Staging sync cancelled');
+    const answer = await prompt.question(`Fetch ${base} and merge it into the declared branches for ${ticket}? [y/N] `);
+    if (!/^y(?:es)?$/i.test(answer.trim())) throw new RuntimeError('sync-cancelled', 'Sync cancelled');
   } finally {
     prompt.close();
   }
@@ -1108,15 +1108,15 @@ async function main(argv = process.argv.slice(2)) {
         : await daemonRequest({ ...parsed.daemon, command, ticket, role, timeoutMs: null, requestId });
       break;
     }
-    case 'sync-staging': {
+    case 'sync': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
       const yes = takeBoolean(rest, '--yes');
       assertNoRemaining(command, rest);
       if (!yes) {
         if (parsed.json) {
-          throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} sync-staging ${ticket} --yes after reviewing the declared worktree branches`);
+          throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} sync ${ticket} --yes after reviewing the declared worktree branches`);
         }
-        await confirmStagingSync(ticket);
+        await confirmSync(ticket, `${parsed.workspace.remote}/${parsed.workspace.baseRef}`);
       }
       value = await daemonRequest({ ...parsed.daemon, command, ticket, confirmed: true, requestId });
       break;

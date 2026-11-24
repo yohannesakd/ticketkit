@@ -100,7 +100,7 @@ try {
     "start",
     "stop",
     "restart",
-    "sync-staging",
+    "sync",
     "archive",
     "restore",
   ])

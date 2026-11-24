@@ -258,7 +258,7 @@ const asControl = (value) =>
       ["stop", "FIX-READY", "stop"],
       ["stop role", "FIX-READY", "stop-api"],
       ["stop frontend", "FIX-READY", "stop-frontend"],
-      ["sync", "FIX-READY", "sync-staging"],
+      ["sync", "FIX-READY", "sync"],
       ["archive", "FIX-READY", "archive"],
       ["deploy", "FIX-STOPPED", "deploy"],
       ["adopt", "FIX-UNMANAGED", "adopt", "review"],
@@ -701,7 +701,7 @@ const asControl = (value) =>
           body: JSON.stringify({
             schemaVersion: "1",
             error: {
-              code: "sync-staging-conflict",
+              code: "sync-conflict",
               message: "The fixture merge failed.",
               details: {
                 // Intended: the candidate reports sync by repository.
@@ -729,27 +729,27 @@ const asControl = (value) =>
           }),
         })
       })
-      const button = await actionControl(page, "sync-staging")
+      const button = await actionControl(page, "sync")
       await button.click()
       if (page.candidate) {
         await openMenu(page)
         assert.equal(
           await page
-            .locator('[data-action-id="sync-staging"]')
+            .locator('[data-action-id="sync"]')
             .getAttribute("aria-busy"),
           "true"
         )
       } else assert.equal(await button.getAttribute("aria-busy"), "true")
       await page.waitForFunction(() =>
         document.body.textContent.includes(
-          "sync-staging-conflict: The fixture merge failed. (api: one.ts, two.ts)"
+          "sync-conflict: The fixture merge failed. (api: one.ts, two.ts)"
         )
       )
       await page.waitForFunction(
         () =>
           (
-            document.querySelector('[data-action-id="sync-staging"]') ||
-            document.querySelector('[data-act="sync-staging"]')
+            document.querySelector('[data-action-id="sync"]') ||
+            document.querySelector('[data-act="sync"]')
           )?.getAttribute("aria-busy") !== "true"
       )
       if (page.candidate) await closeMenu(page)

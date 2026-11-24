@@ -97,7 +97,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
     async startTicket() { return ticket; },
     async stopTicket(_ticket, role, options) { calls.stopped = { role, options }; return ticket; },
     async restartTicket() { return ticket; },
-    async syncStagingTicket(_ticket, options) {
+    async syncTicket(_ticket, options) {
       calls.sync = options;
       return {
         ticket: 'FIXTURE', remote: 'origin', baseRef: 'staging', status: 'merged',
@@ -201,7 +201,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
 
     const unsafeSync = await readResponse(await fetch(`${ui.url}/api/action`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'sync-staging', ticket: 'FIXTURE' }),
+      body: JSON.stringify({ action: 'sync', ticket: 'FIXTURE' }),
     }));
     assert.equal(unsafeSync.status, 400);
     assert.equal(unsafeSync.value.error.code, 'confirmation-required');
@@ -209,7 +209,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
 
     const synced = await readResponse(await fetch(`${ui.url}/api/action`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'sync-staging', ticket: 'FIXTURE', confirmed: true }),
+      body: JSON.stringify({ action: 'sync', ticket: 'FIXTURE', confirmed: true }),
     }));
     assert.equal(synced.status, 200);
     assert.equal(synced.value.sync.status, 'merged');
@@ -339,7 +339,7 @@ test('dashboard projects each configured service in order, and reports sync conf
     resolveService: (name) => RuntimeManager.prototype.resolveService.call({ services: workspace.services }, name),
     async status() { return { tickets: [ticket] }; },
     async show() { return { ticket }; },
-    async syncStagingTicket() { throw new RuntimeError('sync-staging-conflict', 'Staging merge stopped on site conflicts', { sync: conflict }); },
+    async syncTicket() { throw new RuntimeError('sync-conflict', 'Merge of origin/staging stopped on site conflicts', { sync: conflict }); },
   };
   const ui = await startUiServer({ manager, stateDir: path.join(root, 'state'), workspace, preferredPort: 0 });
   t.after(() => ui.close());
@@ -356,7 +356,7 @@ test('dashboard projects each configured service in order, and reports sync conf
   assert.equal(shown.value.ticket.unmanaged[0].movesTo, 3000);
   assert.deepEqual(shown.value.ticket.worktrees, {});
 
-  const synced = await post({ action: 'sync-staging', ticket: 'T1', confirmed: true });
+  const synced = await post({ action: 'sync', ticket: 'T1', confirmed: true });
   assert.equal(synced.status, 409);
   assert.deepEqual(synced.value.error.details.sync.repos, [{ repo: 'site', branch: 'ticket/site', status: 'conflict', conflictFiles: ['a.txt'] }]);
 

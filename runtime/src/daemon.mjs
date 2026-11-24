@@ -2286,15 +2286,15 @@ export class RuntimeManager {
     return this.logOperation('ticket.restart', { requestId, ticketInput: input, role: role || null, timeoutMs, rebuild }, work);
   }
 
-  async syncStagingTicket(input, { confirmed = false, requestId = null } = {}) {
-    if (!confirmed) throw new RuntimeError('confirmation-required', 'Syncing staging requires explicit confirmation');
-    return this.logOperation('ticket.sync-staging', { requestId, ticketInput: input }, () => this.withMutation(async () => {
+  async syncTicket(input, { confirmed = false, requestId = null } = {}) {
+    if (!confirmed) throw new RuntimeError('confirmation-required', 'Sync requires explicit confirmation');
+    return this.logOperation('ticket.sync', { requestId, ticketInput: input }, () => this.withMutation(async () => {
       const record = await this.ticketFor(input);
       const sync = await syncTicketRepositories({
         ticket: record.id,
         config: record.gitSync,
       });
-      await this.writeLog('info', 'ticket.sync-staging.completed', {
+      await this.writeLog('info', 'ticket.sync.completed', {
         ticket: record.id,
         remote: sync.remote,
         baseRef: sync.baseRef,
@@ -3316,7 +3316,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
       case 'adopt': return manager.adoptTicket(request.ticket, { confirmed: request.confirmed, timeoutMs: request.timeoutMs, expectedProcesses: request.expectedProcesses, requestId: request.requestId });
       case 'stop': return manager.stopTicket(request.ticket, request.role || null, { requestId: request.requestId });
       case 'restart': return manager.restartTicket(request.ticket, request.role || null, { timeoutMs: request.timeoutMs, rebuild: request.rebuild === true, requestId: request.requestId });
-      case 'sync-staging': return manager.syncStagingTicket(request.ticket, { confirmed: request.confirmed === true, requestId: request.requestId });
+      case 'sync': return manager.syncTicket(request.ticket, { confirmed: request.confirmed === true, requestId: request.requestId });
       case 'prune': return manager.prune(request.ticket || null, { confirmed: request.confirmed === true, requestId: request.requestId });
       case 'archive': return manager.archiveTicket(request.ticket, { confirmed: request.confirmed === true, requestId: request.requestId });
       case 'restore': return manager.restoreTicket(request.ticket, { requestId: request.requestId });
@@ -3363,7 +3363,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
           }
         };
         const previewPrune = request.command === 'prune' && request.confirmed !== true;
-        if (READ_ONLY_COMMANDS.has(request.command) || previewPrune || ['start', 'adopt', 'stop', 'restart', 'sync-staging', 'archive', 'restore', 'remove', 'databases'].includes(request.command)) void runRequest();
+        if (READ_ONLY_COMMANDS.has(request.command) || previewPrune || ['start', 'adopt', 'stop', 'restart', 'sync', 'archive', 'restore', 'remove', 'databases'].includes(request.command)) void runRequest();
         else void manager.withMutation(runRequest);
       }
     });

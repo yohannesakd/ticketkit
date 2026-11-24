@@ -18,7 +18,7 @@ ticketkit restore TICKET
 ticketkit remove TICKET --yes
 ticketkit doctor TICKET
 ticketkit adopt TICKET --yes --json
-ticketkit sync-staging TICKET --yes --json
+ticketkit sync TICKET --yes --json
 ticketkit deploy TICKET            # through the configured deploy module
 ticketkit deployments [TICKET]
 ticketkit undeploy TICKET
@@ -204,7 +204,7 @@ The ticket action `Close workspace…` closes a finished ticket through `scripts
 
 ### Syncing the base branch
 
-The dashboard's sync action and `ticketkit sync-staging TICKET --yes --json` use the same guarded operation:
+The dashboard's sync action and `ticketkit sync TICKET --yes --json` use the same guarded operation:
 
 - The manager reads the ticket's `.ticket-workspace.json` and uses only its declared worktrees and branches, in manifest order. It does not infer a branch from the current checkout.
 - It fetches only `workspace.base_ref` from `workspace.remote`. It does not run `git pull`, fetch tags, or update other refs.
@@ -213,7 +213,7 @@ The dashboard's sync action and `ticketkit sync-staging TICKET --yes --json` use
 - A merge conflict stops the operation, reports the repository and the conflicting files, and leaves Git's conflict state for explicit resolution. The manager never resets, stashes, cleans, or runs `git merge --abort`.
 - Sync never starts, stops, restarts, adopts, or probes services. If one repository merged before a later one fails, the result reports that partial outcome and keeps the merge.
 
-The default JSON includes the ticket, source ref, the branch and status of each repository, commit hashes, and bounded conflict or error details. The dashboard reports a clean merge or no-op in a toast, and shows the conflicting files in an error toast when Git refuses the merge.
+The default JSON includes the ticket, source ref, the branch and status of each repository, commit hashes, and bounded conflict or error details. The dashboard names the action after the ticket's base branch, for example `Sync main`. Failures use the codes `sync-conflict` and `sync-failed`. The dashboard reports a clean merge or no-op in a toast, and shows the conflicting files in an error toast when Git refuses the merge.
 
 ## Remote deploys
 

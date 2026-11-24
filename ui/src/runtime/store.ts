@@ -239,7 +239,7 @@ export class RuntimeStore {
     try {
       const result = await client.action(body)
       this.update({ checks: new Map() })
-      if (body.action === "sync-staging") {
+      if (body.action === "sync") {
         const sync = result.sync
         const changed =
           sync?.repos
@@ -251,8 +251,8 @@ export class RuntimeStore {
             .map((item) => `${item.repo} (${item.branch})`) || []
         this.notify(
           sync?.status === "up-to-date"
-            ? `${sync.ticket}: staging is already up to date`
-            : `${sync?.ticket}: staging merged into ${changed.join(" and ") || unchanged.join(" and ")}`
+            ? `${sync.ticket}: ${sync.remote}/${sync.baseRef} is already up to date`
+            : `${sync?.ticket}: ${sync?.remote}/${sync?.baseRef} merged into ${changed.join(" and ") || unchanged.join(" and ")}`
         )
       } else this.notify(message)
       if (body.action === "restore") {

@@ -263,7 +263,7 @@ function tileDetail(
       return (
         <>
           <Facts facts={facts} />
-          <Actions>{[act("sync-staging")]}</Actions>
+          <Actions>{[act("sync")]}</Actions>
         </>
       )
     }

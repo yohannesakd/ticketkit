@@ -180,6 +180,7 @@ export type Ticket = {
   schemaVersion?: "1"
   id: string
   title?: string
+  baseRef?: string
   ready: boolean
   ports?: Record<RoleName, number | null>
   urls?: Record<RoleName, string | null>
@@ -292,6 +293,8 @@ export type Branch = {
   commits?: number | null
   pr?: { number: number; url?: string }
   error?: string
+  // `<remote>/<base_ref>` for a branch with no changes.
+  base?: string
 }
 export type ClosePreview = {
   schemaVersion?: "1"
