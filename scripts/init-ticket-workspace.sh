@@ -441,7 +441,7 @@ else
     --arg discussion_prompt "$discussion_prompt" --arg title "$title" --arg description "$description" \
     --arg ticket_id "$ticket_id" --arg source_label "$SOURCE_LABEL" --arg source_url "${source_url:-not provided}" \
     --arg ticket_root "$ticket_root" --arg worktrees "$(printf '%s\n' "${worktree_rows[@]}")" \
-    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" --arg cli "$(config_value '.guidance.fields.cli')" '$ARGS.named' \
+    --arg grill_invocation "$grill_invocation" --arg grill_skill "$grill_skill" --arg cli "$(config_value '.guidance.fields.cli')" --arg scripts "$SCRIPT_DIR" '$ARGS.named' \
     | node "$TICKETKIT_CLI" render --template "$TEMPLATES_DIR/worker-prompt.md" --fields /dev/stdin > "$worker_prompt_tmp"
   mv "$worker_prompt_tmp" "$worker_prompt"
 fi

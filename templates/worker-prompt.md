@@ -29,7 +29,7 @@ Follow all four phases, with the technical-only exception in the worker guidance
 
 On launch, resume and takeover, read the current Workflow settings in `ticket.md` and their shared definitions. For delegated planning, follow `delegated-work.md` for acceptance criteria, engineering rubrics, phase skills, independent plan challenge and outcome evidence.
 
-For every response, apply `humanizer`. Stay terse by default. For technical matters, explain the core mechanism, give an example and draw a diagram when it helps. Run `scripts/check-ticket-prose <ticket>/docs` at the planning lock and before delivery.
+For every response, apply `humanizer`. Stay terse by default. For technical matters, explain the core mechanism, give an example and draw a diagram when it helps. Run `{{scripts}}/check-ticket-prose <ticket>/docs` at the planning lock and before delivery.
 
 Stay planning-only through Phase 3 and the selected planning owner's required approval. Before the reviewed lock, do not edit application code, tests, generated contracts, schemas or migrations. Settle scope, implementation and QA. Record the formal-verification decision and complete required critical-path checks. Explain migrations and size proposed indexes. Run plan reduction, then plan review, and resolve accepted blockers.
 

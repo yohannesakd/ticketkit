@@ -10,7 +10,7 @@ After implementation, follow this order:
 2. Run the [maintenance checks](formal-verification.md) for each recorded formal property. Skip this step only when the QA plan records that none is required.
 3. {{qa_step}}
 4. Obtain [final independent review](../review-workflow.md) of the complete implementation. Fix accepted findings. Obtain targeted re-review and rerun affected QA and formal checks.
-5. Reconcile actual behavior with the locked scope and QA plan. Run `scripts/check-ticket-prose <ticket>/docs` and fix every finding.
+5. Reconcile actual behavior with the locked scope and QA plan. Run `{{scripts}}/check-ticket-prose <ticket>/docs` and fix every finding.
 6. Complete the [security audit](../security-audit.md). Resolve every NEW finding before any push.
 
 After reconciliation and audit, follow the ticket's explicit authority for application commits, pushes and pull requests. For authorized publication, use `opening-a-pr.md` and {{pr_templates}}. Delivery with PR authority requires open PRs. Report the links and stop after pushing. {{post_push_scan}} Never watch a PR unless asked. Use `babysit.md` or `shipping.md` only on request and within separate authority for remote actions.
