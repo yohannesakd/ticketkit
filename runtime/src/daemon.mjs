@@ -91,6 +91,16 @@ const READ_ONLY_COMMANDS = new Set(['status', 'show', 'doctor', 'logs', 'archive
 const SLOW_OPERATION_MS = 750;
 const READ_OBSERVATION_TTL_MS = 5_000;
 
+async function gitHead(root) {
+  if (!root) return null;
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', root, 'rev-parse', 'HEAD'], { timeout: 3_000, maxBuffer: 4 * 1024 });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 function listenerPorts(addresses = []) {
   return [...new Set(addresses
     .map((address) => Number(String(address).match(/:(\d+)$/)?.[1]))
@@ -868,6 +878,9 @@ export class RuntimeManager {
       throw error;
     }
     const spawnedInfo = await processInfoAsync(spawned.child.pid);
+    // The launcher builds from the worktree, so a later commit leaves this
+    // process running older code until the API restarts.
+    const sourceHead = role === 'api' ? await gitHead(record.backendRoot) : null;
     state.process = {
       pid: spawned.child.pid,
       identity: runtimeId,
@@ -883,6 +896,7 @@ export class RuntimeManager {
       eventFile,
       logFile: ticketLog,
       logStartBytes: spawned.logStartBytes,
+      ...(sourceHead ? { sourceHead } : {}),
     };
     this.invalidateObservation();
     state.process.group = await captureOwnedGroupAsync(state.process);
@@ -2546,6 +2560,7 @@ export class RuntimeManager {
           startedAt: state.process.startedAt,
           command: state.process.command,
           cwd: state.process.cwd,
+          ...(state.process.sourceHead ? { sourceHead: state.process.sourceHead } : {}),
           alive: liveProcess === null ? null : processIsLive,
         } : null,
         ...(observedUrl ? { observedUrl } : {}),
@@ -2893,6 +2908,17 @@ export class RuntimeManager {
     });
   }
 
+  // Marks a running API that was launched from an older backend HEAD.
+  // Uncommitted edits made after launch are not detected.
+  async annotateSourceChange(ticket) {
+    const api = ticket?.roles?.api;
+    const launchedHead = api?.process?.sourceHead;
+    if (!launchedHead || api.process.alive === false) return ticket;
+    const currentHead = await gitHead(ticket.worktrees?.backend);
+    if (currentHead && currentHead !== launchedHead) api.sourceChanged = { launchedHead, currentHead, next: 'restart' };
+    return ticket;
+  }
+
   async show(input, { requestId = null } = {}) {
     return this.logOperation('runtime.show', { requestId, ticketInput: input }, async () => {
       const { record: resolvedRecord } = await this.ticketRecord(input, { allowArchived: true });
@@ -2913,13 +2939,13 @@ export class RuntimeManager {
         generatedAt: nowIso(),
         stateDir: this.stateDir,
         runtimeLog: runtimeLogPath(this.stateDir),
-        ticket: this.serializeRecord(record, {
+        ticket: await this.annotateSourceChange(this.serializeRecord(record, {
           includeMetadata: true,
           factory: (await this.factory.readAll([record]))[0],
           unmanaged,
           processSnapshot: inspected.processSnapshot,
           observation: inspectionSummary(inspected),
-        }),
+        })),
       };
     });
   }
@@ -3047,6 +3073,12 @@ export class RuntimeManager {
       const unmanaged = unmanagedResult.services;
       record.unmanaged = unmanaged;
       checks.push(...resolvedPathChecks, ...temporaryChecks, ...dependencyChecks, ...dockerChecks);
+      const launchedHead = roleState(record, 'api').process?.sourceHead;
+      if (launchedHead) {
+        const currentHead = await gitHead(record.backendRoot);
+        const changed = Boolean(currentHead) && currentHead !== launchedHead;
+        checks.push({ name: 'API runs the current backend HEAD', ok: !changed, detail: changed ? `launched from ${launchedHead.slice(0, 9)}; HEAD is now ${currentHead.slice(0, 9)}; restart the API` : null });
+      }
       const observation = inspectionSummary(inspected);
       if (observation) checks.push({ name: 'process and listener inspection', ok: false, detail: observation.reason });
 
@@ -3281,7 +3313,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
     const initialized = await managerReady;
     if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager could not initialize', { stateDir, workspaceRoot });
     switch (request.command) {
-      case 'start': return manager.startTicket(request.ticket, { apiPort: request.apiPort, frontendPort: request.frontendPort, timeoutMs: request.timeoutMs, requestId: request.requestId });
+      case 'start': return manager.annotateSourceChange(await manager.startTicket(request.ticket, { apiPort: request.apiPort, frontendPort: request.frontendPort, timeoutMs: request.timeoutMs, requestId: request.requestId }));
       case 'adopt': return manager.adoptTicket(request.ticket, { confirmed: request.confirmed, timeoutMs: request.timeoutMs, expectedProcesses: request.expectedProcesses, requestId: request.requestId });
       case 'stop': return manager.stopTicket(request.ticket, request.role || null, { requestId: request.requestId });
       case 'restart': return manager.restartTicket(request.ticket, request.role || null, { timeoutMs: request.timeoutMs, rebuild: request.rebuild === true, requestId: request.requestId });

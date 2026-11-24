@@ -1474,3 +1474,27 @@ test('stop during startup cancels the pending request and never starts frontend'
   assert.equal(record.roles.frontend.desired,'stopped');
   assert.equal(record.roles.frontend.process,null);
 });
+
+test('start reports an API launched from an older backend HEAD', async () => {
+  const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false });
+  const backend = path.join(worktree, 'backend');
+  const git = (...args) => execFileAsync('git', ['-C', backend, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...args]);
+  await git('init', '-q');
+  await git('commit', '-q', '--allow-empty', '-m', 'launched');
+  const env = {
+    ...process.env,
+    ACELAB_RUNTIME_API_LAUNCHER: process.execPath,
+    ACELAB_RUNTIME_API_ARGS_JSON: JSON.stringify([fixture, 'api']),
+  };
+  const start = async () => JSON.parse((await execFileAsync(process.execPath, [cli, 'start', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--timeout', '5', '--json'], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 })).stdout);
+
+  assert.equal((await start()).roles.api.sourceChanged, undefined);
+
+  await git('commit', '-q', '--allow-empty', '-m', 'later');
+  const { stdout } = await git('rev-parse', 'HEAD');
+  const reused = await start();
+  assert.equal(reused.ready, true);
+  assert.equal(reused.roles.api.sourceChanged.currentHead, stdout.trim());
+  assert.notEqual(reused.roles.api.sourceChanged.launchedHead, stdout.trim());
+  assert.equal(reused.roles.api.sourceChanged.next, 'restart');
+});

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,7 @@ import {
   runDeployment,
   runUndeploy,
 } from '../src/remote-deploy.mjs';
+import { previewClose } from '../src/close-workspace.mjs';
 
 const cliPath = fileURLToPath(import.meta.url);
 const COMMAND_NAME = 'ticketkit';
@@ -89,6 +91,7 @@ Usage:
   ${COMMAND_NAME} restore TICKET [--json]
   ${COMMAND_NAME} remove TICKET [--yes] [--json]
   ${COMMAND_NAME} doctor TICKET [--json]
+  ${COMMAND_NAME} close TICKET [--abandon-unmerged] [--yes] [--json]
   ${COMMAND_NAME} db start|stop [--yes] [--json]
   ${COMMAND_NAME} install [--no-load]
   ${COMMAND_NAME} install-service [--no-load]
@@ -100,6 +103,8 @@ Options:
   --config PATH  Use this ticketkit.json (default: TICKETKIT_CONFIG, then the
                nearest ticketkit.json above the current folder).
   --state-dir PATH  Use this runtime state directory instead of install.state_dir.
+
+Close stops the ticket's services, archives the workspace, and removes its worktrees.
 
 Remote deploys run the repositories' GitHub Actions workflows through gh: the API with
 "Deploy Feature Branch", then the frontend with "Deploy Custom" against the API URL.
@@ -212,6 +217,7 @@ function compactRole(role, { includeLog = false, includeHistory = true } = {}) {
   const keepHistory = includeHistory || !['ready', 'stopped', 'unavailable'].includes(compact.state);
   if (role?.maxRetries !== undefined && keepHistory) compact.maxRetries = role.maxRetries;
   if (role?.observedUrl) compact.observedUrl = role.observedUrl;
+  if (role?.sourceChanged) compact.sourceChanged = role.sourceChanged;
   if (role?.process && role.process.alive !== false) compact.process = compactProcess(role.process);
   if (keepHistory && role?.orphaned) compact.orphaned = role.orphaned;
   if (keepHistory && role?.probe && !role.probe.ok) compact.probe = compactProbe(role.probe);
@@ -521,7 +527,40 @@ function stateLabel(state) {
   }
 }
 
+function printClosePreview(preview) {
+  process.stdout.write(`Close ${preview.ticket}: archive to ${preview.archiveDir}, then remove ${preview.root} and its worktrees.\n`);
+  for (const branch of preview.branches) process.stdout.write(`  ${branch.role.padEnd(9)} ${branch.branch} ${branch.status}${branch.pr ? ` (PR #${branch.pr.number})` : ''}${branch.commits ? `, ${branch.commits} commit(s)` : ''}\n`);
+  if (preview.servicesToStop) process.stdout.write('  The ticket services stop first.\n');
+  for (const blocker of preview.blockers) process.stdout.write(`  ${colors.red('✕')} ${blocker}\n`);
+}
+
+// The dashboard owns the close action; the CLI calls the same loopback endpoint.
+async function closeThroughDashboard({ daemon, ticket, abandonUnmerged, requestId }) {
+  const ping = await daemonRequest({ ...daemon, command: 'ping', requestId });
+  if (!ping.ui?.url) throw new RuntimeError('ui-unavailable', `The ${COMMAND_NAME} dashboard is not running; close needs it`);
+  // node:http, not fetch: fetch stops waiting for headers after 300 seconds, and an archive can run longer.
+  const payload = JSON.stringify({ action: 'close-workspace', ticket, confirmed: true, abandonUnmerged });
+  const { status, text } = await new Promise((resolve, reject) => {
+    const request = http.request(new URL('/api/action', ping.ui.url), { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } }, (response) => {
+      let data = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { data += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, text: data }));
+    });
+    request.on('error', (error) => reject(new RuntimeError('close-unconfirmed', `Lost the dashboard connection (${error.message}); check whether ${ticket} closed before you retry`)));
+    request.end(payload);
+  });
+  let body = null;
+  try { body = JSON.parse(text); } catch { /* Reported below. */ }
+  if (status !== 200) throw new RuntimeError(body?.error?.code || 'close-failed', body?.error?.message || `Close failed with HTTP ${status}`, body?.error?.details);
+  return body.close;
+}
+
 function printHuman(command, value) {
+  if (command === 'close') {
+    process.stdout.write(`Closed ${value.ticket}${value.archivePath ? `; archive: ${value.archivePath}` : ''}.\n`);
+    return;
+  }
   if (command === 'deploy') {
     process.stdout.write(`${value.ticket} deployed\n`);
     for (const [role, entry] of Object.entries(value.roles)) {
@@ -680,6 +719,7 @@ function printHuman(command, value) {
         const endpoint = item.observedUrl || ticket.urls?.[role];
         process.stdout.write(`  ${role}: ${stateLabel(item.state)} (desired ${item.desired}, next ${item.next || 'inspect'})${endpoint ? ` ${endpoint}` : ''}${item.log ? ` log=${item.log}` : ''}\n`);
         if (item.lastFailure) process.stdout.write(`    last failure: ${item.lastFailure.message} (${item.lastFailure.at})\n`);
+        if (item.sourceChanged) process.stdout.write(`    ${colors.yellow('stale')}: launched from ${item.sourceChanged.launchedHead.slice(0, 9)}; backend HEAD is now ${item.sourceChanged.currentHead.slice(0, 9)}. Run ${COMMAND_NAME} restart ${ticket.id} ${role}.\n`);
       }
     }
     return;
@@ -976,6 +1016,9 @@ async function main(argv = process.argv.slice(2)) {
     switch (command) {
     case 'start': {
       const ticket = requiredArgument(rest.shift(), 'Ticket');
+      if (['api', 'frontend', 'fe'].includes(rest[0])) {
+        throw new RuntimeError('unexpected-argument', `start takes no role; it starts every role. Use ${COMMAND_NAME} restart ${ticket} ${rest[0]} to start or restart one role`, { command, argument: rest[0], next: 'restart' });
+      }
       const frontendPort = takeFlag(rest, '--frontend-port');
       const apiPort = takeFlag(rest, '--api-port');
       const timeout = takeFlag(rest, '--timeout');
@@ -1187,6 +1230,25 @@ async function main(argv = process.argv.slice(2)) {
         store: new DeploymentStore(parsed.stateDir),
         onProgress: deployProgress({ json: parsed.json, logger: activeInvocation.logger, requestId, ticket: ticket.id }),
       });
+      break;
+    }
+    case 'close': {
+      const ticket = requiredArgument(rest.shift(), 'Ticket');
+      const abandonUnmerged = takeBoolean(rest, '--abandon-unmerged');
+      const yes = takeBoolean(rest, '--yes');
+      assertNoRemaining(command, rest);
+      const preview = await previewClose({ ticket: (await daemonRequest({ ...parsed.daemon, command: 'show', ticket, requestId })).ticket, workspace: parsed.workspace });
+      if (!parsed.json) printClosePreview(preview);
+      if (preview.blockers.length) throw new RuntimeError('close-blocked', preview.blockers[0], { blockers: preview.blockers });
+      if (preview.needsAbandon && !abandonUnmerged) throw new RuntimeError('unmerged-work', `${ticket} has branches that are not merged; re-run with --abandon-unmerged to discard that work`, { branches: preview.branches });
+      if (!yes) {
+        if (parsed.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new RuntimeError('confirmation-required', `Re-run ${COMMAND_NAME} close ${ticket} --yes after reviewing the preview`, { preview });
+        const prompt = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          if (!/^y(?:es)?$/i.test((await prompt.question(`Archive and delete the ${ticket} workspace? [y/N] `)).trim())) throw new RuntimeError('close-cancelled', 'Close cancelled');
+        } finally { prompt.close(); }
+      }
+      value = await closeThroughDashboard({ daemon: parsed.daemon, ticket, abandonUnmerged, requestId });
       break;
     }
     default:

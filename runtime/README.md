@@ -10,7 +10,6 @@ aceticket ui                 # open the local companion dashboard
 aceticket logs TICKET [api|frontend|fe] --follow
 aceticket logs runtime --follow
 aceticket restart TICKET api
-aceticket restart TICKET --rebuild  # explicit incremental API rebuild
 aceticket stop TICKET
 aceticket prune [TICKET] --yes
 aceticket archive TICKET --yes
@@ -227,6 +226,7 @@ The ticket action `Close workspace…` closes a finished ticket through the mana
 - Unmerged work, work committed after the merged pull request, or an unknown merge status needs an extra `Abandon the unmerged work` confirmation. The branches are never deleted.
 - On confirmation, the server repeats every check, stops the ticket services, waits until they exit, and runs the script with `--confirm-delete`. The script commits the ticket records, archives `ticket.md`, `docs/`, and the ticket history under `acelab-worktrees/archive/`, verifies the archive, and then removes the worktrees, the ticket folder, and the bootstrap manifest. The runtime record disappears on the next status check because the folder is gone.
 - Worker session cleanup and branch deletion stay manual steps in the manager workflow.
+- `aceticket close TICKET` runs the same preview in the terminal, asks for confirmation, and then calls the dashboard close action. Add `--abandon-unmerged` for the extra confirmation and `--yes` to skip the prompt.
 
 ### Syncing staging
 
@@ -272,9 +272,11 @@ Records live in `<state-dir>/deployments/<TICKET>.json`, with the last 20 result
 
 ## API build and restart behavior
 
-The first API start uses the existing `run-backend-localdb.sh` launcher. The launcher checks the cached Debug output before every API launch: it skips MSBuild when that output is current, and falls back to an incremental build when the output is missing or source/project inputs changed. This keeps ordinary starts and restarts short without serving stale code after an edit.
+The API starts through the existing `run-backend-localdb.sh` launcher. Every API launch runs `dotnet run` with an incremental build, because `run-backend-localdb.sh` compiles the local mail-capture overlay on each launch. `--rebuild` is accepted but does the same as a plain API restart; neither clears `bin`, `obj`, NuGet, or Nuxt caches.
 
-Use `aceticket restart TICKET [api|frontend] --json` for the normal warm stop/start. Use `aceticket restart TICKET --rebuild --json` when you want to force the incremental build path, for example after changing project references or when build output may be damaged. `--rebuild` does not delete `bin`, `obj`, NuGet caches, or Nuxt caches. The single-node MSBuild settings remain on the build path because they contain the known child-node failure; they are no longer paid on an unchanged API restart.
+A running API does not pick up later commits. `start` and `show` add `roles.api.sourceChanged` (`launchedHead`, `currentHead`, `next: restart`) when the backend HEAD moved after the API launched, and `doctor` reports the same as a failed check. Restart the API before QA when it appears. Uncommitted edits made after launch are not detected.
+
+Use `aceticket restart TICKET [api|frontend] --json` to stop and start one role, or to start one stopped role; `start` takes no role and starts every role. The single-node MSBuild settings stay on the build path because they contain the known child-node failure.
 
 The frontend still starts its normal Nuxt development process after a stop because its in-memory route cache belongs to the process. The lifecycle handoff waits for the Nitro build signal, then makes one bounded request to `/`, accepts the normal authentication redirect, and waits through any remaining first-request work without issuing overlapping probes. A later `status` remains listener/console based and does not repeat that request; use the dashboard's manual check when a later application check is needed.
 
@@ -304,8 +306,6 @@ Timing defaults are initial operational choices, not measured performance guaran
 `ACELAB_RUNTIME_STARTUP_POLL_INTERVAL_MS` changes the one-second startup poll interval for controlled testing or an unusual local toolchain; the normal agent workflow should keep the default.
 
 ## Databases and application configuration
-
-The runtime does not rebuild an unchanged API on every restart. It uses the cached output after the first successful build and switches back to the incremental build path only when the backend launcher sees newer inputs or `--rebuild` is supplied.
 
 Ordinary tickets share Postgres at localhost:55432 and Mongo at localhost:27018, database `acelab_dev`. Status reports bounded TCP reachability checks; `doctor` additionally verifies database responses and seed data. Those checks are read-only. A ticket stop/restart never stops either database.
 
@@ -356,9 +356,9 @@ Each event includes `timestamp`, `pid`, `component`, `level`, and `event`. Relat
 
 ## Agent prompt
 
-For routine iteration, restart is warm: `aceticket restart TICKET [api|frontend] --json` stops and starts the selected process, reuses a current API build, and lets the launcher rebuild incrementally only when inputs changed. Use `--rebuild` to force that API build path; it does not clear caches. A frontend process necessarily rebuilds its in-memory Nuxt state after a stop, and the handoff waits for one bounded root request to confirm that the fresh process can serve its normal route.
+For routine iteration, `aceticket restart TICKET [api|frontend] --json` stops and starts the selected process; an API restart runs an incremental build. When `start` or `show` returns `roles.api.sourceChanged`, restart the API before QA. A frontend process necessarily rebuilds its in-memory Nuxt state after a stop, and the handoff waits for one bounded root request to confirm that the fresh process can serve its normal route.
 
-> Prefer `aceticket start TICKET --json` as the single startup handoff. For an explicitly authorized existing service handoff, use `aceticket adopt TICKET --yes --json` once. Consume `ready`, `urls`, `ports`, role states/PIDs, `next`, and the bounded failed-start diagnostic directly; do not call `show` after a successful start/adopt just to obtain URLs. If an error's `details.next` is `poll`, the manager is already retrying: do not issue another lifecycle command; use one compact `aceticket show TICKET --json` later only if needed. Use `aceticket restart TICKET [api|frontend] --json` for a warm stop/start; add `--rebuild` only when the API needs an explicit incremental rebuild. It returns only after the requested role is ready. Use one focused `doctor`, role-log, or runtime-log follow-up only when the response is insufficient. Add `--verbose` only for a specific missing field. Read-only status/show/doctor are cache-backed and should be called once when a decision is needed, not in a tight loop. If status shows unmanaged services, do not kill them merely to free a port. Use `aceticket archive TICKET --yes --json` to keep a stopped runtime record for later, `aceticket archived --json` to find it, `aceticket restore TICKET --json` when its root remains, and `aceticket remove TICKET --yes --json` to dismiss the record until an explicit start or adopt reactivates it. Missing-root active or archived records are cleaned automatically once no process remains; use `aceticket prune --json` to preview the fallback cleanup. Leave servers running when your session ends. Stop or restart only the ticket/service needed for the current task. Shell access remains available; this interface helps coordinate work rather than restricting it.
+> Prefer `aceticket start TICKET --json` as the single startup handoff. For an explicitly authorized existing service handoff, use `aceticket adopt TICKET --yes --json` once. Consume `ready`, `urls`, `ports`, role states/PIDs, `next`, and the bounded failed-start diagnostic directly; do not call `show` after a successful start/adopt just to obtain URLs. If an error's `details.next` is `poll`, the manager is already retrying: do not issue another lifecycle command; use one compact `aceticket show TICKET --json` later only if needed. Use `aceticket restart TICKET [api|frontend] --json` for a warm stop/start; It returns only after the requested role is ready. Use one focused `doctor`, role-log, or runtime-log follow-up only when the response is insufficient. Add `--verbose` only for a specific missing field. Read-only status/show/doctor are cache-backed and should be called once when a decision is needed, not in a tight loop. If status shows unmanaged services, do not kill them merely to free a port. Use `aceticket archive TICKET --yes --json` to keep a stopped runtime record for later, `aceticket archived --json` to find it, `aceticket restore TICKET --json` when its root remains, and `aceticket remove TICKET --yes --json` to dismiss the record until an explicit start or adopt reactivates it. Missing-root active or archived records are cleaned automatically once no process remains; use `aceticket prune --json` to preview the fallback cleanup. Leave servers running when your session ends. Stop or restart only the ticket/service needed for the current task. Shell access remains available; this interface helps coordinate work rather than restricting it.
 
 No workspace guidance, bootstrap scripts, or application code is changed automatically by installation. The prompt above can be included in ticket worker instructions.
 
