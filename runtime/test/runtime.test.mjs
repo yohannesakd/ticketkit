@@ -31,10 +31,10 @@ function fixtureTempBase(root) {
 }
 const externalProcesses = [];
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true } = {}) {
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
-  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) } });
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -223,6 +223,31 @@ test('starts API before frontend, reuses concurrent starts, and preserves stable
   await manager.stopTicket('FIXTURE');
   assert.equal((await manager.status({ ticket: 'FIXTURE' })).tickets[0].roles.api.state, 'stopped');
   assert.equal(processMatches(apiProcess), null);
+});
+
+test('starts services in the order their after lists give, not config order', async () => {
+  const { manager, stateDir } = await makeFixture({ services: [{ name: 'frontend', repo: 'frontend', after: ['api'] }, { name: 'api', repo: 'backend' }] });
+  await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  const events = (await fs.readFile(path.join(stateDir, 'runtime.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(events.filter((event) => event.event === 'role.spawned').map((event) => event.role), ['api', 'frontend']);
+  await manager.stopTicket('FIXTURE');
+});
+
+test('reads a ticket but refuses to start it when the config declares no services', async () => {
+  const { manager } = await makeFixture({ services: [] });
+  const shown = await manager.status({ ticket: 'FIXTURE' });
+  assert.deepEqual(shown.tickets[0].roles, {});
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 500 }), { code: 'no-services' });
+});
+
+test('refuses to start a service whose after service has no worktree in the ticket', async () => {
+  const { manager, worktree } = await makeFixture();
+  await fs.writeFile(path.join(worktree, '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'FIXTURE', title: 'Fixture', folder: worktree, repos: [{ name: 'frontend', target: 'frontend' }] }));
+  await assert.rejects(manager.startTicket('FIXTURE', { timeoutMs: 500 }), (error) => {
+    assert.equal(error.code, 'missing-worktree');
+    assert.deepEqual([error.details.role, error.details.requires], ['frontend', 'api']);
+    return true;
+  });
 });
 
 test('keeps an intentional secondary listener as a warning without demoting the managed role', async () => {

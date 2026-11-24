@@ -149,6 +149,33 @@ function checkConfig(config, file) {
   config.repos.forEach((repo, index) => repo.requires.forEach((name, i) => {
     if (!names.has(name) || name === repo.name) throw invalid(`must name another repository: ${name}`, `repos[${index}].requires[${i}]`, file);
   }));
+  const services = new Set();
+  config.services.forEach((service, index) => {
+    if (services.has(service.name)) throw invalid(`repeats name ${service.name}`, `services[${index}].name`, file);
+    services.add(service.name);
+    if (!names.has(service.repo)) throw invalid(`must name a repository: ${service.repo}`, `services[${index}].repo`, file);
+  });
+  config.services.forEach((service, index) => service.after.forEach((name, i) => {
+    if (!services.has(name) || name === service.name) throw invalid(`must name another service: ${name}`, `services[${index}].after[${i}]`, file);
+  }));
+  config.services = startOrder(config.services, file);
+}
+
+// Orders services so each one follows the services in its after list. Services
+// that do not depend on each other keep their config order.
+function startOrder(services, file) {
+  const ordered = [];
+  const placed = new Set();
+  while (ordered.length < services.length) {
+    const next = services.find((service) => !placed.has(service.name) && service.after.every((name) => placed.has(name)));
+    if (!next) {
+      const waiting = services.filter((service) => !placed.has(service.name)).map((service) => service.name);
+      throw invalid(`have a cycle in after: ${waiting.join(', ')}`, 'services', file);
+    }
+    ordered.push(next);
+    placed.add(next.name);
+  }
+  return ordered;
 }
 
 function safeId(name) {
@@ -173,6 +200,7 @@ export function loadWorkspace(options = {}) {
     commandAliases, stateDir, launchdLabel, tempRoot, ghConfigDir, uiPort,
     desktop: { bundleId: desktop.bundle_id, appPath: desktop.app_path },
     deployModule: config.deploy.module,
+    services: config.services,
   };
 }
 
@@ -209,6 +237,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
     requires: repo.requires ?? [],
     ...(repo.prepare ? { prepare: { commands: [], files: [], toolchain: [], ready: [], ...repo.prepare } } : {}),
   }));
+  config.services = config.services.map((service) => ({ name: service.name, repo: service.repo, after: service.after ?? [] }));
   checkConfig(config, file);
   return { file, config };
 }

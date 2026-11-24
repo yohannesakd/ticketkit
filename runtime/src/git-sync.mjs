@@ -185,8 +185,8 @@ export function buildGitSyncConfig(ticket, workspaceBaseRef) {
     baseRef: ticket?.baseRef || metadata.base_ref || workspaceBaseRef,
     workspaceBaseRef,
     roles: [
-      { role: 'api', root: ticket?.backendRoot, branch: entryFor('backend')?.branch || null },
-      { role: 'frontend', root: ticket?.frontendRoot, branch: entryFor('frontend')?.branch || null },
+      { role: 'api', root: ticket?.repoRoots?.backend || null, branch: entryFor('backend')?.branch || null },
+      { role: 'frontend', root: ticket?.repoRoots?.frontend || null, branch: entryFor('frontend')?.branch || null },
     ],
   };
 }

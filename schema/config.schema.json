@@ -189,6 +189,24 @@
         }
       }
     },
+    "services": {
+      "description": "Services that the runtime starts for each ticket, one process each. A ticket runs the services whose repository it includes.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "repo"],
+        "properties": {
+          "name": { "description": "Service name. It keys the runtime state, logs, and temporary folder, and selects the service in commands.", "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+          "repo": { "description": "Name of the repository whose worktree the service runs in.", "type": "string", "minLength": 1 },
+          "after": {
+            "description": "Services that must be ready before this service starts. A ticket that includes this service must include them.",
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "deploy": {
       "description": "Remote deploys of ticket branches.",
       "type": "object",

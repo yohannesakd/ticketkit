@@ -62,10 +62,25 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos: [{ name: 'app', source: '.', requires: ['api'] }] }, /must name another repository: api/],
     [{ repos: [{ name: 'app', source: '.', copy: ['../secret'] }] }, /copy\[0\] must be a relative path/],
     [{}, /repos is required/],
+    [{ repos, services: [{ name: 'web', repo: 'site' }] }, /services\[0\]\.repo must name a repository: site/],
+    [{ repos, services: [{ name: 'web', repo: 'app', after: ['api'] }] }, /services\[0\]\.after\[0\] must name another service: api/],
+    [{ repos, services: [{ name: 'a', repo: 'app', after: ['b'] }, { name: 'b', repo: 'app', after: ['a'] }] }, /services have a cycle in after: a, b/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });
   }
+});
+
+test('orders services after the services they wait for and keeps config order otherwise', () => {
+  const repos = [{ name: 'app', source: '.' }];
+  const services = [
+    { name: 'web', repo: 'app', after: ['api'] },
+    { name: 'worker', repo: 'app' },
+    { name: 'api', repo: 'app', after: ['db'] },
+    { name: 'db', repo: 'app' },
+  ];
+  const { config } = loadConfig({ configPath: writeConfig({ repos, services }), env: {} });
+  assert.deepEqual(config.services.map((service) => service.name), ['worker', 'db', 'api', 'web']);
 });
 
 test('resolves a ticket manifest into repositories, branches, and copies from the config', () => {

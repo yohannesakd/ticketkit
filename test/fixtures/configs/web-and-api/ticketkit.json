@@ -34,6 +34,10 @@
       }
     }
   ],
+  "services": [
+    { "name": "web", "repo": "web", "after": ["api"] },
+    { "name": "api", "repo": "api" }
+  ],
   "records": {
     "ticket_source": { "field": "issue_url", "label": "Issue" }
   }

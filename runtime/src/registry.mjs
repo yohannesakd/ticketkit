@@ -105,10 +105,11 @@ function metadataTicketKey(metadata, folder) {
   return String(metadata.ticket_id || path.basename(folder));
 }
 
-function repoPath(folder, repos, name) {
-  const entry = Array.isArray(repos) ? repos.find((repo) => repo?.name === name) : null;
-  if (!entry || typeof entry.target !== 'string') return null;
-  return path.resolve(folder, entry.target);
+// Worktree folders by repository name, from the ticket manifest.
+function repoRoots(folder, repos) {
+  return Object.fromEntries((Array.isArray(repos) ? repos : [])
+    .filter((repo) => typeof repo?.name === 'string' && typeof repo.target === 'string')
+    .map((repo) => [repo.name, path.resolve(folder, repo.target)]));
 }
 
 function ticketField(content, label) {
@@ -196,21 +197,16 @@ export async function discoverTickets(workspace) {
     const repos = metadata.repos || [];
     const links = await discoverTicketLinks(resolvedFolder);
     const baseRef = metadata.base_ref || workspace.baseRef;
+    const roots = repoRoots(resolvedFolder, repos);
     tickets.push({
       id: metadataTicketKey(metadata, resolvedFolder),
       title: metadata.title || metadataTicketKey(metadata, resolvedFolder),
       root: resolvedFolder,
       metadataPath,
       baseRef,
-      frontendRoot: repoPath(resolvedFolder, repos, 'frontend'),
-      backendRoot: repoPath(resolvedFolder, repos, 'backend'),
+      repoRoots: roots,
       links,
-      gitSync: buildGitSyncConfig({
-        metadata,
-        baseRef,
-        frontendRoot: repoPath(resolvedFolder, repos, 'frontend'),
-        backendRoot: repoPath(resolvedFolder, repos, 'backend'),
-      }, workspace.baseRef),
+      gitSync: buildGitSyncConfig({ metadata, baseRef, repoRoots: roots }, workspace.baseRef),
       metadata,
     });
   }
@@ -233,15 +229,16 @@ function defaultRoleState() {
   };
 }
 
-export function createTicketState(ticket) {
+const byRole = (roles, value) => Object.fromEntries(roles.map((role) => [role, value()]));
+
+export function createTicketState(ticket, roles) {
   return {
     id: ticket.id,
     title: ticket.title,
     root: ticket.root,
     metadataPath: ticket.metadataPath,
     baseRef: ticket.baseRef,
-    frontendRoot: ticket.frontendRoot,
-    backendRoot: ticket.backendRoot,
+    repoRoots: ticket.repoRoots,
     gitSync: ticket.gitSync,
     links: ticket.links || {},
     metadata: {
@@ -249,32 +246,25 @@ export function createTicketState(ticket) {
       title: ticket.title,
       baseRef: ticket.baseRef,
     },
-    ports: { api: null, frontend: null },
-    urls: { api: null, frontend: null },
+    ports: byRole(roles, () => null),
+    urls: byRole(roles, () => null),
     readiness: {
       api: { path: '/api/configuration-settings', method: 'GET' },
       frontend: { path: '/', method: 'GET' },
     },
-    roles: {
-      api: defaultRoleState(),
-      frontend: defaultRoleState(),
-    },
-    logs: {
-      api: null,
-      frontend: null,
-    },
+    roles: byRole(roles, defaultRoleState),
+    logs: byRole(roles, () => null),
     updatedAt: nowIso(),
   };
 }
 
-export function updateTicketMetadata(record, ticket) {
+export function updateTicketMetadata(record, ticket, roles) {
   record.id = ticket.id;
   record.title = ticket.title;
   record.root = ticket.root;
   record.metadataPath = ticket.metadataPath;
   record.baseRef = ticket.baseRef;
-  record.frontendRoot = ticket.frontendRoot;
-  record.backendRoot = ticket.backendRoot;
+  record.repoRoots = ticket.repoRoots;
   record.gitSync = ticket.gitSync;
   record.links = ticket.links || {};
   record.metadata = { ticketId: ticket.id, title: ticket.title, baseRef: ticket.baseRef };
@@ -282,14 +272,17 @@ export function updateTicketMetadata(record, ticket) {
     api: { path: '/api/configuration-settings', method: 'GET' },
     frontend: { path: '/', method: 'GET' },
   };
-  record.roles ||= { api: defaultRoleState(), frontend: defaultRoleState() };
-  for (const role of ['api', 'frontend']) {
+  record.roles ||= {};
+  record.ports ||= {};
+  record.urls ||= {};
+  record.logs ||= {};
+  for (const role of roles) {
     record.roles[role] ||= defaultRoleState();
     record.roles[role].orphaned ??= null;
+    record.ports[role] ??= null;
+    record.urls[role] ??= null;
+    record.logs[role] ??= null;
   }
-  record.ports ||= { api: null, frontend: null };
-  record.urls ||= { api: null, frontend: null };
-  record.logs ||= { api: null, frontend: null };
   return record;
 }
 
@@ -307,6 +300,7 @@ export function setPorts(record, apiPort, frontendPort) {
 }
 
 export async function syncDiscoveredTickets(state, workspace, { includeDismissed = false } = {}) {
+  const roles = workspace.services.map((service) => service.name);
   const discoveredAll = await discoverTickets(workspace);
   const archivedIds = new Set(Object.values(state.archivedTickets || {})
     .map((record) => String(record?.id || '').toLowerCase())
@@ -354,11 +348,11 @@ export async function syncDiscoveredTickets(state, workspace, { includeDismissed
     }
     const existingKey = Object.keys(state.tickets).find((key) => key.toLowerCase() === ticket.id.toLowerCase());
     if (!existingKey) {
-      state.tickets[ticket.id] = createTicketState(ticket);
+      state.tickets[ticket.id] = createTicketState(ticket, roles);
       changed = true;
     } else {
       const before = JSON.stringify(state.tickets[existingKey]);
-      updateTicketMetadata(state.tickets[existingKey], ticket);
+      updateTicketMetadata(state.tickets[existingKey], ticket, roles);
       if (before !== JSON.stringify(state.tickets[existingKey])) changed = true;
     }
   }
@@ -406,10 +400,10 @@ export function resolveTicket(state, discovered, input, { scanRoot = null } = {}
   return [...unique.values()][0];
 }
 
-export function ensureStateRecord(state, ticket) {
+export function ensureStateRecord(state, ticket, roles) {
   const key = Object.keys(state.tickets).find((candidate) => candidate.toLowerCase() === ticket.id.toLowerCase());
   if (key) return state.tickets[key];
-  state.tickets[ticket.id] = createTicketState(ticket);
+  state.tickets[ticket.id] = createTicketState(ticket, roles);
   return state.tickets[ticket.id];
 }
 

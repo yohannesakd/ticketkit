@@ -318,9 +318,9 @@ function stateRecordKey(records, ticketId) {
   return Object.keys(records || {}).find((key) => String(records[key]?.id || '').toLowerCase() === String(ticketId || '').toLowerCase()) || null;
 }
 
-function recordHasLiveProcess(record, processSnapshot) {
+function recordHasLiveProcess(record, roles, processSnapshot) {
   if (!(processSnapshot instanceof Map)) return true;
-  return ['api', 'frontend'].some((role) => {
+  return roles.some((role) => {
     const state = roleState(record, role);
     if (state.orphaned) {
       if (!state.orphaned.groupId) return true;
@@ -347,6 +347,9 @@ export class RuntimeManager {
   constructor({ stateDir, workspace, config = {} } = {}) {
     this.stateDir = stateDir;
     this.workspace = workspace;
+    // Services in start order; stops and cleanup walk it in reverse where they did before.
+    this.services = workspace.services;
+    this.roleOrder = this.services.map((service) => service.name);
     this.store = new StateStore(stateDir);
     this.factory = new FactoryReader({
       t3: new T3Threads({ database: config.t3StateDb, environmentFile: config.t3EnvironmentFile }),
@@ -394,6 +397,32 @@ export class RuntimeManager {
       frontendPreferredPort: Number(config.frontendPreferredPort || FRONTEND_DEFAULT_PORT),
       extraEnv: config.extraEnv || jsonEnv('ACELAB_RUNTIME_EXTRA_ENV_JSON', {}),
     };
+  }
+
+  roleRoot(record, role) {
+    const repo = this.services.find((service) => service.name === role)?.repo;
+    return (repo && record.repoRoots?.[repo]) || null;
+  }
+
+  selectRoles(role) {
+    return role ? roleNames(role).filter((name) => this.roleOrder.includes(name)) : this.roleOrder;
+  }
+
+  startupDeadline(role) {
+    return role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs;
+  }
+
+  // The services this ticket can run, in start order. Each needs its after
+  // services in the same ticket.
+  runnableRoles(record) {
+    if (!this.services.length) throw new RuntimeError('no-services', `${path.basename(this.workspace.configFile)} declares no services`, { ticket: record.id });
+    const runnable = this.roleOrder.filter((role) => this.roleRoot(record, role));
+    if (!runnable.length) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no worktree for any service`, { ticket: record.id });
+    for (const service of this.services.filter((candidate) => runnable.includes(candidate.name))) {
+      const missing = service.after.find((name) => !runnable.includes(name));
+      if (missing) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has a ${service.name} worktree but no ${missing} worktree; ${service.name} starts after ${missing}`, { ticket: record.id, role: service.name, requires: missing });
+    }
+    return runnable;
   }
 
   async writeLog(level, event, fields = {}) {
@@ -492,9 +521,9 @@ export class RuntimeManager {
       const quarantinedState = this.store.lastQuarantinedFile;
       let startupDeadlinesNormalized = false;
       for (const record of Object.values(this.state.tickets || {})) {
-        for (const role of ['api', 'frontend']) {
+        for (const role of this.roleOrder) {
           const state = roleState(record, role);
-          const defaultDeadline = role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs;
+          const defaultDeadline = this.startupDeadline(role);
           const deadline = Number(state.startupDeadlineMs);
           const missingDeadline = !Number.isFinite(deadline) || deadline <= 0;
           // Pre-marker state only needs the known frontend-default migration.
@@ -583,7 +612,7 @@ export class RuntimeManager {
     const synced = await this.sync({ persistChanges, includeDismissed });
     const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root });
     if (!register) return ticket;
-    return ensureStateRecord(this.state, ticket);
+    return ensureStateRecord(this.state, ticket, this.roleOrder);
   }
 
   clearDismissal(record) {
@@ -597,7 +626,7 @@ export class RuntimeManager {
     const synced = await this.sync({ persistChanges });
     try {
       const ticket = resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root });
-      return { record: ensureStateRecord(this.state, ticket), archived: false };
+      return { record: ensureStateRecord(this.state, ticket, this.roleOrder), archived: false };
     } catch (error) {
       if (!allowArchived || error?.code !== 'ticket-not-found') throw error;
       return { record: resolveArchivedTicket(this.state, input, { scanRoot: this.workspace.root }), archived: true };
@@ -637,9 +666,9 @@ export class RuntimeManager {
       const key = stateRecordKey(collection, candidate.id);
       const record = key ? collection[key] : null;
       if (!record || !unmanagedById.has(record.id) || unmanagedById.get(record.id)?.length) continue;
-      if (recordHasLiveProcess(record, processSnapshot)) continue;
+      if (recordHasLiveProcess(record, this.roleOrder, processSnapshot)) continue;
 
-      for (const role of ['frontend', 'api']) await this.cleanupRoleArtifacts(record, role);
+      for (const role of [...this.roleOrder].reverse()) await this.cleanupRoleArtifacts(record, role);
       delete collection[key];
       const item = { id: record.id, root: record.root || null };
       removed.push(item);
@@ -667,8 +696,8 @@ export class RuntimeManager {
 
   async assignPorts(record, requested = {}) {
     const previous = { api: record.ports.api, frontend: record.ports.frontend };
-    const hasApi = Boolean(record.backendRoot);
-    const hasFrontend = Boolean(record.frontendRoot);
+    const hasApi = Boolean(this.roleRoot(record, 'api'));
+    const hasFrontend = Boolean(this.roleRoot(record, 'frontend'));
     if (!hasApi && (requested.apiPort !== undefined || requested.frontendPort !== undefined)) {
       throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend role for the requested ports`, { ticket: record.id });
     }
@@ -715,13 +744,14 @@ export class RuntimeManager {
   }
 
   async rolePaths(record, role) {
+    const root = this.roleRoot(record, role);
     if (role === 'api') {
       const launcher = this.config.apiLauncher || path.join(this.workspace.root, 'run-backend-localdb.sh');
-      if (!record.backendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend worktree in its manifest`, { ticket: record.id, role });
-      return { cwd: record.backendRoot, command: launcher, args: this.config.apiArgs || [record.backendRoot] };
+      if (!root) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend worktree in its manifest`, { ticket: record.id, role });
+      return { cwd: root, command: launcher, args: this.config.apiArgs || [root] };
     }
-    if (!record.frontendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no frontend worktree in its manifest`, { ticket: record.id, role });
-    const packageFile = path.join(record.frontendRoot, 'package.json');
+    if (!root) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no frontend worktree in its manifest`, { ticket: record.id, role });
+    const packageFile = path.join(root, 'package.json');
     try {
       await fs.access(packageFile);
     } catch {
@@ -733,7 +763,7 @@ export class RuntimeManager {
     const args = typeof this.config.frontendArgs === 'function'
       ? this.config.frontendArgs(record)
       : this.config.frontendArgs || ['run', 'dev', '--', '--port', String(record.ports.frontend)];
-    return { cwd: record.frontendRoot, command: npm, args };
+    return { cwd: root, command: npm, args };
   }
 
   async portConflict(record, role, processSnapshot = null) {
@@ -880,7 +910,7 @@ export class RuntimeManager {
     const spawnedInfo = await processInfoAsync(spawned.child.pid);
     // The launcher builds from the worktree, so a later commit leaves this
     // process running older code until the API restarts.
-    const sourceHead = role === 'api' ? await gitHead(record.backendRoot) : null;
+    const sourceHead = role === 'api' ? await gitHead(this.roleRoot(record, 'api')) : null;
     state.process = {
       pid: spawned.child.pid,
       identity: runtimeId,
@@ -1247,7 +1277,7 @@ export class RuntimeManager {
     state.lastExit = null;
     state.orphaned = null;
     state.startupDeadlineExplicit = timeoutMs !== null && timeoutMs !== undefined;
-    state.startupDeadlineMs = Number(timeoutMs ?? (role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs));
+    state.startupDeadlineMs = Number(timeoutMs ?? this.startupDeadline(role));
     const selectedBuildMode = role === 'api'
       ? (buildMode || 'warm')
       : null;
@@ -1481,7 +1511,7 @@ export class RuntimeManager {
       // Preserve the current lifecycle state and wait for the next pass rather
       // than making an unsafe stop or duplicate launch decision.
       for (const record of Object.values(this.state.tickets)) {
-        for (const role of ['api', 'frontend']) {
+        for (const role of this.roleOrder) {
           const state = roleState(record, role);
           state.dependencyBlocked = state.desired === 'running' && !dependencies.ok;
         }
@@ -1523,7 +1553,7 @@ export class RuntimeManager {
       return probeCache.get(key);
     };
     for (const record of Object.values(this.state.tickets)) {
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         try {
           const state = roleState(record, role);
           const info = processMatches(state.process, processSnapshot);
@@ -1554,7 +1584,7 @@ export class RuntimeManager {
               else {
                 state.unhealthySince ||= Date.now();
                 const elapsed = state.everReady ? Date.now() - state.unhealthySince : Date.now() - state.process.startedAtMs;
-                const defaultStartupDeadline = role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs;
+                const defaultStartupDeadline = this.startupDeadline(role);
                 const limit = state.everReady ? this.config.unhealthyGraceMs : (state.startupDeadlineMs || defaultStartupDeadline);
                 if (elapsed >= limit) await this.terminateTimedOutStart(record, role, { probe, limit });
               }
@@ -1886,10 +1916,8 @@ export class RuntimeManager {
     const work = async () => {
       const record = await this.withMutation(async () => {
       const record = await this.ticketFor(input, { includeDismissed: true });
-      if (!record.backendRoot && !record.frontendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no runnable frontend or backend worktree`, { ticket: record.id });
-      if (record.frontendRoot && !record.backendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has a frontend worktree but no backend worktree; the frontend requires the paired API`, { ticket: record.id });
+      const runnableRoles = this.runnableRoles(record);
       if (this.clearDismissal(record)) await this.persist();
-      const runnableRoles = ['api', 'frontend'].filter((role) => role === 'api' ? record.backendRoot : record.frontendRoot);
       const inspected = await this.observe({ force: true }).catch(async (error) => {
         await this.writeError('ticket.start.observation-failed', error, { ticket: record.id });
         return { listeners: [], processSnapshot: null, portOwners: new Map(), indeterminate: true };
@@ -1942,7 +1970,7 @@ export class RuntimeManager {
       const generation = record.lifecycleGeneration;
       const changed = await this.assignPorts(record, options);
       if (changed) {
-        for (const role of ['frontend', 'api']) {
+        for (const role of [...this.roleOrder].reverse()) {
           await this.stopRole(record, role, { persistDesired: false });
           if (roleState(record, role).orphaned) {
             throw new RuntimeError(
@@ -1953,12 +1981,12 @@ export class RuntimeManager {
           }
         }
       }
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         const state = roleState(record, role);
-        state.desired = role === 'api' || record.frontendRoot ? 'running' : 'stopped';
+        state.desired = this.roleRoot(record, role) ? 'running' : 'stopped';
         if (role === 'api') state.launchMode = 'warm';
         state.startupDeadlineExplicit = options.timeoutMs !== null && options.timeoutMs !== undefined;
-        state.startupDeadlineMs = options.timeoutMs ?? (role === 'api' ? this.config.apiStartupDeadlineMs : this.config.frontendStartupDeadlineMs);
+        state.startupDeadlineMs = options.timeoutMs ?? this.startupDeadline(role);
         const processObserved = state.process
           ? roleProcessSnapshot instanceof Map && processMatches(state.process, roleProcessSnapshot)
           : false;
@@ -2012,10 +2040,11 @@ export class RuntimeManager {
       }
       await this.persist();
       if (alreadyReady) return { record, generation, processSnapshot, alreadyReady: true, unmanaged, observation };
+      const [firstRole] = runnableRoles;
       try {
-        await this.spawnRole(record, 'api', {
+        await this.spawnRole(record, firstRole, {
           resetFailure: true,
-          buildMode: roleState(record, 'api').launchMode,
+          buildMode: roleState(record, firstRole).launchMode,
         });
       } catch (error) {
         await this.persist();
@@ -2023,34 +2052,27 @@ export class RuntimeManager {
           throw new RuntimeError('port-conflict', error.message, {
             ...(error.details || {}),
             ticket: this.serializeRecord(record),
-            role: 'api',
+            role: firstRole,
             next: 'poll',
           });
         }
         throw error;
       }
-      return { record, generation, processSnapshot: null, alreadyReady: false, unmanaged, observation };
+      return { record, generation, processSnapshot: null, alreadyReady: false, unmanaged, observation, runnableRoles };
       });
-      const { record: preparedRecord, generation, processSnapshot, alreadyReady, unmanaged, observation } = record;
+      const { record: preparedRecord, generation, processSnapshot, alreadyReady, unmanaged, observation, runnableRoles } = record;
       const activeRecord = preparedRecord;
       if (alreadyReady) return this.serializeRecord(activeRecord, { processSnapshot, unmanaged, observation });
-      const apiTimeoutMs = options.timeoutMs ?? this.config.apiStartupDeadlineMs;
-      await this.waitForRoleReadyOrThrow(activeRecord, 'api', apiTimeoutMs, generation);
-      if (!activeRecord.frontendRoot) {
-        const finalProcessSnapshot = await processTableAsync().catch(() => null);
-        if (finalProcessSnapshot instanceof Map) this.lastProcessSnapshot = finalProcessSnapshot;
-        return this.serializeRecord(activeRecord, {
-          processSnapshot: finalProcessSnapshot instanceof Map ? finalProcessSnapshot : null,
-          unmanaged,
-          observation,
-        });
+      // Each later service starts only after the one before it is ready.
+      for (const [index, role] of runnableRoles.entries()) {
+        if (index > 0) {
+          await this.withMutation(() => {
+            if (activeRecord.lifecycleGeneration !== generation || roleState(activeRecord, role).desired !== 'running') throw new RuntimeError('start-cancelled', `Start for ${activeRecord.id} was cancelled`);
+            return this.spawnRole(activeRecord, role, { resetFailure: true });
+          });
+        }
+        await this.waitForRoleReadyOrThrow(activeRecord, role, options.timeoutMs ?? this.startupDeadline(role), generation);
       }
-      await this.withMutation(() => {
-        if (activeRecord.lifecycleGeneration !== generation || roleState(activeRecord, 'frontend').desired !== 'running') throw new RuntimeError('start-cancelled', `Start for ${activeRecord.id} was cancelled`);
-        return this.spawnRole(activeRecord, 'frontend', { resetFailure: true });
-      });
-      const frontendTimeoutMs = options.timeoutMs ?? this.config.frontendStartupDeadlineMs;
-      await this.waitForRoleReadyOrThrow(activeRecord, 'frontend', frontendTimeoutMs, generation);
       const finalProcessSnapshot = await processTableAsync().catch(() => null);
       if (finalProcessSnapshot instanceof Map) this.lastProcessSnapshot = finalProcessSnapshot;
       return this.serializeRecord(activeRecord, {
@@ -2088,8 +2110,7 @@ export class RuntimeManager {
       if (!confirmed) throw new RuntimeError('confirmation-required', 'Adoption requires explicit confirmation');
       const handoff = await this.withMutation(async () => {
       const record = await this.ticketFor(input, { includeDismissed: true });
-      if (!record.backendRoot && !record.frontendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no runnable frontend or backend worktree`, { ticket: record.id });
-      if (record.frontendRoot && !record.backendRoot) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has a frontend worktree but no backend worktree; the frontend requires the paired API`, { ticket: record.id });
+      this.runnableRoles(record);
       if (this.clearDismissal(record)) await this.persist();
       const dependencies = await this.checkDependencies(true);
       if (!dependencies.ok) throw new RuntimeError('dependency-unavailable', `Cannot adopt ${record.id} while the shared local database is unavailable`, { dependencies });
@@ -2133,11 +2154,11 @@ export class RuntimeManager {
       const externalRoles = new Set([...groups.values()].map(({ role }) => role));
       const managedApiState = roleState(record, 'api');
       const managedApi = Boolean(
-        record.backendRoot
+        this.roleRoot(record, 'api')
         && managedApiState.desired === 'running'
         && await processMatchesAsync(managedApiState.process),
       );
-      if (record.frontendRoot && byRole.has('frontend') && !byRole.has('api') && !managedApi) {
+      if (this.roleRoot(record, 'frontend') && byRole.has('frontend') && !byRole.has('api') && !managedApi) {
         throw new RuntimeError('adoption-incomplete', `Cannot adopt the frontend for ${record.id} without its external API`, { processes: unmanaged.map(publicUnmanaged) });
       }
       // An external API that is already serving from this ticket's worktree
@@ -2239,7 +2260,7 @@ export class RuntimeManager {
     const work = async () => {
       const record = await this.ticketFor(input);
       record.lifecycleGeneration = randomId('stop');
-      for (const currentRole of roleNames(role)) await this.stopRole(record, currentRole);
+      for (const currentRole of this.selectRoles(role)) await this.stopRole(record, currentRole);
       const finalProcessSnapshot = await processTableAsync().catch(() => null);
       if (finalProcessSnapshot instanceof Map) this.lastProcessSnapshot = finalProcessSnapshot;
       return this.serializeRecord(record, { processSnapshot: finalProcessSnapshot instanceof Map ? finalProcessSnapshot : null });
@@ -2254,7 +2275,7 @@ export class RuntimeManager {
         record.lifecycleGeneration = randomId('restart');
         const generation = record.lifecycleGeneration;
         if (!record.ports.api) throw new RuntimeError('not-started', 'Use start to provision the ticket before restarting it');
-        const selected = roleNames(role).filter(value => value === 'api' ? record.backendRoot : record.frontendRoot);
+        const selected = this.selectRoles(role).filter((value) => this.roleRoot(record, value));
         for (const currentRole of selected) {
           const state = roleState(record, currentRole);
           if (state.orphaned && !state.process) await this.stopRole(record, currentRole, { persistDesired: false });
@@ -2278,26 +2299,21 @@ export class RuntimeManager {
           }
         }
         await this.persist();
-        if (selected.includes('api')) {
-          await this.resetAndStartRole(record, 'api', { buildMode: rebuild ? 'build' : 'warm', timeoutMs });
-        }
-        else if (selected.includes('frontend')) await this.resetAndStartRole(record, 'frontend', { timeoutMs });
-        return { record, generation, selected };
+        const buildMode = rebuild ? 'build' : 'warm';
+        if (selected.length) await this.resetAndStartRole(record, selected[0], { buildMode, timeoutMs });
+        return { record, generation, selected, buildMode };
       });
-      const { record, generation, selected } = prepared;
-      if (selected.includes('api')) {
-        await this.waitForRoleReadyOrThrow(record, 'api', timeoutMs ?? this.config.apiStartupDeadlineMs, generation);
-      }
-      if (selected.includes('frontend')) {
-        // When restarting both roles, do not bring the frontend back until the
-        // API has passed its readiness boundary and its port is usable.
-        if (selected.includes('api')) {
+      const { record, generation, selected, buildMode } = prepared;
+      // A later service comes back only after the one before it has passed
+      // its readiness boundary and its port is usable.
+      for (const [index, currentRole] of selected.entries()) {
+        if (index > 0) {
           await this.withMutation(() => {
             if (record.lifecycleGeneration !== generation) throw new RuntimeError('start-cancelled', `Restart for ${record.id} was cancelled`);
-            return this.resetAndStartRole(record, 'frontend', { timeoutMs });
+            return this.resetAndStartRole(record, currentRole, { buildMode, timeoutMs });
           });
         }
-        await this.waitForRoleReadyOrThrow(record, 'frontend', timeoutMs ?? this.config.frontendStartupDeadlineMs, generation);
+        await this.waitForRoleReadyOrThrow(record, currentRole, timeoutMs ?? this.startupDeadline(currentRole), generation);
       }
       const finalProcessSnapshot = await processTableAsync().catch(() => null);
       if (finalProcessSnapshot instanceof Map) this.lastProcessSnapshot = finalProcessSnapshot;
@@ -2329,7 +2345,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.prune', { requestId, ticketInput: input || null, confirmed }, async () => {
       const synced = await this.sync({ persistChanges: confirmed });
       const records = (input
-        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root }))]
+        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root }), this.roleOrder)]
         : Object.values(this.state.tickets || {}))
         .map((record) => confirmed ? record : structuredClone(record));
       const processSnapshot = confirmed
@@ -2341,7 +2357,7 @@ export class RuntimeManager {
         let rootExists = true;
         try { await fs.access(record.root); } catch { rootExists = false; }
         if (rootExists) continue;
-        const active = ['api', 'frontend'].some((role) => {
+        const active = this.roleOrder.some((role) => {
           const state = roleState(record, role);
           // An orphan marker deliberately clears the process record because
           // its ownership was not safe to verify. Keep the ticket protected
@@ -2371,7 +2387,7 @@ export class RuntimeManager {
         const key = Object.keys(this.state.tickets).find((value) => this.state.tickets[value]?.id === candidate.id);
         if (!key) continue;
         const record = this.state.tickets[key];
-        for (const role of ['frontend', 'api']) await this.cleanupRoleArtifacts(record, role);
+        for (const role of [...this.roleOrder].reverse()) await this.cleanupRoleArtifacts(record, role);
         delete this.state.tickets[key];
         removed.push(candidate);
         await this.writeLog('info', 'ticket.pruned', { ticket: candidate.id, root: candidate.root, ports: candidate.ports });
@@ -2394,8 +2410,8 @@ export class RuntimeManager {
         );
       }
       record.lifecycleGeneration = randomId('archive');
-      for (const role of roleNames()) await this.stopRole(record, role);
-      const blockedRole = ['api', 'frontend'].find((role) => {
+      for (const role of this.roleOrder) await this.stopRole(record, role);
+      const blockedRole = this.roleOrder.find((role) => {
         const state = roleState(record, role);
         return state.process || state.orphaned || state.lastFailure?.kind === 'port-conflict';
       });
@@ -2407,7 +2423,7 @@ export class RuntimeManager {
           { ticket: record.id, role: blockedRole, next: state.orphaned ? 'inspect' : 'retry' },
         );
       }
-      for (const role of ['api', 'frontend']) roleState(record, role).desired = 'stopped';
+      for (const role of this.roleOrder) roleState(record, role).desired = 'stopped';
       record.archivedAt = nowIso();
       record.archivedReason = 'operator';
       delete record.unmanaged;
@@ -2444,7 +2460,7 @@ export class RuntimeManager {
       delete record.archivedAt;
       delete record.archivedReason;
       delete record.unmanaged;
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         const state = roleState(record, role);
         state.desired = 'stopped';
         state.nextRetryAt = null;
@@ -2473,8 +2489,8 @@ export class RuntimeManager {
         );
       }
       record.lifecycleGeneration = randomId('remove');
-      for (const role of roleNames()) await this.stopRole(record, role);
-      const blockedRole = ['api', 'frontend'].find((role) => {
+      for (const role of this.roleOrder) await this.stopRole(record, role);
+      const blockedRole = this.roleOrder.find((role) => {
         const state = roleState(record, role);
         return state.process || state.orphaned || state.lastFailure?.kind === 'port-conflict';
       });
@@ -2496,7 +2512,7 @@ export class RuntimeManager {
         dismissedAt: nowIso(),
         reason: 'operator',
       };
-      for (const role of ['api', 'frontend']) await this.cleanupRoleArtifacts(record, role);
+      for (const role of this.roleOrder) await this.cleanupRoleArtifacts(record, role);
       await this.persist();
       await this.writeLog('info', 'ticket.removed', { ticket: record.id, root: record.root || null, archived });
       return {
@@ -2531,7 +2547,7 @@ export class RuntimeManager {
       : processSnapshot instanceof Map ? processSnapshot : new Map();
     const observationUnavailable = processSnapshot === null || observation?.state === 'indeterminate';
     const roles = {};
-    for (const role of ['api', 'frontend']) {
+    for (const role of this.roleOrder) {
       const state = roleState(record, role);
       const lastKnownHealthy = observationUnavailable
         && Boolean(state.process && state.everReady && state.lastProbe?.ok && !state.startupApplicationPending && !state.orphaned);
@@ -2580,11 +2596,11 @@ export class RuntimeManager {
       root: record.root,
       metadataPath: record.metadataPath,
       baseRef: record.baseRef,
-      worktrees: { frontend: record.frontendRoot, backend: record.backendRoot },
+      worktrees: record.repoRoots || {},
       links: record.links || {},
       ...(factory ? { factory } : {}),
       ...(record.archivedAt ? { archived: true, archivedAt: record.archivedAt, archivedReason: record.archivedReason || null } : {}),
-      desired: { api: roleState(record, 'api').desired, frontend: roleState(record, 'frontend').desired },
+      desired: Object.fromEntries(this.roleOrder.map((role) => [role, roleState(record, role).desired])),
       ports: record.ports,
       urls: record.urls,
       readiness: record.readiness,
@@ -2606,8 +2622,7 @@ export class RuntimeManager {
     if (state.orphaned) return 'orphaned';
     if (record.archivedAt) return 'stopped';
     if (record.root && !fsSync.existsSync(record.root)) return 'stale';
-    if (role === 'api' && !record.backendRoot) return 'unavailable';
-    if (role === 'frontend' && !record.frontendRoot) return 'unavailable';
+    if (!this.roleRoot(record, role)) return 'unavailable';
     if (!managedProcess && unmanaged?.some(item => item.role === role)) return 'unmanaged';
     if (state.desired === 'stopped') return managedProcess || groupAlive(state.process?.group, observedProcessSnapshot) ? 'stopping' : 'stopped';
     if (state.dependencyBlocked) return 'dependency-unavailable';
@@ -2760,12 +2775,12 @@ export class RuntimeManager {
     // unavailable. An uncertain ownership result is safer than blocking the
     // daemon or declaring a manager-owned process external.
     if (inspected?.indeterminate || !(processSnapshot instanceof Map)) return { services: [], indeterminate: true };
-    const managed = new Set(['api', 'frontend'].flatMap((role) => processGroupPids(roleState(record, role).process?.group?.pgid || roleState(record, role).process?.pid, processSnapshot)));
+    const managed = new Set(this.roleOrder.flatMap((role) => processGroupPids(roleState(record, role).process?.group?.pgid || roleState(record, role).process?.pid, processSnapshot)));
     const byGroup = new Map();
     for (const listener of listeners) {
       if (managed.has(listener.pid)) continue;
       const { pid, addresses, info, cwd, groupId } = listener;
-      for (const [role, worktree] of [['api',record.backendRoot],['frontend',record.frontendRoot]]) {
+      for (const [role, worktree] of this.roleOrder.map((name) => [name, this.roleRoot(record, name)])) {
         if (worktree && cwd && isInside(worktree, cwd)) {
           const candidate = {
             pid,
@@ -2814,7 +2829,7 @@ export class RuntimeManager {
     }
     const pgid = item.groupId || current.groupId || null;
     const pids = processGroupPids(pgid, processSnapshot);
-    const worktree = item.role === 'api' ? record.backendRoot : record.frontendRoot;
+    const worktree = this.roleRoot(record, item.role);
     if (!pgid || !pids.includes(item.pid) || !worktree) {
       throw new RuntimeError('process-ownership-uncertain', `Could not verify the process group for external ${item.role} process ${item.pid}`, { item: safeItem, pgid, pids });
     }
@@ -2863,7 +2878,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.status', { requestId, ticket: ticket || null }, async () => {
       const synced = await this.sync({ persistChanges: false });
       const records = (ticket
-        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, ticket, { scanRoot: this.workspace.root }))]
+        ? [ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, ticket, { scanRoot: this.workspace.root }), this.roleOrder)]
         : Object.values(this.state.tickets))
         .map((record) => structuredClone(record));
       const recordsForCleanup = [
@@ -2973,7 +2988,7 @@ export class RuntimeManager {
     return this.logOperation('runtime.doctor', { requestId, ticketInput: input }, async () => {
       const doctorStartedAt = Date.now();
       const synced = await this.sync({ persistChanges: false });
-      const record = structuredClone(ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root })));
+      const record = structuredClone(ensureStateRecord(this.state, resolveTicket(this.state, synced.discovered, input, { scanRoot: this.workspace.root }), this.roleOrder));
       const preflightMs = Date.now() - doctorStartedAt;
       const envPath = this.state.environmentPath || process.env.PATH || '';
       const checks = [];
@@ -2987,17 +3002,17 @@ export class RuntimeManager {
       };
 
       const pathChecks = [addPathCheck('workspace metadata', record.metadataPath)];
-      if (record.frontendRoot) {
+      if (this.roleRoot(record, 'frontend')) {
         pathChecks.push(
-          addPathCheck('frontend worktree', record.frontendRoot),
-          addPathCheck('frontend package', path.join(record.frontendRoot, 'package.json')),
+          addPathCheck('frontend worktree', this.roleRoot(record, 'frontend')),
+          addPathCheck('frontend package', path.join(this.roleRoot(record, 'frontend'), 'package.json')),
         );
       } else {
         pathChecks.push(Promise.resolve({ name: 'frontend worktree', ok: true, available: false, skipped: true, detail: 'not present in ticket manifest' }));
       }
-      if (record.backendRoot) {
+      if (this.roleRoot(record, 'api')) {
         pathChecks.push(
-          addPathCheck('backend worktree', record.backendRoot),
+          addPathCheck('backend worktree', this.roleRoot(record, 'api')),
           addPathCheck('backend launcher', path.join(this.workspace.root, 'run-backend-localdb.sh'), 'executable'),
         );
       } else {
@@ -3007,15 +3022,15 @@ export class RuntimeManager {
 
       const temporaryChecks = [];
       if (process.platform === 'darwin') {
-        for (const role of ['api', 'frontend']) {
-          if (!(role === 'api' ? record.backendRoot : record.frontendRoot)) continue;
+        for (const role of this.roleOrder) {
+          if (!this.roleRoot(record, role)) continue;
           const tempDir = roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role);
           const bytes = Buffer.byteLength(tempDir, 'utf8');
           temporaryChecks.push({ name: `${role} temporary path`, role, ok: bytes + 40 < 104, path: tempDir, detail: `${bytes} bytes before framework socket suffix` });
         }
       }
 
-      const commands = ['node', ...(record.frontendRoot ? ['npm'] : []), ...(record.backendRoot ? ['dotnet', 'docker'] : [])];
+      const commands = ['node', ...(this.roleRoot(record, 'frontend') ? ['npm'] : []), ...(this.roleRoot(record, 'api') ? ['dotnet', 'docker'] : [])];
       const dependencyChecksPromise = Promise.all(commands.map(async (command) => ({
         name: `${command} dependency`,
         ...(await (async () => {
@@ -3028,7 +3043,7 @@ export class RuntimeManager {
       })));
 
       const dockerChecksPromise = (async () => {
-        if (!record.backendRoot) return [];
+        if (!this.roleRoot(record, 'api')) return [];
         if (this.dockerCheckCache && Date.now() - this.dockerCheckCache.at <= 5_000) return structuredClone(this.dockerCheckCache.checks);
         const docker = executableOnPath('docker', envPath);
         if (!docker) return [];
@@ -3075,14 +3090,14 @@ export class RuntimeManager {
       checks.push(...resolvedPathChecks, ...temporaryChecks, ...dependencyChecks, ...dockerChecks);
       const launchedHead = roleState(record, 'api').process?.sourceHead;
       if (launchedHead) {
-        const currentHead = await gitHead(record.backendRoot);
+        const currentHead = await gitHead(this.roleRoot(record, 'api'));
         const changed = Boolean(currentHead) && currentHead !== launchedHead;
         checks.push({ name: 'API runs the current backend HEAD', ok: !changed, detail: changed ? `launched from ${launchedHead.slice(0, 9)}; HEAD is now ${currentHead.slice(0, 9)}; restart the API` : null });
       }
       const observation = inspectionSummary(inspected);
       if (observation) checks.push({ name: 'process and listener inspection', ok: false, detail: observation.reason });
 
-      const roleSummaries = Object.fromEntries(['api', 'frontend'].map((role) => {
+      const roleSummaries = Object.fromEntries(this.roleOrder.map((role) => {
         const state = roleState(record, role);
         const stateName = this.deriveRoleState(record, role, { unmanaged, processSnapshot: inspected.processSnapshot });
         return [role, {
@@ -3092,9 +3107,9 @@ export class RuntimeManager {
           ...(state.lastFailure?.kind ? { failureKind: state.lastFailure.kind } : {}),
         }];
       }));
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         const state = roleState(record, role);
-        if (!(role === 'api' ? record.backendRoot : record.frontendRoot) || state.desired !== 'running') continue;
+        if (!this.roleRoot(record, role) || state.desired !== 'running') continue;
         const stateName = this.deriveRoleState(record, role, { unmanaged, processSnapshot: inspected.processSnapshot });
         checks.push({
           name: `${role} readiness`,
@@ -3107,7 +3122,7 @@ export class RuntimeManager {
         });
       }
 
-      const ports = Object.fromEntries(['api', 'frontend'].map((role) => {
+      const ports = Object.fromEntries(this.roleOrder.map((role) => {
         const port = record.ports?.[role];
         return [role, port ? { port, owners: inspected.portOwners?.get(port) || [], assigned: true } : { port: null, owners: [], assigned: false }];
       }));
@@ -3116,7 +3131,7 @@ export class RuntimeManager {
         schemaVersion: '1',
         generatedAt: nowIso(),
         ticket: record.id,
-        ok: failures.length === 0 && Boolean(record.frontendRoot || record.backendRoot),
+        ok: failures.length === 0 && Boolean(this.roleRoot(record, 'frontend') || this.roleRoot(record, 'api')),
         checks,
         ports,
         roles: roleSummaries,
@@ -3149,7 +3164,7 @@ export class RuntimeManager {
     for (const file of ['daemon.log', 'daemon-errors.log', 'logs/daemon.stdout.log', 'logs/daemon.stderr.log']) await trimLog(path.join(this.stateDir, file));
     await trimRuntimeLog(runtimeLogPath(this.stateDir));
     for (const record of Object.values(this.state.tickets || {})) {
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         await trimLog(record.logs?.[role] || logPath(this.stateDir, record, role));
       }
     }
@@ -3167,7 +3182,7 @@ export class RuntimeManager {
     }
     const active = new Set();
     for (const record of Object.values(this.state.tickets || {})) {
-      for (const role of ['api', 'frontend']) {
+      for (const role of this.roleOrder) {
         const eventFile = roleState(record, role).process?.eventFile;
         if (eventFile) active.add(path.resolve(eventFile));
       }

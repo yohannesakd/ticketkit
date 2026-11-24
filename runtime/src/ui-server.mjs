@@ -416,7 +416,7 @@ async function checkApplication(manager, ticketInput, role) {
 function actionStatus(error) {
   if (error instanceof RuntimeError && ['confirmation-required', 'invalid-request', 'ticket-required', 'invalid-role', 'invalid-link', 'request-content-type-required', 'request-origin-refused', 'invalid-option', 'invalid-git-ref', 'deploy-role-missing'].includes(error.code)) return 400;
   if (error instanceof RuntimeError && ['link-not-found', 'ticket-not-found'].includes(error.code)) return 404;
-  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'branch-not-pushed', 'deploy-in-progress', 'deploy-not-configured', 'api-url-required', 'not-deployed'].includes(error.code)) return 409;
+  if (error instanceof RuntimeError && ['port-conflict', 'adoption-port-busy', 'adoption-changed', 'adoption-ambiguous', 'process-inspection-indeterminate', 'orphaned-process', 'process-stop-incomplete', 'unmanaged-services', 'ticket-already-active', 'sync-staging-conflict', 'branch-not-pushed', 'deploy-in-progress', 'deploy-not-configured', 'api-url-required', 'not-deployed', 'no-services'].includes(error.code)) return 409;
   return 500;
 }
 

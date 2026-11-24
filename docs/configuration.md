@@ -38,6 +38,7 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `install.temp_root` | `/tmp/ticketkit-runtime` on macOS. On other systems, the system temporary folder plus `ticketkit-runtime`. |
 | `repos[].short` | `repos[].name` |
 | `repos[].target` | `repos[].name` |
+| `services[].after` | `[]` |
 
 ## See the resolved config
 
@@ -57,6 +58,7 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, and command aliases. |
 | `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
+| `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, and the services that must be ready first. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 

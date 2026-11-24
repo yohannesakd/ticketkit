@@ -26,6 +26,7 @@
       "max_archive_bytes": 104857600
     }
   },
+  "services": [],
   "deploy": {
     "module": null
   },
