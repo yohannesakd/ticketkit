@@ -447,6 +447,20 @@ test('dashboard starts and stops the shared dependencies, and stopping needs con
   assert.equal(await fs.readFile(calls, 'utf8'), 'stop fixture-store fixture-cache\nstart fixture-store fixture-cache\n');
 });
 
+test('dashboard status carries the ticket base branch without refs/heads', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-base-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const workspace = writeWorkspace(path.join(root, 'workspace'));
+  const folder = path.join(workspace.root, 'T-9');
+  await fs.mkdir(path.join(folder, 'backend'), { recursive: true });
+  await fs.writeFile(path.join(folder, '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'T-9', folder, base_ref: 'refs/heads/develop', repos: [{ name: 'backend', target: 'backend' }] }));
+  const manager = await new RuntimeManager({ stateDir: path.join(root, 'state'), workspace }).init();
+  const ui = await startUiServer({ manager, workspace, stateDir: manager.stateDir, preferredPort: 0 });
+  t.after(() => ui.close());
+  const status = await readResponse(await fetch(`${ui.url}/api/status`));
+  assert.equal(status.value.tickets.find((ticket) => ticket.id === 'T-9')?.baseRef, 'develop');
+});
+
 test('dashboard status has no dependencies when the config declares no dependencies', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-no-deps-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

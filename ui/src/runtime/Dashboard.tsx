@@ -235,7 +235,7 @@ export default function Dashboard() {
                   <span className="flex items-center gap-1">
                     <StateMark
                       tone="stop"
-                      word={`${unreachable(state.status.dependencies).join(", ")} down`}
+                      word={`${unreachable(state.status.dependencies).join(", ") || "Dependencies"} down`}
                     />
                     <Button
                       variant="ghost"
