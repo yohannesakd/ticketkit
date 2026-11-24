@@ -42,10 +42,10 @@ const RUNTIME_SERVICES = [
 const FIXTURE_TOOL = { name: 'tool', repo: 'tools', after: ['api'], run: [process.execPath, fixture, 'tool'], ready: { status: 'below-500' }, port: { preferred: 7300, min: 7300, max: 7399 }, env: { PORT: '{port}', API_URL: '{url:api}' } };
 const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [process.execPath, fixture, 'worker'], ready: { status: 'below-500' }, port: { preferred: 7200, min: 7200, max: 7299 }, env: { PORT: '{port}' } };
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [] } = {}) {
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES, extraRepos = [], prepare = {} } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
-  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.' })) });
+  writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services, repos: ['frontend', 'backend', ...extraRepos].map((name) => ({ name, source: '.', ...(prepare[name] ? { prepare: prepare[name] } : {}) })) });
   const worktree = path.join(root, 'workspace', 'FIXTURE');
   const backend = path.join(worktree, 'backend');
   const frontend = path.join(worktree, 'frontend');
@@ -1703,4 +1703,58 @@ test('start reports an API launched from an older backend HEAD', async () => {
   assert.equal(reused.roles.api.sourceChanged.currentHead, stdout.trim());
   assert.notEqual(reused.roles.api.sourceChanged.launchedHead, stdout.trim());
   assert.equal(reused.roles.api.sourceChanged.next, 'restart');
+});
+
+test('reports a source change for each rebuild service from its own repository', async () => {
+  const { manager, worktree } = await makeFixture({ extraRepos: ['tools'], services: [...RUNTIME_SERVICES, { ...FIXTURE_TOOL, rebuild: true }] });
+  const commit = async (name, message) => {
+    const git = (...args) => execFileAsync('git', ['-C', path.join(worktree, name), '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', ...args]);
+    if (message === 'launched') await git('init', '-q');
+    await git('commit', '-q', '--allow-empty', '-m', message);
+  };
+  for (const name of ['backend', 'frontend', 'tools']) await commit(name, 'launched');
+  await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  await commit('tools', 'later');
+  await commit('frontend', 'later');
+
+  const { ticket } = await manager.show('FIXTURE');
+  assert.equal(ticket.roles.tool.sourceChanged.next, 'restart');
+  assert.equal(ticket.roles.api.sourceChanged, undefined);
+  // The frontend has no rebuild, so it records no launch HEAD.
+  assert.equal(ticket.roles.frontend.sourceChanged, undefined);
+  assert.equal(manager.state.tickets.FIXTURE.roles.frontend.process.sourceHead, undefined);
+  const heads = (await manager.doctor('FIXTURE')).checks.filter((check) => check.name.endsWith(' HEAD'));
+  assert.deepEqual(heads.map((check) => [check.name, check.ok]), [['api runs the current backend HEAD', true], ['tool runs the current tools HEAD', false]]);
+});
+
+test('doctor checks each service repository and command, and the prepare commands of the ticket repositories', async () => {
+  const { manager, root } = await makeFixture({
+    includeFrontend: false,
+    extraRepos: ['notes'],
+    prepare: { backend: { commands: ['tool-on-path'], steps: [['true']] }, frontend: { commands: ['frontend-only'], steps: [['true']] } },
+    services: [{ ...RUNTIME_SERVICES[0], run: ['./bin/missing-launcher'] }, RUNTIME_SERVICES[1]],
+  });
+  // A PATH with one prepare command and no docker, so no check reaches real containers.
+  const bin = path.join(root, 'bin');
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, 'tool-on-path'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  manager.state.environmentPath = bin;
+  const notes = path.join(root, 'workspace', 'NOTES');
+  await fs.mkdir(path.join(notes, 'notes'), { recursive: true });
+  await fs.writeFile(path.join(notes, '.ticket-workspace.json'), JSON.stringify({ ticket_id: 'NOTES', title: 'Notes', folder: notes, repos: [{ name: 'notes', target: 'notes' }] }));
+
+  const checks = Object.fromEntries((await manager.doctor('FIXTURE')).checks.map((check) => [check.name, check]));
+  assert.deepEqual(Object.keys(checks).slice(0, 4), ['workspace metadata', 'backend worktree', 'api command', 'frontend worktree']);
+  assert.equal(checks['api command'].ok, false);
+  assert.equal(checks['api command'].path, path.join(root, 'workspace', 'bin', 'missing-launcher'));
+  assert.equal(checks['frontend worktree'].skipped, true);
+  assert.equal(checks['frontend command'], undefined);
+  // On the PATH is enough; a failing --version is only a detail.
+  assert.equal(checks['tool-on-path dependency'].available, true);
+  assert.equal(checks['frontend-only dependency'], undefined);
+
+  // A ticket that runs no service is not healthy, even with no failed check.
+  const empty = await manager.doctor('NOTES');
+  assert.deepEqual(empty.checks.filter((check) => !check.skipped && check.ok === false), []);
+  assert.equal(empty.ok, false);
 });

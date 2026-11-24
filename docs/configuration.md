@@ -102,6 +102,10 @@ For example, a web service that calls an API:
 
 When `start` changes the port of a service, ticketkit restarts that service and each service whose `run` or `env` reads its port. The other services continue to run.
 
+A service with `"rebuild": true` builds from its worktree when it starts. If the HEAD of its repository moves after the start, `start` and `show` add `roles.<service>.sourceChanged`, and `doctor` reports a failed check, until the service restarts. ticketkit does not detect uncommitted edits.
+
+`doctor` checks the worktree of each service repository and the command of each service that the ticket runs. It also checks that each `repos[].prepare.commands` entry of the ticket repositories is on the `PATH`.
+
 ## Readiness and failures
 
 After a service listens on its port, the runtime requests `services[].ready.path` and checks the response:

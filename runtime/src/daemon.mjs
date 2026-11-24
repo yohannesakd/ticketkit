@@ -877,9 +877,9 @@ export class RuntimeManager {
       throw error;
     }
     const spawnedInfo = await processInfoAsync(spawned.child.pid);
-    // The launcher builds from the worktree, so a later commit leaves this
-    // process running older code until the API restarts.
-    const sourceHead = role === 'api' ? await gitHead(this.roleRoot(record, 'api')) : null;
+    // A rebuild service builds from its worktree at start, so a later commit
+    // leaves it running older code until it restarts.
+    const sourceHead = this.service(role).rebuild ? await gitHead(this.roleRoot(record, role)) : null;
     state.process = {
       pid: spawned.child.pid,
       identity: runtimeId,
@@ -2861,14 +2861,16 @@ export class RuntimeManager {
     });
   }
 
-  // Marks a running API that was launched from an older backend HEAD.
-  // Uncommitted edits made after launch are not detected.
+  // Marks each running service that was launched from an older HEAD of its
+  // repository. Uncommitted edits made after launch are not detected.
   async annotateSourceChange(ticket) {
-    const api = ticket?.roles?.api;
-    const launchedHead = api?.process?.sourceHead;
-    if (!launchedHead || api.process.alive === false) return ticket;
-    const currentHead = await gitHead(ticket.worktrees?.backend);
-    if (currentHead && currentHead !== launchedHead) api.sourceChanged = { launchedHead, currentHead, next: 'restart' };
+    for (const role of this.roleOrder) {
+      const state = ticket?.roles?.[role];
+      const launchedHead = state?.process?.sourceHead;
+      if (!launchedHead || state.process.alive === false) continue;
+      const currentHead = await gitHead(ticket.worktrees?.[this.service(role).repo]);
+      if (currentHead && currentHead !== launchedHead) state.sourceChanged = { launchedHead, currentHead, next: 'restart' };
+    }
     return ticket;
   }
 
@@ -2939,22 +2941,27 @@ export class RuntimeManager {
         }
       };
 
+      // Each service repository once, in service order, then the command of
+      // each service the ticket runs, resolved as a start resolves it.
       const pathChecks = [addPathCheck('workspace metadata', record.metadataPath)];
-      if (this.roleRoot(record, 'frontend')) {
-        pathChecks.push(
-          addPathCheck('frontend worktree', this.roleRoot(record, 'frontend')),
-          addPathCheck('frontend package', path.join(this.roleRoot(record, 'frontend'), 'package.json')),
-        );
-      } else {
-        pathChecks.push(Promise.resolve({ name: 'frontend worktree', ok: true, available: false, skipped: true, detail: 'not present in ticket manifest' }));
-      }
-      if (this.roleRoot(record, 'api')) {
-        pathChecks.push(
-          addPathCheck('backend worktree', this.roleRoot(record, 'api')),
-          addPathCheck('backend launcher', path.join(this.workspace.root, 'run-backend-localdb.sh'), 'executable'),
-        );
-      } else {
-        pathChecks.push(Promise.resolve({ name: 'backend worktree', ok: true, available: false, skipped: true, detail: 'not present in ticket manifest' }));
+      const checkedRepos = new Set();
+      for (const role of this.roleOrder) {
+        const { repo } = this.service(role);
+        const root = this.roleRoot(record, role);
+        if (!checkedRepos.has(repo)) {
+          checkedRepos.add(repo);
+          pathChecks.push(root
+            ? addPathCheck(`${repo} worktree`, root)
+            : Promise.resolve({ name: `${repo} worktree`, ok: true, available: false, skipped: true, detail: 'not present in ticket manifest' }));
+        }
+        if (!root) continue;
+        try {
+          const { command } = this.launchSpec(record, role, { tempDir: roleTempDir(this.workspace.tempRoot, this.stateDir, record.id, role), diagnosticsDir: '', buildMode: 'warm' });
+          pathChecks.push(addPathCheck(`${role} command`, command, 'executable'));
+        } catch (error) {
+          if (error.code !== 'dependency-unavailable') throw error;
+          pathChecks.push(Promise.resolve({ name: `${role} command`, ok: false, detail: error.message }));
+        }
       }
       const pathChecksPromise = Promise.all(pathChecks);
 
@@ -2968,7 +2975,12 @@ export class RuntimeManager {
         }
       }
 
-      const commands = ['node', ...(this.roleRoot(record, 'frontend') ? ['npm'] : []), ...(this.roleRoot(record, 'api') ? ['dotnet', 'docker'] : [])];
+      // The prepare commands of the ticket repositories. Unit 7 replaces the
+      // API-gated docker command with the declared shared dependencies.
+      const commands = [...new Set([
+        ...this.workspace.repos.filter((repo) => record.repoRoots?.[repo.name]).flatMap((repo) => repo.prepare?.commands || []),
+        ...(this.roleRoot(record, 'api') ? ['docker'] : []),
+      ])];
       const dependencyChecksPromise = Promise.all(commands.map(async (command) => ({
         name: `${command} dependency`,
         ...(await (async () => {
@@ -3026,11 +3038,12 @@ export class RuntimeManager {
       const unmanaged = unmanagedResult.services;
       record.unmanaged = unmanaged;
       checks.push(...resolvedPathChecks, ...temporaryChecks, ...dependencyChecks, ...dockerChecks);
-      const launchedHead = roleState(record, 'api').process?.sourceHead;
-      if (launchedHead) {
-        const currentHead = await gitHead(this.roleRoot(record, 'api'));
+      for (const role of this.roleOrder) {
+        const launchedHead = roleState(record, role).process?.sourceHead;
+        if (!launchedHead) continue;
+        const currentHead = await gitHead(this.roleRoot(record, role));
         const changed = Boolean(currentHead) && currentHead !== launchedHead;
-        checks.push({ name: 'API runs the current backend HEAD', ok: !changed, detail: changed ? `launched from ${launchedHead.slice(0, 9)}; HEAD is now ${currentHead.slice(0, 9)}; restart the API` : null });
+        checks.push({ name: `${role} runs the current ${this.service(role).repo} HEAD`, ok: !changed, detail: changed ? `launched from ${launchedHead.slice(0, 9)}; HEAD is now ${currentHead.slice(0, 9)}; restart ${role}` : null });
       }
       const observation = inspectionSummary(inspected);
       if (observation) checks.push({ name: 'process and listener inspection', ok: false, detail: observation.reason });
@@ -3069,7 +3082,7 @@ export class RuntimeManager {
         schemaVersion: '1',
         generatedAt: nowIso(),
         ticket: record.id,
-        ok: failures.length === 0 && Boolean(this.roleRoot(record, 'frontend') || this.roleRoot(record, 'api')),
+        ok: failures.length === 0 && this.roleOrder.some((role) => this.roleRoot(record, role)),
         checks,
         ports,
         roles: roleSummaries,

@@ -231,6 +231,7 @@ export function loadWorkspace(options = {}) {
     commandAliases, stateDir, launchdLabel, tempRoot, ghConfigDir, uiPort,
     desktop: { bundleId: desktop.bundle_id, appPath: desktop.app_path },
     deployModule: config.deploy.module,
+    repos: config.repos,
     services: config.services,
   };
 }

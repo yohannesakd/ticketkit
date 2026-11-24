@@ -583,6 +583,7 @@ export async function commandVersion(command, envPath = process.env.PATH || '') 
     const { stdout, stderr } = await execFileAsync(executable, ['--version'], { timeout: 3_000, maxBuffer: 16 * 1024 });
     return { command, executable, available: true, version: (stdout || stderr).trim().split('\n')[0] || null };
   } catch (error) {
-    return { command, executable, available: false, version: null, detail: error.message };
+    // A command on the PATH is available; --version is only a detail.
+    return { command, executable, available: true, version: null, detail: error.message };
   }
 }
