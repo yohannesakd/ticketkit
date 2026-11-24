@@ -28,6 +28,7 @@ The module exports `createDeployer(context)`. The context has these fields:
 | `removableRoles` | The roles that `undeploy` can delete. The dashboard offers to delete these roles when they are deployed. |
 | `options` | Optional. Extra `deploy` options, as `{ "--flag": { key, type } }`. `type` is `string` or `boolean`. The CLI passes the values to `plan` under `key`. |
 | `normalizeRoles(only)` | Returns the roles to deploy, in order, for an `--only` value. `only` is null when the option is absent. |
+| `configuredRoles(ticket)` | Optional. Returns the roles that this ticket can deploy, in order. The dashboard lists these roles and the roles that have records. Default: `normalizeRoles(null)`. |
 | `plan(ticket, roles, options)` | Checks the ticket and returns a plan without side effects. The plan has `ticket` (the ticket ID) and `warnings` (an array of strings). With `--json` and without `--yes`, the CLI returns the plan in a `confirmation-required` error. |
 | `confirmation(plan)` | Returns the lines that the CLI shows before it asks for confirmation. |
 | `run(plan, { timeoutMs, onProgress })` | Deploys and returns `{ ticket, roles }`. Each role entry has `url` and `runUrl`, and can have a `check` with `ok`, `status`, and `detail`. `timeoutMs` is undefined unless the user sets `--timeout`. |

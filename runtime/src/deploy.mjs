@@ -96,6 +96,7 @@ export async function loadDeployer(workspace, stateDir) {
     label: deployer.label,
     removableRoles: deployer.removableRoles,
     options: deployer.options || {},
+    configuredRoles: (ticket) => (deployer.configuredRoles ? deployer.configuredRoles(ticket) : deployer.normalizeRoles(null)),
     ...Object.fromEntries(DEPLOYER_FUNCTIONS.map((name) => [name, reportedAsRuntimeError(deployer[name].bind(deployer))])),
   };
 }

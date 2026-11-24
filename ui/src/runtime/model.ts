@@ -167,19 +167,24 @@ export function mainActionId(ticket: Ticket) {
   return isServing(roles.frontend) ? "open-frontend" : "open-api"
 }
 
-// Role names inside a sentence: "frontend", but "API".
-export function roleNames(roles: RoleName[]) {
-  return roles
-    .map((role) => {
-      const label = ROLE_LABELS[role]
-      return label === label.toUpperCase() ? label : label.toLowerCase()
-    })
-    .join(" and ")
+export function roleNames(roles: string[]) {
+  return roles.join(" and ")
+}
+
+// The deploy module's roles for a ticket: the roles it can deploy, then any
+// other role with a record.
+export function deployRoles(value?: Deployments) {
+  return [
+    ...new Set([
+      ...(value?.configured || []),
+      ...Object.keys(value?.roles || {}),
+    ]),
+  ]
 }
 
 // Deployed roles that undeploy deletes, and deployed roles it keeps.
 export function undeployRoles(value?: Deployments) {
-  const deployed = ROLES.filter(
+  const deployed = deployRoles(value).filter(
     (role) => value?.roles?.[role]?.status === "deployed"
   )
   const removable = value?.removable || []

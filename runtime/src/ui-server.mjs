@@ -465,7 +465,7 @@ async function describeTicketDeploys(deploy, ticketInput, live) {
     enabled: true,
     label: deployer.label,
     removable: deployer.removableRoles,
-    configured: { api: Boolean(ticket.backendRoot), frontend: Boolean(ticket.frontendRoot) },
+    configured: deployer.configuredRoles(ticket),
     roles: value.tickets[0]?.roles || {},
     job: deploy.jobs.current(ticket.id),
   };

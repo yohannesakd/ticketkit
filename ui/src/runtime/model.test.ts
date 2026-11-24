@@ -5,6 +5,7 @@ import {
   canStart,
   deployActive,
   undeployRoles,
+  deployRoles,
   deployStatusText,
   deployTone,
   invalidateApplicationChecks,
@@ -259,6 +260,10 @@ it("preserves deploy availability and text", () => {
     removed: ["frontend"],
     kept: ["api"],
   })
+  // The deploy module names its roles; they need not match the services.
+  expect(
+    deployRoles({ configured: ["web"], roles: { docs: { status: "removed" } } })
+  ).toEqual(["web", "docs"])
   expect(
     ticketActions(value, undefined, deployed).find(
       (action) => action.id === "deploy"

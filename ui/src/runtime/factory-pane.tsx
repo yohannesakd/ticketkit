@@ -16,7 +16,7 @@ import { PopoverClose } from "@/components/ui/popover"
 import { STATIONS } from "@/lib/model"
 import { cn } from "@/lib/utils"
 import { client, errorText } from "./client"
-import { deployStatusText, roleStateLabel } from "./model"
+import { deployRoles, deployStatusText, roleStateLabel } from "./model"
 import { PhaseDrawer } from "./phase-drawer"
 import {
   ROLES,
@@ -391,7 +391,7 @@ function tileDetail(
         </>
       )
     case "ci": {
-      const entries = ROLES.flatMap((role) => {
+      const entries = deployRoles(deployments).flatMap((role) => {
         const entry = deployments?.roles?.[role]
         return entry ? [{ role, entry }] : []
       })
@@ -400,7 +400,7 @@ function tileDetail(
           {entries.length > 0 ? (
             <FactList
               facts={entries.map(({ role, entry }) => ({
-                label: ROLE_LABELS[role],
+                label: role,
                 value: deployStatusText(entry),
               }))}
             />
@@ -410,10 +410,10 @@ function tileDetail(
           <Links
             links={entries.flatMap(({ role, entry }) => [
               ...(entry.url
-                ? [{ label: `${ROLE_LABELS[role]} site`, url: entry.url }]
+                ? [{ label: `${role} site`, url: entry.url }]
                 : []),
               ...(entry.runUrl
-                ? [{ label: `${ROLE_LABELS[role]} run`, url: entry.runUrl }]
+                ? [{ label: `${role} run`, url: entry.runUrl }]
                 : []),
             ])}
           />

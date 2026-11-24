@@ -278,9 +278,9 @@ export type Deployments = {
   ticket?: string
   enabled?: boolean
   label?: string
-  removable?: RoleName[]
-  configured?: Partial<Record<RoleName, boolean>>
-  roles?: Partial<Record<RoleName, DeployEntry>>
+  removable?: string[]
+  configured?: string[]
+  roles?: Record<string, DeployEntry>
   job?: DeployJob | null
   error?: string
 }

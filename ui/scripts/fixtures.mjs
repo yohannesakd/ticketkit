@@ -173,10 +173,7 @@ export function fixtureDeployments(ticket) {
     enabled: true,
     label: "Preview",
     removable: ["frontend"],
-    configured: {
-      api: Boolean(ticket.roles.api),
-      frontend: Boolean(ticket.roles.frontend),
-    },
+    configured: ["api", "frontend"].filter((role) => ticket.roles[role]),
     roles: status ? { api: entry(status), frontend: entry(status) } : {},
     job:
       status === "deploying"

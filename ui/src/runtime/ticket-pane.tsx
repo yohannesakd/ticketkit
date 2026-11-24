@@ -34,6 +34,7 @@ import {
   type RuntimeAction,
 } from "./types"
 import {
+  deployRoles,
   deployStatusText,
   deployTone,
   roleStateLabel,
@@ -364,12 +365,10 @@ function CloudSection({
       ) : (
         <>
           <FactList
-            facts={ROLES.filter(
-              (role) => value.configured?.[role] || value.roles?.[role]
-            ).map((role) => {
+            facts={deployRoles(value).map((role) => {
               const entry = value.roles?.[role]
               return {
-                label: `Cloud ${role === "frontend" ? "FE" : "API"}`,
+                label: role,
                 value: !entry ? (
                   <span className="text-ink-2">Not deployed</span>
                 ) : (
