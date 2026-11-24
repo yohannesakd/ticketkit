@@ -71,7 +71,7 @@ import {
   waitForGroupExitAsync,
 } from './process-utils.mjs';
 import { runtimeRoot } from './common.mjs';
-import { loadWorkspace, renderPattern } from './config.mjs';
+import { loadWorkspace, placeholders, renderPattern } from './config.mjs';
 import { RuntimeLogger, redactArgs, runtimeLogPath, trimRuntimeLog } from './logger.mjs';
 import { startUiServer } from './ui-server.mjs';
 import { syncTicketRepositories } from './git-sync.mjs';
@@ -717,7 +717,17 @@ export class RuntimeManager {
       used.add(ports[role]);
     }
     setPorts(record, this.roleOrder, ports);
-    return this.roleOrder.some((role) => (previous[role] ?? null) !== (record.ports[role] ?? null));
+    return this.roleOrder.filter((role) => (previous[role] ?? null) !== (record.ports[role] ?? null));
+  }
+
+  // The services to restart when these services' ports change: the services
+  // themselves and each service whose run or env reads one of their ports. A
+  // reader keeps its own port, so the services that read the reader keep running.
+  portReaders(changed) {
+    return this.roleOrder.filter((role) => {
+      const { run, env } = this.service(role);
+      return changed.includes(role) || [...run, ...Object.values(env)].some((text) => placeholders(text).some((field) => changed.includes(field.split(':')[1])));
+    });
   }
 
   service(role) {
@@ -1509,7 +1519,7 @@ export class RuntimeManager {
       return probeCache.get(key);
     };
     for (const record of Object.values(this.state.tickets)) {
-      for (const role of this.roleOrder) {
+      roles: for (const role of this.roleOrder) {
         try {
           const state = roleState(record, role);
           const info = processMatches(state.process, processSnapshot);
@@ -1581,12 +1591,12 @@ export class RuntimeManager {
           if (!allowLaunch || state.desired !== 'running' || state.dependencyBlocked) continue;
           if (state.nextRetryAt && new Date(state.nextRetryAt).getTime() > Date.now()) continue;
           if (state.lastFailure && state.retryCount > this.config.maxRetries) continue;
-          if (role === 'frontend') {
-            const api = roleState(record, 'api');
-            if (!processMatches(api.process, processSnapshot)) continue;
-            const apiProbe = await cachedProbe(record, 'api');
-            api.lastProbe = apiProbe;
-            if (!apiProbe.ok || api.startupApplicationPending) continue;
+          // A service launches only while each service in its after list runs and is ready.
+          for (const name of this.service(role).after) {
+            const dependency = roleState(record, name);
+            if (!processMatches(dependency.process, processSnapshot)) continue roles;
+            dependency.lastProbe = await cachedProbe(record, name);
+            if (!dependency.lastProbe.ok || dependency.startupApplicationPending) continue roles;
           }
           try {
             await this.spawnRole(record, role);
@@ -1922,17 +1932,15 @@ export class RuntimeManager {
       }
       record.lifecycleGeneration = randomId('start');
       const generation = record.lifecycleGeneration;
-      const changed = await this.assignPorts(record, requestedPorts);
-      if (changed) {
-        for (const role of [...this.roleOrder].reverse()) {
-          await this.stopRole(record, role, { persistDesired: false });
-          if (roleState(record, role).orphaned) {
-            throw new RuntimeError(
-              'orphaned-process',
-              `${role.toUpperCase()} for ${record.id} could not be safely stopped before changing its port`,
-              { ticket: record.id, role, next: 'inspect' },
-            );
-          }
+      const restart = this.portReaders(await this.assignPorts(record, requestedPorts));
+      for (const role of restart.reverse()) {
+        await this.stopRole(record, role, { persistDesired: false });
+        if (roleState(record, role).orphaned) {
+          throw new RuntimeError(
+            'orphaned-process',
+            `${role.toUpperCase()} for ${record.id} could not be safely stopped for a port change`,
+            { ticket: record.id, role, next: 'inspect' },
+          );
         }
       }
       for (const role of this.roleOrder) {

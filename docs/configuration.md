@@ -100,6 +100,8 @@ For example, a web service that calls an API:
 }
 ```
 
+When `start` changes the port of a service, ticketkit restarts that service and each service whose `run` or `env` reads its port. The other services continue to run.
+
 ## Readiness and failures
 
 After a service listens on its port, the runtime requests `services[].ready.path` and checks the response:

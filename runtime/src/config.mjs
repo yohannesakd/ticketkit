@@ -114,7 +114,7 @@ function expandPath(value, base) {
 // The values a service's run and env templates can use. port and url also take :SERVICE.
 const SERVICE_FIELDS = ['port', 'url', 'repo_root', 'ticket', 'temp_dir', 'diagnostics_dir', 'build_mode'];
 
-function placeholders(pattern) {
+export function placeholders(pattern) {
   return [...pattern.matchAll(/\{([^}]*)\}/g)].map((match) => match[1]);
 }
 

@@ -38,6 +38,8 @@ const RUNTIME_SERVICES = [
   { ...FIXTURE_API, port: { ...FIXTURE_API.port, preferred: 6200 } },
   { ...FIXTURE_FRONTEND, port: { ...FIXTURE_FRONTEND.port, preferred: 4200 } },
 ];
+// A third service in the backend repository that starts after the API and reads no other port.
+const FIXTURE_WORKER = { name: 'worker', repo: 'backend', after: ['api'], run: [process.execPath, fixture, 'worker'], ready: { status: 'below-500' }, port: { preferred: 7200, min: 7200, max: 7299 }, env: { PORT: '{port}' } };
 
 async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
@@ -83,7 +85,7 @@ async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true
 async function stopManager(manager) {
   if (!manager) return;
   for (const record of Object.values(manager.state?.tickets || {})) {
-    for (const role of ['frontend', 'api']) {
+    for (const role of [...manager.roleOrder].reverse()) {
       try { await manager.stopRole(record, role); } catch { /* fixture teardown */ }
     }
   }
@@ -232,6 +234,50 @@ test('starts services in the order their after lists give, not config order', as
   await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   const events = (await fs.readFile(path.join(stateDir, 'runtime.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(events.filter((event) => event.event === 'role.spawned').map((event) => event.role), ['api', 'frontend']);
+  await manager.stopTicket('FIXTURE');
+});
+
+test('a port change restarts that service and the services that read its port, and no others', async () => {
+  const { manager, root } = await makeFixture({ services: [{ ...RUNTIME_SERVICES[0], env: { ...FIXTURE_API.env, FIXTURE_ECHO: '{url:frontend}' } }, RUNTIME_SERVICES[1], FIXTURE_WORKER] });
+  const envFile = path.join(root, 'fixture-env.json');
+  manager.config.extraEnv.FIXTURE_ENV_FILE = envFile;
+  const before = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  const probe = await new Promise((resolve) => { const server = http.createServer(); server.listen(0, '127.0.0.1', () => resolve(server)); });
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  const after = await manager.startTicket('FIXTURE', { ports: { frontend: port }, timeoutMs: 5_000 });
+  assert.equal(after.ports.frontend, port);
+  // The API reads the frontend URL, so it restarts with the new port. The worker reads neither.
+  assert.notEqual(after.roles.frontend.process.pid, before.roles.frontend.process.pid);
+  assert.notEqual(after.roles.api.process.pid, before.roles.api.process.pid);
+  assert.equal(after.roles.worker.process.pid, before.roles.worker.process.pid);
+  assert.equal(JSON.parse(await fs.readFile(envFile, 'utf8')).FIXTURE_ECHO, `http://localhost:${port}`);
+  await manager.stopTicket('FIXTURE');
+});
+
+test('the background loop starts a service only while the services in its after list are ready', async () => {
+  const { manager } = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, FIXTURE_WORKER] });
+  await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  const record = manager.state.tickets.FIXTURE;
+  const reconcileUntil = async (done, attempts = 10) => {
+    for (let attempt = 0; attempt < attempts && !done(); attempt += 1) {
+      await sleep(100);
+      await manager.withMutation(() => manager.reconcile());
+    }
+  };
+  // With a ready API, the loop brings a stopped worker back.
+  await manager.stopRole(record, 'worker', { persistDesired: false });
+  await reconcileUntil(() => record.roles.worker.process);
+  assert.ok(record.roles.worker.process, 'worker relaunched');
+
+  // An API that runs but fails its readiness check holds the worker back.
+  manager.config.extraEnv.FIXTURE_API_OBJECT = '1';
+  await manager.stopRole(record, 'worker', { persistDesired: false });
+  await manager.stopRole(record, 'api', { persistDesired: false });
+  await reconcileUntil(() => false, 4);
+  assert.ok(record.roles.api.process, 'api relaunched');
+  assert.equal(record.roles.api.lastProbe.ok, false);
+  assert.equal(record.roles.worker.process, null);
   await manager.stopTicket('FIXTURE');
 });
 
