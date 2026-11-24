@@ -39,6 +39,7 @@ ticketkit resolves symbolic links in this path. The daemon serves one config fil
 | `repos[].short` | `repos[].name` |
 | `repos[].target` | `repos[].name` |
 | `services[].after` | `[]` |
+| `services[].port.preferred` | `services[].port.min` |
 
 ## See the resolved config
 
@@ -58,7 +59,7 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `install` | The runtime state directory, launchd label, temporary folder, GitHub CLI account, dashboard port, desktop app, and command aliases. |
 | `workspace` | The ticket folder location and names, base branch, remote, branch pattern, archive folder, and ticket repository size limits. |
 | `repos` | The source repositories, their secret files, copied files, dependencies on other repositories, and dependency preparation. |
-| `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, and the services that must be ready first. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. |
+| `services` | The services that the runtime starts for each ticket: the name, the repository whose worktree the service runs in, the services that must be ready first, and the port range. ticketkit starts them in that order and stops them in reverse. A ticket runs the services whose repository it includes. Each service gets a free port from its range, starting at the preferred port, and keeps it until the user changes it. The default range is 3000 to 59999. |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. |
 

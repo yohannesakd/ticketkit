@@ -65,6 +65,7 @@ test('rejects unknown settings, bad values, and inconsistent repositories with t
     [{ repos, services: [{ name: 'web', repo: 'site' }] }, /services\[0\]\.repo must name a repository: site/],
     [{ repos, services: [{ name: 'web', repo: 'app', after: ['api'] }] }, /services\[0\]\.after\[0\] must name another service: api/],
     [{ repos, services: [{ name: 'a', repo: 'app', after: ['b'] }, { name: 'b', repo: 'app', after: ['a'] }] }, /services have a cycle in after: a, b/],
+    [{ repos, services: [{ name: 'web', repo: 'app', port: { min: 5000, max: 4000 } }] }, /services\[0\]\.port must have min <= preferred <= max/],
   ];
   for (const [value, message] of cases) {
     assert.throws(() => loadConfig({ configPath: writeConfig(value), env: {} }), { code: 'config-invalid', message });

@@ -154,6 +154,8 @@ function checkConfig(config, file) {
     if (services.has(service.name)) throw invalid(`repeats name ${service.name}`, `services[${index}].name`, file);
     services.add(service.name);
     if (!names.has(service.repo)) throw invalid(`must name a repository: ${service.repo}`, `services[${index}].repo`, file);
+    const { preferred, min, max } = service.port;
+    if (!(min <= preferred && preferred <= max)) throw invalid(`must have min <= preferred <= max`, `services[${index}].port`, file);
   });
   config.services.forEach((service, index) => service.after.forEach((name, i) => {
     if (!services.has(name) || name === service.name) throw invalid(`must name another service: ${name}`, `services[${index}].after[${i}]`, file);
@@ -237,7 +239,10 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
     requires: repo.requires ?? [],
     ...(repo.prepare ? { prepare: { commands: [], files: [], toolchain: [], ready: [], ...repo.prepare } } : {}),
   }));
-  config.services = config.services.map((service) => ({ name: service.name, repo: service.repo, after: service.after ?? [] }));
+  config.services = config.services.map((service) => {
+    const min = service.port?.min ?? 3000;
+    return { name: service.name, repo: service.repo, after: service.after ?? [], port: { preferred: service.port?.preferred ?? min, min, max: service.port?.max ?? 59999 } };
+  });
   checkConfig(config, file);
   return { file, config };
 }

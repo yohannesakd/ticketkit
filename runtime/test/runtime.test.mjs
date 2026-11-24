@@ -31,7 +31,13 @@ function fixtureTempBase(root) {
 }
 const externalProcesses = [];
 
-async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services } = {}) {
+// Preferred ports away from the Acelab defaults, so tests do not take a live ticket's port.
+const RUNTIME_SERVICES = [
+  { name: 'api', repo: 'backend', port: { preferred: 6200, min: 4000, max: 59999 } },
+  { name: 'frontend', repo: 'frontend', after: ['api'], port: { preferred: 4200, min: 3000, max: 39999 } },
+];
+
+async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true, includeFrontend = true, services = RUNTIME_SERVICES } = {}) {
   // The runtime reports canonical paths, and the macOS temp folder is a symlink.
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'acelab-runtime-fixture-')));
   writeWorkspace(path.join(root, 'workspace'), { install: { temp_root: fixtureTempBase(root) }, services });
@@ -57,10 +63,8 @@ async function makeFixture({ extraEnv = {}, maxRetries = 2, createManager = true
     config: {
       apiLauncher: process.execPath,
       apiArgs: [fixture, 'api'],
-      apiPreferredPort: 6_200,
       frontendCommand: process.execPath,
       frontendArgs: () => [fixture, 'frontend'],
-      frontendPreferredPort: 4_200,
       extraEnv,
       dependencyCheck: async () => ({ok: true}),
       retryInitialMs: 50,
@@ -233,6 +237,28 @@ test('starts services in the order their after lists give, not config order', as
   await manager.stopTicket('FIXTURE');
 });
 
+test('assigns each service a port from its own range and refuses a port for a service the ticket lacks', async () => {
+  const ranges = { api: { min: 6340, max: 6349 }, frontend: { min: 4340, max: 4349 } };
+  const { manager } = await makeFixture({ services: [
+    { name: 'api', repo: 'backend', port: { preferred: 6340, ...ranges.api } },
+    { name: 'frontend', repo: 'frontend', after: ['api'], port: { preferred: 4340, ...ranges.frontend } },
+  ] });
+  // The preferred API port is busy, so the API takes another port in its range.
+  const blocker = http.createServer();
+  await new Promise((resolve) => blocker.listen(6340, '127.0.0.1', resolve));
+  try {
+    const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+    for (const role of ['api', 'frontend']) {
+      assert.ok(started.ports[role] >= ranges[role].min && started.ports[role] <= ranges[role].max, `${role} port ${started.ports[role]}`);
+    }
+    assert.notEqual(started.ports.api, 6340);
+    await assert.rejects(manager.startTicket('FIXTURE', { ports: { worker: 7000 }, timeoutMs: 500 }), { code: 'missing-worktree' });
+    await manager.stopTicket('FIXTURE');
+  } finally {
+    blocker.close();
+  }
+});
+
 test('reads a ticket but refuses to start it when the config declares no services', async () => {
   const { manager } = await makeFixture({ services: [] });
   const shown = await manager.status({ ticket: 'FIXTURE' });
@@ -380,7 +406,7 @@ test('reports a loopback port conflict without signalling its owner', async () =
     server.listen(0, '127.0.0.1', () => resolve(server));
   });
   const port = blocker.address().port;
-  await assert.rejects(manager.startTicket('FIXTURE', { apiPort: port, timeoutMs: 500 }), (error) => error.code === 'port-conflict');
+  await assert.rejects(manager.startTicket('FIXTURE', { ports: { api: port }, timeoutMs: 500 }), (error) => error.code === 'port-conflict');
   assert.ok(processInfo(process.pid));
   await new Promise((resolve) => blocker.close(resolve));
 });
@@ -421,7 +447,7 @@ test('automatically retries a port conflict after its owner exits', async () => 
     server.listen(port, '127.0.0.1', () => resolve(server));
   });
 
-  await assert.rejects(manager.startTicket('FIXTURE', { apiPort: port, timeoutMs: 500 }), (error) => {
+  await assert.rejects(manager.startTicket('FIXTURE', { ports: { api: port }, timeoutMs: 500 }), (error) => {
     assert.equal(error.code, 'port-conflict');
     assert.equal(error.details.role, 'api');
     assert.equal(error.details.next, 'poll');

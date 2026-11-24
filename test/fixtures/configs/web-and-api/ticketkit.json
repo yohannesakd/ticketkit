@@ -35,8 +35,8 @@
     }
   ],
   "services": [
-    { "name": "web", "repo": "web", "after": ["api"] },
-    { "name": "api", "repo": "api" }
+    { "name": "web", "repo": "web", "after": ["api"], "port": { "preferred": 5173 } },
+    { "name": "api", "repo": "api", "port": { "preferred": 8080, "min": 8000, "max": 8999 } }
   ],
   "records": {
     "ticket_source": { "field": "issue_url", "label": "Issue" }

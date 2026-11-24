@@ -286,16 +286,19 @@ export function updateTicketMetadata(record, ticket, roles) {
   return record;
 }
 
-export function setPorts(record, apiPort, frontendPort) {
-  if (apiPort !== null && apiPort !== undefined) apiPort = assertPort(apiPort, 'api port');
-  if (frontendPort !== null && frontendPort !== undefined) frontendPort = assertPort(frontendPort, 'frontend port');
-  if (apiPort && frontendPort && apiPort === frontendPort) {
-    throw new RuntimeError('ports-must-differ', 'API and frontend ports must be different', { apiPort, frontendPort });
+// Sets every role's port; a role without one in ports gets none.
+export function setPorts(record, roles, ports) {
+  const owners = new Map();
+  const assigned = roles.map((role) => {
+    const port = ports[role] === null || ports[role] === undefined ? null : assertPort(ports[role], `${role} port`);
+    if (port && owners.has(port)) throw new RuntimeError('ports-must-differ', `${owners.get(port)} and ${role} ports must be different`, { port, roles: [owners.get(port), role] });
+    if (port) owners.set(port, role);
+    return [role, port];
+  });
+  for (const [role, port] of assigned) {
+    record.ports[role] = port;
+    record.urls[role] = port ? formatUrl(port) : null;
   }
-  record.ports.api = apiPort ?? null;
-  record.ports.frontend = frontendPort ?? null;
-  record.urls.api = record.ports.api ? formatUrl(record.ports.api) : null;
-  record.urls.frontend = record.ports.frontend ? formatUrl(record.ports.frontend) : null;
   record.updatedAt = nowIso();
 }
 

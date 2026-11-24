@@ -1010,7 +1010,7 @@ async function main(argv = process.argv.slice(2)) {
       assertNoRemaining(command, rest);
       if (timeout !== null && (!Number.isFinite(Number(timeout)) || Number(timeout) <= 0)) throw new RuntimeError('invalid-timeout', '--timeout must be a positive number of seconds');
       for (const port of [frontendPort, apiPort]) if (port !== null && (!Number.isInteger(Number(port)) || Number(port)<1 || Number(port)>65535)) throw new RuntimeError('invalid-port', 'Ports must be integers from 1 to 65535');
-      value = await lifecycleRequest({ ...parsed.daemon, command, ticket, frontendPort: frontendPort === null ? undefined : Number(frontendPort), apiPort: apiPort === null ? undefined : Number(apiPort), timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
+      value = await lifecycleRequest({ ...parsed.daemon, command, ticket, ports: { ...(apiPort === null ? {} : { api: Number(apiPort) }), ...(frontendPort === null ? {} : { frontend: Number(frontendPort) }) }, timeoutMs: timeout === null ? null : Number(timeout) * 1000, requestId }, { json: parsed.json, command, ticket });
       break;
     }
     case 'adopt': {

@@ -255,8 +255,7 @@ export async function daemonRequest({ stateDir, configFile, launchdLabel, cliPat
     role: request.role || null,
     runtime: request.runtime === true,
     confirmed: typeof request.confirmed === 'boolean' ? request.confirmed : null,
-    apiPort: request.apiPort ?? null,
-    frontendPort: request.frontendPort ?? null,
+    ports: request.ports ?? null,
     timeoutMs: request.timeoutMs ?? null,
     rebuild: request.rebuild === true,
   };

@@ -203,6 +203,16 @@
             "description": "Services that must be ready before this service starts. A ticket that includes this service must include them.",
             "type": "array",
             "items": { "type": "string", "minLength": 1 }
+          },
+          "port": {
+            "description": "The port the runtime assigns. A ticket keeps its port until the user changes it. Default: the first free port from 3000 to 59999.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "preferred": { "description": "The port to try first. Default: min.", "type": "integer", "minimum": 1024, "maximum": 65535 },
+              "min": { "description": "The lowest port to assign. Default: 3000.", "type": "integer", "minimum": 1024, "maximum": 65535 },
+              "max": { "description": "The highest port to assign. Default: 59999.", "type": "integer", "minimum": 1024, "maximum": 65535 }
+            }
           }
         }
       }

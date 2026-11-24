@@ -80,8 +80,6 @@ import { T3Threads } from './t3-threads.mjs';
 
 const execFileAsync = execFileBounded;
 
-const API_DEFAULT_PORT = 5100;
-const FRONTEND_DEFAULT_PORT = 3000;
 const API_ROUTE = '/api/configuration-settings';
 const FRONTEND_ROUTE = '/';
 const FRONTEND_BUILD_READY_PATTERN = /Nuxt Nitro server built|ACELAB_RUNTIME_READY/i;
@@ -282,8 +280,7 @@ function requestLogFields(request) {
     role: request.role || null,
     runtime: request.runtime === true,
     confirmed: typeof request.confirmed === 'boolean' ? request.confirmed : null,
-    apiPort: request.apiPort ?? null,
-    frontendPort: request.frontendPort ?? null,
+    ports: request.ports && typeof request.ports === 'object' ? request.ports : null,
     timeoutMs: request.timeoutMs ?? null,
     rebuild: request.rebuild === true,
     action: request.action || null,
@@ -391,10 +388,8 @@ export class RuntimeManager {
       stableResetMs: Number(config.stableResetMs ?? 30_000),
       apiLauncher: config.apiLauncher || process.env.ACELAB_RUNTIME_API_LAUNCHER || null,
       apiArgs: config.apiArgs || jsonEnv('ACELAB_RUNTIME_API_ARGS_JSON'),
-      apiPreferredPort: Number(config.apiPreferredPort || API_DEFAULT_PORT),
       frontendCommand: config.frontendCommand || process.env.ACELAB_RUNTIME_FRONTEND_COMMAND || null,
       frontendArgs: config.frontendArgs || jsonEnv('ACELAB_RUNTIME_FRONTEND_ARGS_JSON'),
-      frontendPreferredPort: Number(config.frontendPreferredPort || FRONTEND_DEFAULT_PORT),
       extraEnv: config.extraEnv || jsonEnv('ACELAB_RUNTIME_EXTRA_ENV_JSON', {}),
     };
   }
@@ -688,33 +683,28 @@ export class RuntimeManager {
     const reserved = new Set();
     for (const record of Object.values(this.state.tickets || {})) {
       if (record.id === excludeId) continue;
-      if (record.ports?.api) reserved.add(record.ports.api);
-      if (record.ports?.frontend) reserved.add(record.ports.frontend);
+      for (const port of Object.values(record.ports || {})) if (port) reserved.add(port);
     }
     return reserved;
   }
 
+  // Keeps each runnable role's port unless the request names one, and allocates the rest from the service's range.
   async assignPorts(record, requested = {}) {
-    const previous = { api: record.ports.api, frontend: record.ports.frontend };
-    const hasApi = Boolean(this.roleRoot(record, 'api'));
-    const hasFrontend = Boolean(this.roleRoot(record, 'frontend'));
-    if (!hasApi && (requested.apiPort !== undefined || requested.frontendPort !== undefined)) {
-      throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no backend role for the requested ports`, { ticket: record.id });
+    const roles = this.runnableRoles(record);
+    const previous = { ...record.ports };
+    for (const role of Object.keys(requested)) {
+      if (!roles.includes(role)) throw new RuntimeError('missing-worktree', `Ticket ${record.id} has no ${role} service for the requested port`, { ticket: record.id, role });
     }
     const reserved = this.reservedPorts(record.id);
-    let apiPort = hasApi ? (requested.apiPort ?? record.ports.api) : null;
-    let frontendPort = hasFrontend ? (requested.frontendPort ?? record.ports.frontend) : null;
-    if (apiPort !== null && apiPort !== undefined) {
-      apiPort = Number(apiPort);
-      if (reserved.has(apiPort)) throw new RuntimeError('port-assigned', `API port ${apiPort} is assigned to another ticket`, { port: apiPort });
+    const ports = {};
+    for (const role of roles) {
+      const port = requested[role] ?? record.ports[role] ?? null;
+      ports[role] = port === null ? null : Number(port);
+      if (ports[role] && reserved.has(ports[role])) throw new RuntimeError('port-assigned', `${role} port ${ports[role]} is assigned to another ticket`, { role, port: ports[role] });
     }
-    if (frontendPort !== null && frontendPort !== undefined) {
-      frontendPort = Number(frontendPort);
-      if (reserved.has(frontendPort)) throw new RuntimeError('port-assigned', `Frontend port ${frontendPort} is assigned to another ticket`, { port: frontendPort });
-    }
-    for (const [role, requestedPort] of [['api', apiPort], ['frontend', frontendPort]]) {
-      const oldPort = record.ports?.[role];
-      if (requestedPort && requestedPort !== oldPort) {
+    for (const role of roles) {
+      const requestedPort = ports[role];
+      if (requestedPort && requestedPort !== record.ports?.[role]) {
         const inspection = await inspectPortOwners(requestedPort);
         if (!inspection.available) {
           if (!await isPortFree(requestedPort)) {
@@ -729,18 +719,14 @@ export class RuntimeManager {
         }
       }
     }
-    const used = new Set(reserved);
-    if (apiPort) used.add(apiPort);
-    if (frontendPort) used.add(frontendPort);
-    if (!apiPort && hasApi) {
-      apiPort = await allocatePort({ preferred: this.config.apiPreferredPort, reserved: used, min: 4000, max: 59999 });
-      used.add(apiPort);
+    const used = new Set([...reserved, ...Object.values(ports).filter(Boolean)]);
+    for (const role of roles) {
+      if (ports[role]) continue;
+      ports[role] = await allocatePort({ ...this.services.find((service) => service.name === role).port, reserved: used });
+      used.add(ports[role]);
     }
-    if (!frontendPort && hasFrontend) {
-      frontendPort = await allocatePort({ preferred: this.config.frontendPreferredPort, reserved: used, min: 3000, max: 39999 });
-    }
-    setPorts(record, apiPort, frontendPort);
-    return previous.api !== apiPort || previous.frontend !== frontendPort;
+    setPorts(record, this.roleOrder, ports);
+    return this.roleOrder.some((role) => (previous[role] ?? null) !== (record.ports[role] ?? null));
   }
 
   async rolePaths(record, role) {
@@ -1922,14 +1908,12 @@ export class RuntimeManager {
         await this.writeError('ticket.start.observation-failed', error, { ticket: record.id });
         return { listeners: [], processSnapshot: null, portOwners: new Map(), indeterminate: true };
       });
-      const canTryReuse = !options.apiPort
-        && !options.frontendPort
+      const requestedPorts = Object.fromEntries(Object.entries(options.ports || {}).filter(([, port]) => port !== null && port !== undefined));
+      const canTryReuse = !Object.keys(requestedPorts).length
         && runnableRoles.every((role) => roleState(record, role).process);
       const processSnapshot = inspected?.processSnapshot instanceof Map ? inspected.processSnapshot : null;
       const roleProcessSnapshot = processSnapshot;
-      const allRolesAlreadyManaged = !options.apiPort
-        && !options.frontendPort
-        && runnableRoles.length > 0
+      const allRolesAlreadyManaged = runnableRoles.length > 0
         && canTryReuse
         && processSnapshot instanceof Map
         && runnableRoles.every((role) => {
@@ -1968,7 +1952,7 @@ export class RuntimeManager {
       }
       record.lifecycleGeneration = randomId('start');
       const generation = record.lifecycleGeneration;
-      const changed = await this.assignPorts(record, options);
+      const changed = await this.assignPorts(record, requestedPorts);
       if (changed) {
         for (const role of [...this.roleOrder].reverse()) {
           await this.stopRole(record, role, { persistDesired: false });
@@ -2085,8 +2069,7 @@ export class RuntimeManager {
       requestId,
       ticketInput: input,
       options: {
-        apiPort: options.apiPort ?? null,
-        frontendPort: options.frontendPort ?? null,
+        ports: options.ports ?? null,
         timeoutMs: options.timeoutMs ?? null,
       },
     }, work);
@@ -2241,7 +2224,7 @@ export class RuntimeManager {
         }
       }
 
-      setPorts(record, apiPort, frontendPort);
+      setPorts(record, this.roleOrder, { api: apiPort, frontend: frontendPort });
       record.unmanaged = [];
       this.invalidateObservation();
       await this.persist();
@@ -2249,8 +2232,7 @@ export class RuntimeManager {
       });
       await this.writeLog('info', 'ticket.adopt.handoff-complete', { requestId, ticket: handoff.ticket, apiPort: handoff.apiPort, frontendPort: handoff.frontendPort });
       return this.startTicket(input, {
-        apiPort: handoff.apiPort || undefined,
-        frontendPort: handoff.frontendPort || undefined,
+        ports: { api: handoff.apiPort || null, frontend: handoff.frontendPort || null },
         timeoutMs,
       });
     });
@@ -2274,7 +2256,7 @@ export class RuntimeManager {
         const record = await this.ticketFor(input);
         record.lifecycleGeneration = randomId('restart');
         const generation = record.lifecycleGeneration;
-        if (!record.ports.api) throw new RuntimeError('not-started', 'Use start to provision the ticket before restarting it');
+        if (!this.roleOrder.some((value) => record.ports?.[value])) throw new RuntimeError('not-started', 'Use start to provision the ticket before restarting it');
         const selected = this.selectRoles(role).filter((value) => this.roleRoot(record, value));
         for (const currentRole of selected) {
           const state = roleState(record, currentRole);
@@ -3328,7 +3310,7 @@ export async function runDaemon({ stateDir, configFile, socketPath = path.join(s
     const initialized = await managerReady;
     if (!initialized) throw new RuntimeError('daemon-initialization-failed', 'Runtime manager could not initialize', { stateDir, workspaceRoot });
     switch (request.command) {
-      case 'start': return manager.annotateSourceChange(await manager.startTicket(request.ticket, { apiPort: request.apiPort, frontendPort: request.frontendPort, timeoutMs: request.timeoutMs, requestId: request.requestId }));
+      case 'start': return manager.annotateSourceChange(await manager.startTicket(request.ticket, { ports: request.ports, timeoutMs: request.timeoutMs, requestId: request.requestId }));
       case 'adopt': return manager.adoptTicket(request.ticket, { confirmed: request.confirmed, timeoutMs: request.timeoutMs, expectedProcesses: request.expectedProcesses, requestId: request.requestId });
       case 'stop': return manager.stopTicket(request.ticket, request.role || null, { requestId: request.requestId });
       case 'restart': return manager.restartTicket(request.ticket, request.role || null, { timeoutMs: request.timeoutMs, rebuild: request.rebuild === true, requestId: request.requestId });
