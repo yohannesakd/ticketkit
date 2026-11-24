@@ -2561,7 +2561,7 @@ export class RuntimeManager {
       ...(factory ? { factory } : {}),
       ...(record.archivedAt ? { archived: true, archivedAt: record.archivedAt, archivedReason: record.archivedReason || null } : {}),
       desired: Object.fromEntries(this.roleOrder.map((role) => [role, roleState(record, role).desired])),
-      ports: record.ports,
+      ports: { ...record.ports },
       urls: record.urls,
       readiness: Object.fromEntries(this.roleOrder.map((role) => [role, { path: this.service(role).ready.path, method: 'GET' }])),
       databases: this.dependencies,
