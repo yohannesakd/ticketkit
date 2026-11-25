@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_LIB="$SCRIPT_DIR/lib/ticket-session-state.jq"
 T3_STATE="$SCRIPT_DIR/t3-thread-state.py"
+# shellcheck source=lib/state-lock.sh
+source "$SCRIPT_DIR/lib/state-lock.sh"
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
 ISO_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$'
 
@@ -76,44 +78,6 @@ new_uuid() {
 sha256() {
   shasum -a 256 "$1" | awk '{print $1}'
 }
-
-with_state_lock() (
-  local root="$1"
-  shift
-  local lock="$root/.local/ticket-session.lock"
-  mkdir -p "$root/.local"
-
-  # Versions before schema v2 used an ownerless directory lock. Recover only an
-  # empty legacy lock that has been untouched long enough that no state mutation
-  # can still be using it.
-  if [[ -d "$lock" ]]; then
-    local legacy_modified now legacy_age
-    legacy_modified="$(stat -f '%m' "$lock")"
-    now="$(date +%s)"
-    legacy_age=$((now - legacy_modified))
-    if (( legacy_age >= 30 )) && rmdir "$lock" 2>/dev/null; then
-      echo "ticket-session: recovered stale legacy state lock" >&2
-    fi
-  fi
-
-  local attempt acquired=0
-  for attempt in {1..100}; do
-    if shlock -p "$$" -f "$lock" 2>/dev/null; then
-      acquired=1
-      break
-    fi
-    sleep 0.05
-  done
-  [[ "$acquired" == "1" ]] || die "timed out waiting for ticket session state lock"
-
-  # The subshell contains these traps, so lock cleanup cannot replace a trap in
-  # the caller. shlock reclaims a lock automatically when its recorded PID no
-  # longer exists.
-  trap 'rm -f "$lock"' EXIT HUP INT TERM
-  "$@"
-  rm -f "$lock"
-  trap - EXIT HUP INT TERM
-)
 
 migrate_locked() {
   local root="$1"

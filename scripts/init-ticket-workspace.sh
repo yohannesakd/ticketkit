@@ -26,6 +26,7 @@ die() {
 }
 
 source "$SCRIPT_DIR/lib/ticket-workspace.sh"
+source "$SCRIPT_DIR/lib/state-lock.sh"
 
 secret_files_for() {
   config_value --arg repo "$1" '.repos[] | select(.name == $repo) | .secret_files[]'
@@ -399,15 +400,9 @@ if [[ "$DRY_RUN" != "1" && ! -f "$workspace_state" ]]; then
   rm -f "$bootstrap_state"
 fi
 
-if [[ "$DRY_RUN" != "1" ]]; then
-  "$TICKET_SESSION_SCRIPT" migrate "$ticket_root" --apply >/dev/null
-
-  # Keep the input with the ticket so archiving does not depend on its original location.
-  if [[ ! -f "$ticket_root/bootstrap-manifest.json" ]]; then
-    jq '.' "$MANIFEST" > "$ticket_root/bootstrap-manifest.json"
-  fi
-
+write_launch_profile_locked() {
   # Upgrade managed roots created before ticket-root Git repositories existed.
+  local workspace_state_tmp
   workspace_state_tmp="$(mktemp "$ticket_root/.ticket-workspace.json.tmp.XXXXXX")"
   jq \
     --argjson max_tracked_file_bytes "$max_tracked_file_bytes" \
@@ -433,6 +428,17 @@ if [[ "$DRY_RUN" != "1" ]]; then
   else
     mv "$workspace_state_tmp" "$workspace_state"
   fi
+}
+
+if [[ "$DRY_RUN" != "1" ]]; then
+  "$TICKET_SESSION_SCRIPT" migrate "$ticket_root" --apply >/dev/null
+
+  # Keep the input with the ticket so archiving does not depend on its original location.
+  if [[ ! -f "$ticket_root/bootstrap-manifest.json" ]]; then
+    jq '.' "$MANIFEST" > "$ticket_root/bootstrap-manifest.json"
+  fi
+
+  with_state_lock "$ticket_root" write_launch_profile_locked
 fi
 
 if [[ "$worker_harness" == "claude" ]]; then
