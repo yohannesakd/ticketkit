@@ -28,13 +28,19 @@ done
 for command in node npm git jq gh python3 rsync perl lsof uuidgen shasum tar; do
   command -v "$command" >/dev/null || die "$command is required"
 done
-# Only the bundled pull request watcher and bookkeeping tools need Bun.
-command -v bun >/dev/null || echo "install.sh: bun is not installed; the bundled PR watcher will not run" >&2
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' || die "Node.js 20 or later is required"
 
 # A development checkout already has its dependencies, including the desktop ones.
 if ! (cd "$kit/runtime" && node -e 'require.resolve("cli-table3"); require.resolve("picocolors")' 2>/dev/null); then
   (cd "$kit/runtime" && npm ci --omit=dev --no-audit --no-fund)
+fi
+
+# Only the bundled pull request watcher and bookkeeping tools need Bun. Their first run
+# installs one package, so install it now while the network is expected.
+if command -v bun >/dev/null; then
+  "$kit/bundle/skills/poteto-mode/scripts/watch-pr/watch-pr" --help >/dev/null
+else
+  echo "install.sh: bun is not installed; the bundled PR watcher will not run" >&2
 fi
 
 node "$cli" install ${load[@]+"${load[@]}"} --config "$config"
