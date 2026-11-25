@@ -14,17 +14,17 @@ ticketkit installs these skills into each workspace. Most are modified copies of
 | `batch-full-stack-plan-review` | Written for this workflow | No license declared |
 | `batch-full-stack-review` | Written for this workflow | No license declared |
 | `benchmark-checklist` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
-| `codebase-design` | Derived from [mattpocock/skills](https://github.com/mattpocock/skills), modified | MIT, Matt Pocock |
+| `codebase-design` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `create-formal-verification-skill` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `create-verification-skill` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `design-verification` | Written for this workflow | No license declared |
-| `domain-modeling` | Derived from [mattpocock/skills](https://github.com/mattpocock/skills), modified | MIT, Matt Pocock |
+| `domain-modeling` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `figure-it-out` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `file-pr` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
 | `full-send` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
 | `full-stack-code-review` | Written for this workflow | No license declared |
 | `full-stop` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
-| `grill-with-docs` | Derived from [mattpocock/skills](https://github.com/mattpocock/skills), modified | MIT, Matt Pocock |
+| `grill-with-docs` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `how` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `humanizer` | Derived from [blader/humanizer](https://github.com/blader/humanizer), modified | MIT, Siqi Chen |
 | `in-your-own-words` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
@@ -64,7 +64,7 @@ ticketkit installs these skills into each workspace. Most are modified copies of
 | `recall` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `reduce` | Written for this workflow | No license declared |
 | `reduce-setup` | Written for this workflow | No license declared |
-| `research` | Derived from [mattpocock/skills](https://github.com/mattpocock/skills), modified | MIT, Matt Pocock |
+| `research` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `security-audit` | Derived from a Cloudflare skill, modified. Upstream location unknown | MIT, Cloudflare, Inc. |
 | `session-takeover` | Derived from [openclaw/agent-skills](https://github.com/openclaw/agent-skills) at `fb6f93d`, modified | MIT, openclaw |
 | `setup-pstack` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
@@ -74,7 +74,7 @@ ticketkit installs these skills into each workspace. Most are modified copies of
 | `swarm` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `synthesize-feedback` | Written for this workflow | No license declared |
 | `tdd` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
-| `teach` | Derived from [mattpocock/skills](https://github.com/mattpocock/skills), modified | MIT, Matt Pocock |
+| `teach` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `technical-writing` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `typescript-best-practices` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `unslop` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
