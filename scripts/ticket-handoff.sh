@@ -247,7 +247,9 @@ write_launcher() {
   local bg_flag=""
   local session_flag=""
   local command unset_line=""
-  [[ "$detached" == "1" ]] && bg_flag=" --bg"
+  # A background Claude session refuses edits outside a linked Git worktree. The
+  # ticket root is already the worker's own isolated checkout, so lift that guard.
+  [[ "$detached" == "1" ]] && bg_flag=" --bg --settings '{\"worktree\":{\"bgIsolation\":\"none\"}}'"
   [[ "$detached" != "1" ]] && session_flag=" --session-id \"$session_id\""
   command="$(printf '%q' "$CLAUDE_COMMAND")"
   # The config schema limits these to variable names.

@@ -130,6 +130,8 @@ if rg -x -- '--session-id' "$MOCK_CLAUDE_ARGS" >/dev/null; then
   echo "background launcher passed --session-id" >&2
   exit 1
 fi
+# The worker must be able to write its records in the ticket root.
+rg -x -F -A1 -- '--settings' "$MOCK_CLAUDE_ARGS" | rg -x -F '{"worktree":{"bgIsolation":"none"}}' >/dev/null
 expected_session="$(jq -r '.expected_session_id' "$ready_root"/.local/session-launches/*/attempt.json)"
 [[ "$expected_session" != "$MOCK_SESSION_ID" ]]
 
