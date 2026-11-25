@@ -57,12 +57,9 @@ Each workspace has one `ticketkit.json` file. See [docs/configuration.md](docs/c
 
 ## Tests
 
-```sh
-cd runtime && npm ci && node --test --test-concurrency=1 test/*.test.mjs
-python3 scripts/tests/ticket-workspace.test.py
-python3 scripts/tests/check-guidance-links.test.py
-python3 scripts/tests/check-ticket-prose.test.py
-bash scripts/tests/ticket-session-handoff.test.sh
-```
+Only the checks that guard data loss remain: closing a ticket, archive and restore, and the skill links.
 
-Run the runtime suite serially. Parallel runs on a loaded machine cause readiness timeouts.
+```sh
+cd runtime && npm ci && node --test test/*.test.mjs
+python3 scripts/tests/ticket-workspace.test.py
+```

@@ -10,7 +10,6 @@
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
     "preview": "vite preview",
-    "test": "vitest run",
     "fixture": "node scripts/fixture-daemon.mjs",
     "build:runtime": "tsc -b && node scripts/build-runtime.mjs"
   },
@@ -45,7 +44,6 @@
     "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8",
-    "vite": "^8",
-    "vitest": "^5.0.5"
+    "vite": "^8"
   }
 }

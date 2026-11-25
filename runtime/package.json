@@ -10,7 +10,6 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:watch": "node --test --watch test/*.test.mjs",
     "desktop": "electron .",
     "desktop:install": "node desktop/install.mjs"
   },
