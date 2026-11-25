@@ -145,7 +145,10 @@ validate_ticket_launch "$ticket_root"
 
 # Claude asks the worker to confirm trust the first time a session starts in a
 # new directory, which stalls an unattended handoff. The manager prepared this
-# workspace from its own checkouts, so record the answer here instead. Other
+# workspace from its own checkouts, so record the answer here instead. The
+# workspace guidance imports the principle index through the link to the
+# bundled skills, which Claude treats as an external import that needs the same
+# one-time approval. Other
 # sessions write harness.claude.config_json too, so only install the update when
 # the file has not changed while it was being built.
 
@@ -157,7 +160,8 @@ ensure_workspace_trust() {
     note "no $config yet; the worker will answer the trust prompt itself"
     return 0
   fi
-  if jq -e --arg path "$ticket_root" '.projects[$path].hasTrustDialogAccepted == true' "$config" >/dev/null 2>&1; then
+  local approve='.projects[$path] = ((.projects[$path] // {}) + {hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true, hasClaudeMdExternalIncludesWarningShown: true})'
+  if jq -e --arg path "$ticket_root" '.projects[$path] | .hasTrustDialogAccepted == true and .hasClaudeMdExternalIncludesApproved == true' "$config" >/dev/null 2>&1; then
     return 0
   fi
   if [[ "$DRY_RUN" == "1" ]]; then
@@ -183,7 +187,7 @@ ensure_workspace_trust() {
   for attempt in 1 2 3 4 5; do
     before="$(shasum -a 256 "$config" | awk '{print $1}')"
     tmp="$(mktemp "$config.ticketkit.XXXXXX")"
-    if ! jq --arg path "$ticket_root" '.projects[$path].hasTrustDialogAccepted = true' "$config" > "$tmp"; then
+    if ! jq --arg path "$ticket_root" "$approve" "$config" > "$tmp"; then
       rm -f "$tmp"
       note "warning: could not update $config; the worker will answer the trust prompt"
       return 0
