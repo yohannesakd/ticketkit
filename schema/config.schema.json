@@ -261,7 +261,7 @@
             "type": "boolean"
           },
           "port": {
-            "description": "The port the runtime assigns. A ticket keeps its port until the user changes it. Default: the first free port from 3000 to 59999.",
+            "description": "The port the runtime assigns. A ticket keeps its port until the user changes it. A process started outside the runtime counts as this service only when it listens in this range. Default: the first free port from 3000 to 59999.",
             "type": "object",
             "additionalProperties": false,
             "properties": {

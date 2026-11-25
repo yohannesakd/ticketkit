@@ -128,20 +128,16 @@ async function waitForFixture(url, { jsonArray = false } = {}) {
   throw new Error(`Fixture did not become ready: ${url}`);
 }
 
-async function spawnExternalFixture(worktree, role, port) {
-  const child = spawn(process.execPath, [fixture, role], {
-    cwd: worktree,
-    env: {
-      ...process.env,
-      ...(role === 'api' ? { ASPNETCORE_URLS: `http://127.0.0.1:${port}` } : { PORT: String(port) }),
-    },
-    detached: true,
-    stdio: 'ignore',
-  });
+async function spawnExternal(cwd, [command, ...args], env = {}) {
+  const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, detached: true, stdio: 'ignore' });
   await once(child, 'spawn');
   child.unref();
   externalProcesses.push({ child, pgid: processGroupId(child.pid) });
   return child;
+}
+
+function spawnExternalFixture(worktree, role, port) {
+  return spawnExternal(worktree, [process.execPath, fixture, role], { PORT: String(port) });
 }
 
 async function stopExternalProcess(item) {
@@ -403,6 +399,24 @@ test('keeps an intentional secondary listener as a warning without demoting the 
   await manager.stopTicket('FIXTURE');
 });
 
+test('finds an external service by its folder and port range, whatever its stack', async () => {
+  const { manager, worktree } = await makeFixture();
+  const inRange = await allocatePort({ preferred: 3700, min: 3700, max: 3799 });
+  const outOfRange = await allocatePort({ preferred: 60500, min: 60500, max: 60599 });
+  const serve = (port) => ['python3', '-m', 'http.server', String(port), '--bind', '127.0.0.1'];
+  // Python is not the fixture's stack, so a filter on process names misses it.
+  await spawnExternal(path.join(worktree, 'frontend'), serve(inRange));
+  // A listener outside the service's port range, such as a debugger, is not the service.
+  await spawnExternal(path.join(worktree, 'backend'), serve(outOfRange));
+  await waitForFixture(`http://127.0.0.1:${inRange}/`);
+  await waitForFixture(`http://127.0.0.1:${outOfRange}/`);
+
+  const observed = (await manager.status({ ticket: 'FIXTURE' })).tickets[0];
+  assert.deepEqual(observed.unmanaged.map(({ role, port }) => ({ role, port })), [{ role: 'frontend', port: inRange }]);
+  assert.equal(observed.roles.frontend.state, 'unmanaged');
+  assert.notEqual(observed.roles.api.state, 'unmanaged');
+});
+
 test('adopts verified external API and frontend groups onto their existing ports', async () => {
   const { manager, root, worktree } = await makeFixture();
   const envFile = path.join(root, 'fixture-env.json');
@@ -411,7 +425,7 @@ test('adopts verified external API and frontend groups onto their existing ports
   const frontendPort = await allocatePort({ preferred: 3800, min: 3800, max: 3899, reserved: new Set([apiPort]) });
   const apiExternal = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', apiPort);
   const frontendExternal = await spawnExternalFixture(path.join(worktree, 'frontend'), 'frontend', frontendPort);
-  await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${apiPort}/api/health`, { jsonArray: true });
   await waitForFixture(`http://127.0.0.1:${frontendPort}/`);
 
   const observed = (await manager.status({ ticket: 'FIXTURE' })).tickets[0];
@@ -441,7 +455,7 @@ test('does not stop an external group when the reviewed adoption snapshot change
   const { manager, worktree } = await makeFixture({ includeFrontend: false });
   const apiPort = await allocatePort({ preferred: 5850, min: 5850, max: 5899 });
   const external = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', apiPort);
-  await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${apiPort}/api/health`, { jsonArray: true });
 
   await assert.rejects(manager.adoptTicket('FIXTURE', {
     confirmed: true,
@@ -528,9 +542,10 @@ test('refuses to adopt a service without the service in its after list', async (
 
 test('refuses to adopt a process that two services in one worktree could own', async () => {
   const { manager, worktree } = await makeFixture({ includeFrontend: false, services: [{ ...RUNTIME_SERVICES[0], env: { PORT: '{port}' } }, FIXTURE_WORKER] });
-  const port = await allocatePort({ preferred: 5860, min: 5860, max: 5899 });
+  // The port is in both services' ranges, so neither range settles the owner.
+  const port = await allocatePort({ preferred: 7250, min: 7250, max: 7299 });
   const external = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', port);
-  await waitForFixture(`http://127.0.0.1:${port}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${port}/api/health`, { jsonArray: true });
   await assert.rejects(manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 }), (error) => {
     assert.equal(error.code, 'adoption-ambiguous');
     return true;
@@ -563,7 +578,7 @@ test('adoption moves an external API that a running service reads to the port th
   await manager.stopTicket('FIXTURE', 'api');
   const port = await allocatePort({ preferred: 5870, min: 5870, max: 5899, reserved: new Set([started.ports.api]) });
   await spawnExternalFixture(path.join(worktree, 'backend'), 'api', port);
-  await waitForFixture(`http://127.0.0.1:${port}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${port}/api/health`, { jsonArray: true });
   // show previews the port that adoption then uses.
   assert.equal((await manager.show('FIXTURE')).ticket.unmanaged.find((item) => item.role === 'api').movesTo, started.ports.api);
   const adopted = await manager.adoptTicket('FIXTURE', { confirmed: true, timeoutMs: 5_000 });
@@ -635,7 +650,7 @@ test('automatically retries a port conflict after its owner exits', async () => 
   let ready = false;
   for (let attempt = 0; attempt < 30; attempt += 1) {
     await manager.withMutation(() => manager.reconcile());
-    if ((await httpProbe(`http://127.0.0.1:${port}/api/configuration-settings`, { timeoutMs: 200, jsonArray: true })).ok) {
+    if ((await httpProbe(`http://127.0.0.1:${port}/api/health`, { timeoutMs: 200, jsonArray: true })).ok) {
       ready = true;
       break;
     }
@@ -1002,8 +1017,8 @@ test('gives each managed role an isolated temp directory and API build diagnosti
   void started;
 });
 
-test('keeps the current MSBuild cause when an older attempt left dependency text in the log', async () => {
-  const { manager, stateDir } = await makeFixture({ extraEnv: { FIXTURE_MSBUILD_FAILURE: '1' } });
+test('keeps the current build cause when an older attempt left dependency text in the log', async () => {
+  const { manager, stateDir } = await makeFixture({ extraEnv: { FIXTURE_BUILD_FAILURE: '1' } });
   const apiLog = path.join(stateDir, 'logs', 'FIXTURE', 'api.log');
   await fs.mkdir(path.dirname(apiLog), { recursive: true });
   await fs.writeFile(apiLog, 'Required seeded local container does not exist: old-attempt\n');
@@ -1364,7 +1379,7 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
   const { root, stateDir } = await makeFixture({ createManager: false, includeFrontend: false, runtime: { max_retries: 0 } });
   const env = {
     ...process.env,
-    FIXTURE_MSBUILD_FAILURE: '1',
+    FIXTURE_BUILD_FAILURE: '1',
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
 
@@ -1379,7 +1394,7 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
       assert.equal(details.next, 'start');
       assert.equal(details.diagnostic.role, 'api');
       assert.equal(details.diagnostic.kind, 'build-failed');
-      assert.match(details.diagnostic.excerpt, /MSB4166/);
+      assert.match(details.diagnostic.excerpt, /BUILD4166/);
       assert.ok(Buffer.byteLength(details.diagnostic.excerpt, 'utf8') <= 4 * 1024);
       return true;
     },
@@ -1387,7 +1402,7 @@ test('CLI start JSON includes one bounded actionable startup diagnostic', async 
   const shown = JSON.parse((await run(['show', 'FIXTURE', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);
   assert.equal(shown.diagnostic.role, 'api');
   assert.equal(shown.diagnostic.kind, 'build-failed');
-  assert.match(shown.diagnostic.excerpt, /MSB4166/);
+  assert.match(shown.diagnostic.excerpt, /BUILD4166/);
   assert.ok(Buffer.byteLength(shown.diagnostic.excerpt, 'utf8') <= 2 * 1024);
 });
 
@@ -1395,12 +1410,12 @@ test('CLI adopt JSON includes the startup diagnostic without a log follow-up', a
   const { root, stateDir, worktree } = await makeFixture({ createManager: false, includeFrontend: false, runtime: { max_retries: 0 } });
   const env = {
     ...process.env,
-    FIXTURE_MSBUILD_FAILURE: '1',
+    FIXTURE_BUILD_FAILURE: '1',
   };
   const run = (args) => execFileAsync(process.execPath, [cli, ...args], { cwd: path.dirname(cli), env, timeout: 15_000, maxBuffer: 128 * 1024 });
   const apiPort = await allocatePort({ preferred: 6100, min: 6100, max: 6199 });
   const external = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', apiPort);
-  await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${apiPort}/api/health`, { jsonArray: true });
 
   await assert.rejects(
     run(['adopt', 'FIXTURE', '--yes', '--timeout', '1', '--state-dir', stateDir, '--config', configOf(root), '--json']),
@@ -1411,7 +1426,7 @@ test('CLI adopt JSON includes the startup diagnostic without a log follow-up', a
       assert.equal(details.role, 'api');
       assert.equal(details.diagnostic.role, 'api');
       assert.equal(details.diagnostic.kind, 'build-failed');
-      assert.match(details.diagnostic.excerpt, /MSB4166/);
+      assert.match(details.diagnostic.excerpt, /BUILD4166/);
       assert.ok(Buffer.byteLength(details.diagnostic.excerpt, 'utf8') <= 4 * 1024);
       return true;
     },
@@ -1595,7 +1610,7 @@ test('CLI adopts verified external services through the daemon handoff', async (
   const frontendPort = await allocatePort({ preferred: 3900, min: 3900, max: 3999, reserved: new Set([apiPort]) });
   const apiExternal = await spawnExternalFixture(path.join(worktree, 'backend'), 'api', apiPort);
   const frontendExternal = await spawnExternalFixture(path.join(worktree, 'frontend'), 'frontend', frontendPort);
-  await waitForFixture(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { jsonArray: true });
+  await waitForFixture(`http://127.0.0.1:${apiPort}/api/health`, { jsonArray: true });
   await waitForFixture(`http://127.0.0.1:${frontendPort}/`);
 
   const observedJson = JSON.parse((await run(['status', '--state-dir', stateDir, '--config', configOf(root), '--json'])).stdout);

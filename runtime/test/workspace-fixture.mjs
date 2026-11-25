@@ -7,18 +7,18 @@ const FIXTURE_SERVER = fileURLToPath(new URL('../fixtures/fixture-server.mjs', i
 
 // An API and a frontend that run the fixture server. The API reports its build mode
 // and diagnostics folder through FIXTURE_ENV_FILE. The failure patterns match what
-// the fixture prints for FIXTURE_CONSOLE_FAILURE and FIXTURE_MSBUILD_FAILURE.
+// the fixture prints for FIXTURE_CONSOLE_FAILURE and FIXTURE_BUILD_FAILURE.
 export const FIXTURE_SERVICES = [
   {
     name: 'api',
     repo: 'backend',
     run: [process.execPath, FIXTURE_SERVER, 'api'],
     rebuild: true,
-    ready: { path: '/api/configuration-settings', json_array: true },
+    ready: { path: '/api/health', json_array: true },
     failures: [
       { kind: 'startup-failed', pattern: 'FIXTURE_FATAL' },
       { kind: 'dependency-unavailable', pattern: 'required seeded local container' },
-      { kind: 'build-failed', pattern: 'error MSB\\d{4}' },
+      { kind: 'build-failed', pattern: 'error BUILD\\d{4}' },
     ],
     port: { preferred: 5100, min: 4000, max: 59999 },
     env: { PORT: '{port}', FRONTEND_BASE_URL: '{url:frontend}', BUILD_MODE: '{build_mode}', DIAGNOSTICS_DIR: '{diagnostics_dir}' },

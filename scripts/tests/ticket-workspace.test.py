@@ -39,7 +39,7 @@ printf '#!/bin/sh\\nexit 0\\n' > node_modules/.bin/nuxt
 chmod +x node_modules/.bin/nuxt''')
         self.stub("dotnet", '''case "$1" in
   restore) ;;
-  build) mkdir -p ApiSite/bin/Debug/net9.0; touch ApiSite/bin/Debug/net9.0/ApiSite.dll ;;
+  build) mkdir -p Server/bin/Debug/net9.0; touch Server/bin/Debug/net9.0/Server.dll ;;
   *) exit 1 ;;
 esac''')
         self.stub("lsof", '''case "${FIXTURE_LSOF:-clear}" in
@@ -51,8 +51,8 @@ esac''')
         (self.source / ".gitignore").write_text(".env\nnode_modules/\nbin/\nobj/\n")
         (self.source / "package.json").write_text('{"name":"fixture"}\n')
         (self.source / "package-lock.json").write_text('{"lockfileVersion":3}\n')
-        (self.source / "ApiSite").mkdir()
-        (self.source / "ApiSite/ApiSite.csproj").write_text("<Project />\n")
+        (self.source / "Server").mkdir()
+        (self.source / "Server/Server.csproj").write_text("<Project />\n")
         self.git(self.source, "add", ".")
         self.git(self.source, "commit", "-m", "fixture base")
         self.git(self.source, "remote", "add", "upstream", str(self.source))
@@ -64,9 +64,9 @@ esac''')
                                      inputs=["package.json", "package-lock.json"], toolchain=[["npm", "--version"]],
                                      steps=[["npm", "ci"]], ready=["node_modules/.bin/nuxt"])),
                    dict(name="backend", short="be", source=str(self.source),
-                        prepare=dict(commands=["dotnet"], files=["ApiSite/ApiSite.csproj"],
+                        prepare=dict(commands=["dotnet"], files=["Server/Server.csproj"],
                                      steps=[["dotnet", "restore"], ["dotnet", "build"]],
-                                     ready=["ApiSite/bin/Debug/net*/ApiSite.dll"]))])
+                                     ready=["Server/bin/Debug/net*/Server.dll"]))])
         self.write_config(self.coordinator)
         self.manifest = dict(ticket_id="TEST-1", title="Workspace fixture", folder_name="TEST-1")
         self.input = self.root / "input.json"

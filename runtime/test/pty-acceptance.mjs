@@ -131,11 +131,11 @@ async function waitFor(url, { status = null, jsonArray = false, timeoutMs = 12_0
 }
 
 async function assertApiOrigin(apiUrl, frontendPort) {
-  const allowed = await fetch(`${apiUrl}/api/configuration-settings`, {
+  const allowed = await fetch(`${apiUrl}/api/health`, {
     headers: { Origin: `http://localhost:${frontendPort}` },
   });
   assert.equal(allowed.status, 200);
-  const denied = await fetch(`${apiUrl}/api/configuration-settings`, {
+  const denied = await fetch(`${apiUrl}/api/health`, {
     headers: { Origin: `http://localhost:${frontendPort + 1}` },
   });
   assert.equal(denied.status, 403);
@@ -146,7 +146,7 @@ async function spawnExternal(demo, role, port) {
     cwd: path.join(demo.worktree, role === 'api' ? 'backend' : 'frontend'),
     env: {
       ...process.env,
-      ...(role === 'api' ? { ASPNETCORE_URLS: `http://127.0.0.1:${port}` } : { PORT: String(port) }),
+      PORT: String(port),
     },
     detached: true,
     stdio: 'ignore',
@@ -213,7 +213,7 @@ async function scenarioReadyAndLifecycle() {
   assert.equal(started.roles.frontend.state, 'ready');
   assert.ok(started.urls.api && started.urls.frontend);
   assert.ok(JSON.stringify(started).length < 8_000, 'compact startup handoff is too large');
-  await waitFor(`${started.urls.api}/api/configuration-settings`, { status: 200, jsonArray: true });
+  await waitFor(`${started.urls.api}/api/health`, { status: 200, jsonArray: true });
   await waitFor(started.urls.frontend, { status: 302 });
   const immediateStatus = jsonOutput(runCli(demo, ['status', demo.id, '--json']));
   if (immediateStatus.tickets[0].roles.api.state !== 'ready' || immediateStatus.tickets[0].roles.frontend.state !== 'ready') {
@@ -278,7 +278,7 @@ async function scenarioFullAdoption() {
   const frontendPort = await allocatePort({ preferred: 3800, min: 3800, max: 3899, reserved: new Set([apiPort]) });
   const apiExternal = await spawnExternal(demo, 'api', apiPort);
   const frontendExternal = await spawnExternal(demo, 'frontend', frontendPort);
-  await waitFor(`http://127.0.0.1:${apiPort}/api/configuration-settings`, { status: 200, jsonArray: true });
+  await waitFor(`http://127.0.0.1:${apiPort}/api/health`, { status: 200, jsonArray: true });
   await waitFor(`http://127.0.0.1:${frontendPort}/`, { status: 200 });
   const observed = jsonOutput(runCli(demo, ['status', demo.id, '--json']));
   assert.equal(observed.tickets[0].roles.api.state, 'unmanaged');
@@ -340,7 +340,7 @@ async function scenarioPortConflictRecovery() {
   assert.equal(jsonError(failed).code, 'port-conflict');
   await waitFor(`http://127.0.0.1:${port}/`, { status: 200 });
   await new Promise((resolve) => blocker.close(resolve));
-  await waitFor(`http://127.0.0.1:${port}/api/configuration-settings`, { status: 200, jsonArray: true });
+  await waitFor(`http://127.0.0.1:${port}/api/health`, { status: 200, jsonArray: true });
   let status;
   for (let attempt = 0; attempt < 10; attempt += 1) {
     status = jsonOutput(runCli(demo, ['status', demo.id, '--json']));
@@ -354,7 +354,7 @@ async function scenarioPortConflictRecovery() {
 
 async function scenarioFailures() {
   const cases = [
-    { id: 'PTY-MSBUILD', env: { FIXTURE_MSBUILD_FAILURE: '1' }, runtime: { max_retries: 0 }, code: 'start-failed', detail: /MSB4166/ },
+    { id: 'PTY-BUILD', env: { FIXTURE_BUILD_FAILURE: '1' }, runtime: { max_retries: 0 }, code: 'start-failed', detail: /BUILD4166/ },
     { id: 'PTY-CONSOLE', env: { FIXTURE_CONSOLE_FAILURE: '1' }, runtime: { max_retries: 0, startup_poll_interval_ms: 100 }, code: 'start-failed', detail: /FIXTURE_FATAL/ },
   ];
   for (const item of cases) {
@@ -373,7 +373,7 @@ async function scenarioFailures() {
   const started = jsonOutput(runCli(demo, ['start', demo.id, '--timeout', '1', '--json'], { timeout: 15_000 }));
   assert.equal(started.ready, true);
   await fs.writeFile(healthFile, '503');
-  const response = await waitFor(`${started.urls.api}/api/configuration-settings`, { status: 503 });
+  const response = await waitFor(`${started.urls.api}/api/health`, { status: 503 });
   assert.equal(response.status, 503);
   await dispose(demo);
   console.log('[PASS] post-start application HTTP failures do not restart a managed role');

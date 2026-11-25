@@ -93,18 +93,12 @@ function listenerPorts(addresses = []) {
     .filter((port) => Number.isInteger(port) && port > 0))];
 }
 
-function commandPort(command) {
-  const match = String(command || '').match(/(?:--port(?:=|\s+)|-p\s+)(\d+)/);
-  return match ? Number(match[1]) : null;
-}
-
-// The port an external service serves on. A dev server can also hold a reload
-// port, often a higher one, so take the lowest port in the service's range, in
-// any listener order. Fall back to a --port or -p port in its command.
-function listenerPort({ min, max }, command, addresses) {
-  const ports = listenerPorts(addresses);
-  const inRange = ports.filter((port) => port >= min && port <= max);
-  return (inRange.length ? Math.min(...inRange) : ports[0]) || commandPort(command) || null;
+// The port an external service serves on, or null when no listener port is in
+// the service's configured range. A dev server can also hold a reload port,
+// often a higher one, so take the lowest port in range, in any listener order.
+function listenerPort({ min, max }, addresses) {
+  const inRange = listenerPorts(addresses).filter((port) => port >= min && port <= max);
+  return inRange.length ? Math.min(...inRange) : null;
 }
 
 function canonicalPath(value) {
@@ -778,10 +772,9 @@ export class RuntimeManager {
     const owners = inspection.owners;
     if (!owners.length) return null;
     const current = await processMatchesAsync(roleState(record, role).process, processSnapshot);
-    // A running wrapper may have a launcher child (dotnet, npm, or Nuxt) as
-    // the listener. Its child PID is intentionally not treated as an
-    // independent owner; the wrapper identity remains the authority we can
-    // safely signal. A conflict is checked before a new wrapper is spawned.
+    // A running wrapper may have a launcher child as the listener. Its child
+    // PID is not an independent owner; the wrapper identity remains the
+    // authority we can safely signal. A conflict is checked before a new wrapper is spawned.
     if (current) return null;
     const ownerDetails = await Promise.all(owners.map(async (pid) => ({ pid, process: await publicProcessInfo(pid) })));
     return { role, port, owners: ownerDetails };
@@ -856,7 +849,7 @@ export class RuntimeManager {
       TICKETKIT_RUNTIME_ID: runtimeId,
       TICKETKIT_TICKET: record.id,
       TICKETKIT_SERVICE: role,
-      // .NET/MSBuild and Node both use these variables for temporary files.
+      // Most toolchains read one of these variables for temporary files.
       // Keep every ticket role out of the shared macOS temp root so a failed
       // build or a cancelled retry cannot collide with another ticket.
       TICKETKIT_TMPDIR: tempDir,
@@ -2622,7 +2615,9 @@ export class RuntimeManager {
           listeners.get(pid).addresses.push(line.slice(1));
         }
       }
-      const candidates = [...listeners.values()].filter((listener) => /^(node|ApiSite|dotnet|npm)$/i.test(listener.commandName || ''));
+      // Every listener is a candidate, whatever its stack. A service is told
+      // apart by its folder and its configured port range, not its name.
+      const candidates = [...listeners.values()];
       const ownersByPort = new Map();
       for (const listener of listeners.values()) {
         for (const port of listenerPorts(listener.addresses)) {
@@ -2747,28 +2742,31 @@ export class RuntimeManager {
       const { pid, addresses, info, cwd, groupId } = listener;
       const canonicalCwd = cwd ? observedCanonicalPath(inspected, cwd) : null;
       for (const [role, worktree] of roots) {
-        if (containsPath(worktree, canonicalCwd)) {
+        // A listener outside the service's port range, such as a debugger or
+        // a test runner, is not that service.
+        const port = containsPath(worktree, canonicalCwd) ? listenerPort(this.service(role).port, addresses) : null;
+        if (port) {
           const candidate = {
             pid,
             role,
             cwd,
             addresses,
-            port: listenerPort(this.service(role).port, info.command, addresses),
+            port,
             groupId,
             startedAt: info.startedAt,
             command: info.command,
           };
-          // npm/Nuxt and its HMR server can expose several listeners from one
-          // process group. Adoption owns the group, not each listener; merge
-          // those observations so a healthy frontend is not reported as two
-          // ambiguous external services.
+          // A dev server and its reload server can expose several listeners
+          // from one process group. Adoption owns the group, not each
+          // listener; merge those observations so one healthy service is not
+          // reported as two ambiguous external services.
           const key = `${role}:${groupId || pid}`;
           const existing = byGroup.get(key);
           if (!existing) {
             byGroup.set(key, candidate);
           } else {
             existing.addresses = [...new Set([...(existing.addresses || []), ...(addresses || [])])];
-            existing.port = listenerPort(this.service(role).port, existing.command, existing.addresses);
+            existing.port = listenerPort(this.service(role).port, existing.addresses);
           }
         }
       }

@@ -58,7 +58,7 @@ test('dashboard serves a compact read model and safe lifecycle boundaries', asyn
       docs: pathToFileURL(path.join(fixtureWorktree, 'docs')).href,
     },
     readiness: {
-      api: { path: '/api/configuration-settings' },
+      api: { path: '/api/health' },
       frontend: { path: '/' },
     },
     roles: {

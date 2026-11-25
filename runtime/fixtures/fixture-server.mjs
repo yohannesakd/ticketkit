@@ -6,7 +6,7 @@ const delayMs = Number(process.env.FIXTURE_READY_DELAY_MS || 0);
 const responseDelayMs = Number(process.env.FIXTURE_FRONTEND_RESPONSE_DELAY_MS || 0);
 const crash = process.env.FIXTURE_CRASH === '1';
 const crashOnceFile = process.env.FIXTURE_CRASH_ONCE_FILE || '';
-const msbuildFailure = process.env.FIXTURE_MSBUILD_FAILURE === '1';
+const buildFailure = process.env.FIXTURE_BUILD_FAILURE === '1';
 const consoleFailure = process.env.FIXTURE_CONSOLE_FAILURE === '1';
 const hang = process.env.FIXTURE_HANG === '1' || (role === 'frontend' && process.env.FIXTURE_FRONTEND_HANG === '1');
 let crashOnce = false;
@@ -34,16 +34,15 @@ if (process.env.FIXTURE_ENV_FILE && role === 'api') {
     BUILD_MODE: process.env.BUILD_MODE || null,
   })}\n`);
 }
-const apiUrl = process.env.ASPNETCORE_URLS || '';
-const port = Number(new URL(apiUrl || `http://127.0.0.1:${process.env.PORT || 0}`).port || process.env.PORT || 0);
-const frontendOrigin = process.env.FRONTEND_BASE_URL || process.env.EnvironmentBaseUrl || process.env.CorsOrigins || '';
+const port = Number(process.env.PORT || 0);
+const frontendOrigin = process.env.FRONTEND_BASE_URL || '';
 
 if (consoleFailure) {
   console.error('FIXTURE_FATAL: fixture startup error');
 }
-if (msbuildFailure) {
-  console.error('MSBUILD : error MSB4166: Child node exited prematurely');
-  console.error('error MSB3883: Unexpected exception while compiling');
+if (buildFailure) {
+  console.error('error BUILD4166: Child node exited prematurely');
+  console.error('error BUILD3883: Unexpected exception while compiling');
 } else if (crash || crashOnce) {
   setTimeout(() => process.exit(23), 20);
 } else {
@@ -53,7 +52,7 @@ if (msbuildFailure) {
       if (process.env.FIXTURE_HEALTH_FILE && fs.existsSync(process.env.FIXTURE_HEALTH_FILE)) {
         response.writeHead(503); response.end('unavailable'); return;
       }
-      if (role === 'api' && request.url === '/api/configuration-settings') {
+      if (role === 'api' && request.url === '/api/health') {
         if (request.headers.origin && frontendOrigin && request.headers.origin !== frontendOrigin) {
           response.writeHead(403); response.end('origin denied'); return;
         }
