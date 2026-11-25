@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: The Python Software Foundation
 - Date: 2012-05-08
-- License: PSF License 2.0, full text in [LICENSES/python-cpython.txt](../LICENSES/python-cpython.txt)
+- License: PSF License 2.0, full text in [LICENSES/python-cpython.txt](../../LICENSES/python-cpython.txt)
 - Original location: https://docs.python.org/3/whatsnew/3.11.html
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 

@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: The typescript-eslint team
-- License: MIT, full text in [LICENSES/typescript-eslint-typescript-eslint.txt](../LICENSES/typescript-eslint-typescript-eslint.txt)
+- License: MIT, full text in [LICENSES/typescript-eslint-typescript-eslint.txt](../../LICENSES/typescript-eslint-typescript-eslint.txt)
 - Original location: https://typescript-eslint.io/rules/prefer-nullish-coalescing/
 - Copied: 2026-11-20, from the source file packages/eslint-plugin/docs/rules/prefer-nullish-coalescing.mdx of typescript-eslint/typescript-eslint at commit c4bddb15e6c0, from the GitHub API
 

@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: The typescript-eslint team
-- License: MIT, full text in [LICENSES/typescript-eslint-typescript-eslint.txt](../LICENSES/typescript-eslint-typescript-eslint.txt)
+- License: MIT, full text in [LICENSES/typescript-eslint-typescript-eslint.txt](../../LICENSES/typescript-eslint-typescript-eslint.txt)
 - Original location: https://typescript-eslint.io/rules/no-non-null-assertion/
 - Copied: 2026-11-20, from the source file packages/eslint-plugin/docs/rules/no-non-null-assertion.mdx of typescript-eslint/typescript-eslint at commit c4bddb15e6c0, from the GitHub API
 

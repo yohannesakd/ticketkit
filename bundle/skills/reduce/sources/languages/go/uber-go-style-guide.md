@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: Uber Technologies
-- License: Apache-2.0, full text in [LICENSES/uber-go-guide.txt](../LICENSES/uber-go-guide.txt)
+- License: Apache-2.0, full text in [LICENSES/uber-go-guide.txt](../../LICENSES/uber-go-guide.txt)
 - Original location: https://github.com/uber-go/guide/blob/master/style.md
 - Copied: 2026-11-20, from the source file style.md of uber-go/guide at commit 1d60a91aa5e8, from the GitHub API
 

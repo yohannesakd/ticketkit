@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: The Go Authors
 - Date: 2026-11-17
-- License: BSD-3-Clause, full text in [LICENSES/golang-tools.txt](../LICENSES/golang-tools.txt)
+- License: BSD-3-Clause, full text in [LICENSES/golang-tools.txt](../../LICENSES/golang-tools.txt)
 - Original location: https://pkg.go.dev/golang.org/x/tools/go/analysis/passes/modernize
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 
