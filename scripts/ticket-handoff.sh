@@ -35,15 +35,17 @@ usage() {
   cat <<'USAGE_EOF'
 Usage: ticket-handoff.sh [options] <ticket-id-or-root>
 
-Starts a worker session for a prepared ticket workspace and hands it the
-verified per-launch prompt prepared by ticket-session.
+Starts a native Claude worker session for a prepared ticket workspace and hands
+it the verified per-launch prompt prepared by ticket-session. Codex workers and
+T3 threads do not use this script; see ticket-session prepare.
 
 Under Muxy, with terminal.muxy.enabled, the session opens as a tab in the
 ticket's own project. Under any other terminal it starts detached, and the
 command that attaches to it is printed.
 
 Options:
-  --harness <claude|codex>  Worker harness (default: workspace launch profile, else codex)
+  --harness claude          Worker harness (default: workspace launch profile). A
+                            codex profile stops with the Codex handoff route
   --via native             Explicitly use native Claude when the ticket prefers T3
                            or the manager is running in T3
   --model <name>            Worker model (default: workspace launch profile)

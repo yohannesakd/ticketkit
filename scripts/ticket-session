@@ -312,9 +312,16 @@ command_prepare() {
     printf '\n## Session registration gate\n\n'
     printf 'Launch ID: `%s`\n\n' "$launch_id"
     printf 'Remain read-only until `.ticket-workspace.json` contains a `primary-worker` session with this exact launch ID. Registration happens after harness readiness, so the entry may not exist when this prompt first runs. Wait and re-read the file until it appears; do not exit, begin takeover, or change ticket or application state while waiting. Stop only if the manager explicitly reports that this launch was failed or cancelled.\n'
+    if [[ "$purpose" == "restored-continuation" ]]; then
+      printf '\n## Restored workspace\n\nThe manager restored this ticket from its archive onto fresh branches from the current base. Read the last `## Restored generation` section of `ticket.md` and `restore-manifest.json`. The reopen request in that section sets the new scope; if it is pending, ask the manager before you change application code. Reconcile restored decisions with the current base. Delivery authority recorded before the restore does not cover the new branches.\n'
+    fi
     if [[ "$session_count" != "0" ]]; then
       printf '\nBefore normal ticket work, use the `%s` skill. Read these exact registered predecessors oldest first (the skill expands their registered ancestry):\n\n%s\n' "$TAKEOVER_SKILL" "$predecessor_lines"
-      printf '\nReconcile them with current records and state the recovered position before changing application code. Resume the phase already reached.\n'
+      if [[ "$purpose" == "restored-continuation" ]]; then
+        printf '\nReconcile them with current records and state the recovered position before changing application code. Then continue with the reopen request.\n'
+      else
+        printf '\nReconcile them with current records and state the recovered position before changing application code. Resume the phase already reached.\n'
+      fi
     fi
   } > "$prompt_file"
 

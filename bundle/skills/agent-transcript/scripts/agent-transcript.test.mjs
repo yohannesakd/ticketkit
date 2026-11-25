@@ -146,6 +146,49 @@ test("T3 takeover reads exact visible dialogue and user answers from its local p
   assert.doesNotMatch(JSON.stringify(extracted), /Private reasoning|Other thread secret/);
 });
 
+test("T3 takeover reads the v2 projection and non-UUID thread IDs from the T3 home database", () => {
+  const home = tempDir();
+  fs.mkdirSync(path.join(home, "userdata"));
+  const dbPath = path.join(home, "userdata", "statev2.sqlite");
+  const id = "mcp:launch:4cf4746e67ebe9b47274ba9f14e79060832f24fdeb59a8121e6648a2a52ee34f";
+  const other = "thread:delegated-task:command%3Amcp%3A47";
+  const database = new DatabaseSync(dbPath);
+  database.exec(`
+    CREATE TABLE projection_projects (project_id TEXT, workspace_root TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, project_id TEXT, deleted_at TEXT);
+    CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, driver TEXT, updated_at TEXT);
+    CREATE TABLE orchestration_v2_projection_messages (message_id TEXT, thread_id TEXT, role TEXT, streaming INTEGER, created_at TEXT, payload_json TEXT);
+    CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, resolved_at TEXT, payload_json TEXT);
+  `);
+  database.prepare("INSERT INTO projection_projects VALUES (?, ?, NULL)").run("project-1", home);
+  for (const thread of [id, other]) {
+    database.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'project-1', NULL)").run(thread);
+    database.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, 'codex', '2026-01-01T00:00:00Z')").run(thread);
+  }
+  const message = database.prepare("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?, ?)");
+  message.run("m1", id, "user", 0, "2026-01-01T00:00:00Z", JSON.stringify({ text: "Keep the exact request." }));
+  message.run("m2", id, "assistant", 1, "2026-01-01T00:00:01Z", JSON.stringify({ text: "Half-streamed text" }));
+  message.run("m3", id, "assistant", 0, "2026-01-01T00:00:02Z", JSON.stringify({ text: "I will inspect it." }));
+  message.run("m4", other, "user", 0, "2026-01-01T00:00:03Z", JSON.stringify({ text: "Other thread secret." }));
+  database.prepare("INSERT INTO orchestration_v2_projection_runtime_requests VALUES (?, ?, 'user_input', 'resolved', ?, ?)")
+    .run("r1", id, "2026-01-01T00:00:04Z", JSON.stringify({ answers: { 0: "Use the small scope" } }));
+  database.close();
+
+  const env = { ...process.env, T3CODE_HOME: home, T3_STATE_DB: "", T3CODE_CLI_PATH: "" };
+  const resolved = JSON.parse(run(["resolve", "--ref", `t3:${id}`], { env }));
+  assert.equal(resolved.ref, `t3:${id}`);
+  assert.equal(resolved.project_id, "project-1");
+  assert.equal(resolved.provider, "codex");
+  const extracted = JSON.parse(run(["extract", "--ref", `t3:${id}`, "--format", "json"], { env }));
+  assert.deepEqual(extracted.turns.map(({ role, text }) => [role, text]), [
+    ["user", "Keep the exact request."],
+    ["assistant", "I will inspect it."],
+    ["user", "0: Use the small scope"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(extracted), /Half-streamed|Other thread secret/);
+  assert.throws(() => run(["resolve", "--ref", "t3:has space"], { env, stdio: "pipe" }), /t3:<thread-id>/);
+});
+
 test("takeover extract keeps full visible Claude dialogue and excludes tool and metadata records", () => {
   const dir = tempDir();
   const id = "22222222-2222-4222-8222-222222222222";

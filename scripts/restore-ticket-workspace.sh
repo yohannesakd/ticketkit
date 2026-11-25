@@ -167,6 +167,10 @@ fi
 new_state="$ticket_root/.ticket-workspace.json"
 [[ -f "$new_state" ]] || die "bootstrap did not create workspace state: $new_state"
 
+# Init wrote the Worktrees section for the new branches last in its ticket.md.
+generated_worktrees="$(awk '/^## Worktrees$/ { found = 1 } found' "$ticket_root/ticket.md")"
+[[ -n "$generated_worktrees" ]] || die "bootstrap did not write the Worktrees section: $ticket_root/ticket.md"
+
 # Restore only the useful ticket records. Application worktrees, secrets, build
 # output, runtime state, and the archive bundle stay out of the live workspace.
 run cp "$ARCHIVE_DIR/ticket.md" "$ticket_root/ticket.md"
@@ -179,21 +183,36 @@ done
 # Archive compares this copy with the resolved manifest that init recorded.
 run cp "$ticket_root/bootstrap-manifest.json" "$live_bootstrap_manifest"
 
-for row in "${branch_rows[@]}"; do
-  IFS='|' read -r repo_name old_branch new_branch source <<< "$row"
-  while IFS= read -r -d '' file; do
-    OLD_BRANCH="$old_branch" NEW_BRANCH="$new_branch" perl -0pi -e 's/\Q$ENV{OLD_BRANCH}\E/$ENV{NEW_BRANCH}/g' "$file"
-  done < <(find "$ticket_root" -type f \( -path "$ticket_root/ticket.md" -o -path "$ticket_root/docs/*" -o -path "$ticket_root/AGENTS.md" -o -path "$ticket_root/CLAUDE.md" \) -print0)
-done
-
+# Restored records keep the branch names they were written with: an earlier
+# authority or review names the branch it covered. Only links into a moved ticket
+# root change. Init already wrote worker-prompt.md for the new generation.
 old_root="$(jq -r '.folder // empty' "$ARCHIVE_STATE")"
 if [[ -n "$old_root" && "$old_root" != "$ticket_root" ]]; then
   while IFS= read -r -d '' file; do
     OLD_ROOT="$old_root" NEW_ROOT="$ticket_root" perl -0pi -e 's/\Q$ENV{OLD_ROOT}\E/$ENV{NEW_ROOT}/g' "$file"
-  done < <(find "$ticket_root" -type f \( -path "$ticket_root/ticket.md" -o -path "$ticket_root/docs/*" -o -path "$ticket_root/AGENTS.md" -o -path "$ticket_root/CLAUDE.md" \) -print0)
+  done < <(find "$ticket_root" -type f ! -path "$ticket_root/docs/worker-prompt.md" \( -path "$ticket_root/ticket.md" -o -path "$ticket_root/docs/*" -o -path "$ticket_root/AGENTS.md" -o -path "$ticket_root/CLAUDE.md" \) -print0)
 fi
 
 perl -0pi -e 's/^- Lifecycle:.*$/- Lifecycle: reopened/m; s/^- Beads (?:prefix|epic):.*\n//mg' "$ticket_root/ticket.md"
+
+# The Worktrees section describes the live worktrees, so it takes the new branches.
+GENERATED_WORKTREES="$generated_worktrees" perl -0pi -e '
+  my $section = "$ENV{GENERATED_WORKTREES}\n";
+  s/^## Worktrees\n.*?(?=^## |\z)/$section\n/ms or $_ .= "\n$section";
+  s/\n+\z/\n/;
+' "$ticket_root/ticket.md"
+
+restored_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+{
+  printf '\n## Restored generation\n\n'
+  printf -- '- Restored: %s from `%s`.\n' "$restored_at" "$(basename "$ARCHIVE_DIR")"
+  for row in "${branch_rows[@]}"; do
+    IFS='|' read -r repo_name old_branch new_branch source <<< "$row"
+    printf -- '- Branch %s: `%s` → `%s`\n' "$repo_name" "$old_branch" "$new_branch"
+  done
+  printf -- '- Reopen request: pending. The manager records the user'"'"'s request here before a worker starts.\n\n'
+  printf 'Records above this section describe earlier generations. Delivery authority recorded before this restore does not cover the branches above. Record new authority for them.\n'
+} >> "$ticket_root/ticket.md"
 
 base_heads_json='[]'
 for row in "${branch_rows[@]}"; do
@@ -209,7 +228,7 @@ done
 
 jq -n \
   --arg archive "$ARCHIVE_DIR" \
-  --arg restored_at "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+  --arg restored_at "$restored_at" \
   --arg base_ref "$remote/$base_branch" \
   --arg ticket_lifecycle_id "$(jq -r '.ticket_lifecycle_id // empty' "$new_state")" \
   --arg previous_generation_id "$(jq -r '.generation_id // empty' "$ARCHIVE_STATE")" \
@@ -229,6 +248,7 @@ echo "Restored workspace: $ticket_root"
 echo "Base commits:"
 jq -r '.[] | "  \(.name): \(.sha)"' <<< "$base_heads_json"
 echo "Archived ticket records restored under $ticket_root/docs"
+echo "Record the user's reopen request in the Restored generation section of $ticket_root/ticket.md and commit it before a worker starts."
 registered_sessions="$(jq '.worker.sessions // [] | map(select(.role == "primary-worker")) | length' "$new_state")"
 restored_harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$new_state")"
 restored_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$new_state")"

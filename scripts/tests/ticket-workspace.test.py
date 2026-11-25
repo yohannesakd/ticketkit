@@ -221,6 +221,11 @@ esac''')
         self.bootstrap()
         # The worker prompt and the guidance take the scripts path from the same field.
         self.assertIn("`/opt/kit/scripts/check-ticket-prose", (self.coordinator / "TEST-3/docs/worker-prompt.md").read_text())
+        # Authority that the worker recorded for this generation's branch.
+        live_ticket = self.coordinator / "TEST-3"
+        record = live_ticket / "ticket.md"
+        record.write_text(record.read_text() + "\n## Delivery authority\n\nThe user authorized one PR from `test-3-app` and its merge.\n")
+        self.git(live_ticket, "commit", "-qam", "Record authority")
         self.script("archive-ticket-workspace.sh", self.coordinator / "TEST-3")
         archive, = (self.coordinator / "saved").iterdir()
 
@@ -231,7 +236,26 @@ esac''')
         self.script("restore-ticket-workspace.sh", restored_root / "saved" / archive.name, env=env)
         restored = restored_root / "TEST-3"
         self.assertEqual(self.git(restored / "code", "branch", "--show-current"), "test-3-app-reopen-r1")
-        self.assertIn("- Issue: https://issues.example.com/TEST-3", (restored / "ticket.md").read_text())
+        restored_record = (restored / "ticket.md").read_text()
+        self.assertIn("- Issue: https://issues.example.com/TEST-3", restored_record)
+        # The regenerated prompt names the new branch once, and history keeps the branch it named.
+        prompt = (restored / "docs/worker-prompt.md").read_text()
+        self.assertIn("(`test-3-app-reopen-r1`)", prompt)
+        self.assertNotIn("reopen-r1-reopen", prompt)
+        self.assertIn("one PR from `test-3-app` and its merge", restored_record)
+        worktrees = restored_record.split("## Worktrees", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("`test-3-app-reopen-r1`", worktrees)
+        generation = restored_record.split("## Restored generation", 1)[1]
+        self.assertIn("`test-3-app` → `test-3-app-reopen-r1`", generation)
+        self.assertIn("does not cover the branches above", generation)
+        # A successor for the reopened ticket learns where the new scope and authority are recorded.
+        prepared = json.loads(self.command([SCRIPTS / "ticket-session", "prepare", restored, "--to", "codex", "--via", "t3",
+                                            "--model", "fixture-model", "--effort", "high",
+                                            "--purpose", "restored-continuation"], env=env).stdout)
+        successor_prompt = Path(prepared["prompt_file"]).read_text()
+        self.assertIn("## Restored generation", successor_prompt)
+        self.assertNotIn("Resume the phase already reached", successor_prompt)
+        shutil.rmtree(restored / ".local")
         self.assertEqual(json.loads((restored / "restore-manifest.json").read_text())["base_ref"], "upstream/develop")
         self.script("archive-ticket-workspace.sh", "--confirm-delete", restored, env=env)
         self.assertFalse(restored.exists())

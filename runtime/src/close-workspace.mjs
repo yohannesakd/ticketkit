@@ -137,6 +137,13 @@ async function inspectBranches({ root, baseRef: defaultBaseRef, git, gh, readFil
   })));
 }
 
+// Archiving deletes the folder a running worker writes in. The ticket's
+// factory record carries each registered worker's latest T3 turn.
+function workerBlockers(ticket) {
+  return (ticket.factory?.workers || []).filter((worker) => worker.t3?.latestTurn?.working)
+    .map((worker) => `The worker ${worker.name || 'session'} (${worker.threadId}) is still working. Wait until its turn ends, then close.`);
+}
+
 export async function previewClose({ ticket, workspace, exec = execFileBounded, git = createGit(), gh = createGh({ configDir: workspace.ghConfigDir }), readFile = fs.readFile }) {
   const root = ticketRoot(ticket, workspace);
   const [archive, branches] = await Promise.all([
@@ -149,7 +156,7 @@ export async function previewClose({ ticket, workspace, exec = execFileBounded, 
     root: archive.root,
     archiveDir: path.join(path.resolve(workspace.root), workspace.archiveDir),
     plan: archive.plan,
-    blockers: archive.blockers,
+    blockers: [...workerBlockers(ticket), ...archive.blockers],
     servicesToStop: archive.servicesToStop,
     branches,
     needsAbandon: branches.some((branch) => !SAFE_STATUSES.has(branch.status)),
@@ -226,13 +233,16 @@ export async function closeWorkspace({
     if (!result.ok) throw new RuntimeError('close-failed', result.output || 'The archive script failed', { output: result.output });
     const archivePath = result.output.match(/^Archived \S+ to (.+?) and removed the live ticket root\.$/m)?.[1] || null;
     const branches = await deleteMergedBranches({ branches: preview.branches, git });
+    // The script does not touch branches; close does, so its report replaces the script's branch line.
+    const branchLine = `Deleted ${branches.deleted.length} merged local branch${branches.deleted.length === 1 ? '' : 'es'}; kept ${branches.kept.length}. Remote branches were not deleted.`;
+    const output = `${result.output.replace(/^Application branches and remote refs were not deleted\..*$/m, '').trim()}\n${branchLine}`;
     // Runtime logs are excluded from the archive and belong to the closed ticket only.
     let logs = null;
     if (manager.stateDir) {
       const dir = path.dirname(logPath(manager.stateDir, ticket, 'service'));
       logs = await removeDir(dir).then(() => ({ removed: dir }), (error) => ({ kept: dir, error: error.message }));
     }
-    return { ticket: ticket.id, root: preview.root, archivePath, branches, logs, output: result.output };
+    return { ticket: ticket.id, root: preview.root, archivePath, branches, logs, output };
   } finally {
     closing.delete(ticketId);
   }

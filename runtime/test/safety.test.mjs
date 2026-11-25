@@ -241,6 +241,28 @@ test('does not stop or relaunch managed roles when the process snapshot fails', 
   await manager.stopTicket('FIXTURE');
 });
 
+test('start waits without launching while a shared dependency is down, and reconcile launches after it opens', async () => {
+  const { manager } = await makeFixture();
+  let dependencyUp = false;
+  manager.dependencyCheck = async () => ({ ok: dependencyUp });
+  manager.dependencies = null;
+  const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
+  assert.equal(started.roles.api.state, 'dependency-unavailable');
+  assert.equal(started.roles.api.process, null);
+  assert.equal(manager.state.tickets.FIXTURE.roles.api.desired, 'running');
+  dependencyUp = true;
+  manager.dependencies = null;
+  await manager.withMutation(() => manager.reconcile());
+  const apiPid = manager.state.tickets.FIXTURE.roles.api.process?.pid;
+  assert.ok(apiPid);
+  // Restart refuses before it stops anything.
+  dependencyUp = false;
+  manager.dependencies = null;
+  await assert.rejects(manager.restartTicket('FIXTURE', 'api'), (error) => error.code === 'dependency-unavailable');
+  assert.equal(manager.state.tickets.FIXTURE.roles.api.process?.pid, apiPid);
+  await manager.stopTicket('FIXTURE');
+});
+
 test('CLI cleanup --yes leaves a workspace it cannot verify in place', async () => {
   const { root, stateDir, worktree } = await makeFixture({ createManager: false });
   // Run from inside the ticket folder, which selects that ticket.

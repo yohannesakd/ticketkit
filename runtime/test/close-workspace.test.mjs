@@ -39,7 +39,7 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [], dryRu
       }
       return { stdout: `Would archive tracked files and local Git history to ${WORKSPACE.root}/archive/T-1-x\n` };
     }
-    return { stdout: `Archived T-1 to ${WORKSPACE.root}/archive/T-1-x and removed the live ticket root.\n` };
+    return { stdout: `Archived T-1 to ${WORKSPACE.root}/archive/T-1-x and removed the live ticket root.\nApplication branches and remote refs were not deleted. Handle them through the verified merged-branch cleanup workflow.\n` };
   };
   const git = async (cwd, args) => {
     calls.push(`git ${cwd} ${args.join(' ')}`);
@@ -122,6 +122,8 @@ test('close deletes a merged local branch and the ticket logs after the archive'
   const remove = h.calls.indexOf(DELETE);
   assert.ok(archive >= 0 && remove > archive, h.calls.join('\n'));
   assert.deepEqual(result.branches.deleted, [{ branch: 'dev/t-1-be', source: '/src/be', tip: 'head-1' }]);
+  assert.match(result.output, /^Deleted 1 merged local branch; kept 0\. Remote branches were not deleted\.$/m);
+  assert.doesNotMatch(result.output, /Application branches/);
   assert.ok(h.calls.includes('rm /state/logs/T-1'));
 });
 
@@ -219,4 +221,17 @@ test('cleanup without a ticket covers the ticket folder it runs from, else every
   assert.deepEqual(ticketsForFolder(tickets, '/work/A/backend/src').map((ticket) => ticket.id), ['A']);
   assert.deepEqual(ticketsForFolder(tickets, '/work/AB').map((ticket) => ticket.id), ['AB']);
   assert.deepEqual(ticketsForFolder(tickets, '/work').map((ticket) => ticket.id), ['A', 'AB']);
+});
+
+test('close is blocked while a registered worker turn is still working', async () => {
+  const h = harness({ pulls: MERGED });
+  const busy = { ...ticket(), factory: { workers: [
+    { threadId: 'thread-idle', name: 'Reviewer', t3: { state: 'found', latestTurn: { working: false } } },
+    { threadId: 'thread-busy', name: 'T-1 worker', t3: { state: 'found', latestTurn: { working: true } } },
+  ] } };
+  const preview = await previewClose({ ticket: busy, workspace: WORKSPACE, ...h });
+  assert.deepEqual(preview.blockers, ['The worker T-1 worker (thread-busy) is still working. Wait until its turn ends, then close.']);
+  h.manager.show = async () => ({ ticket: busy });
+  await assert.rejects(closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...h }), (error) => error.code === 'close-blocked');
+  assert.equal(h.calls.some((call) => call.startsWith('stop') || (call.includes('--confirm-delete') && !call.includes('--dry-run'))), false);
 });

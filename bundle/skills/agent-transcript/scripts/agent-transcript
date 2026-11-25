@@ -13,8 +13,8 @@ const DEFAULT_ENTRY_MAX_CHARS = 6000;
 function usage() {
   console.log(`Usage:
   agent-transcript find --query TEXT [--cwd PATH] [--since-days N] [--max-files N] [--root PATH...]
-  agent-transcript resolve --ref codex:UUID|claude:UUID|t3:UUID [--root PATH...] [--t3-db PATH] [--json]
-  agent-transcript extract --ref codex:UUID|claude:UUID|t3:UUID [--view takeover] [--format ndjson|json] [--root PATH...] [--t3-db PATH] [--local-only]
+  agent-transcript resolve --ref codex:UUID|claude:UUID|t3:THREAD_ID [--root PATH...] [--t3-db PATH] [--json]
+  agent-transcript extract --ref codex:UUID|claude:UUID|t3:THREAD_ID [--view takeover] [--format ndjson|json] [--root PATH...] [--t3-db PATH] [--local-only]
   agent-transcript render --session FILE [--app-server] [--thread-id ID] [--out FILE] [--max-chars N] [--entry-max-chars N] [--title TEXT] [--url URL]
   agent-transcript render-thread --thread-id ID [--out FILE] [--max-chars N] [--entry-max-chars N] [--title TEXT] [--url URL]
   agent-transcript preview --session FILE [--app-server] [--thread-id ID] [--out FILE] [--max-chars N] [--entry-max-chars N] [--title TEXT] [--url URL]
@@ -95,10 +95,17 @@ function defaultRoots() {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// T3 thread IDs are opaque: a UUID, or a prefixed ID such as mcp:launch:<sha256>.
+const T3_THREAD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:%._-]*$/;
+
 function parseSessionRef(value) {
   const match = String(value || "").match(/^(codex|claude|t3):(.+)$/);
-  if (!match || !UUID_PATTERN.test(match[2])) {
-    throw new Error("--ref must be codex:<full-uuid>, claude:<full-uuid>, or t3:<full-uuid>");
+  if (match?.[1] === "t3" && T3_THREAD_ID_PATTERN.test(match[2])) {
+    const id = UUID_PATTERN.test(match[2]) ? match[2].toLowerCase() : match[2];
+    return { ref: `t3:${id}`, harness: "t3", id };
+  }
+  if (!match || match[1] === "t3" || !UUID_PATTERN.test(match[2])) {
+    throw new Error("--ref must be codex:<full-uuid>, claude:<full-uuid>, or t3:<thread-id>");
   }
   return { ref: `${match[1]}:${match[2].toLowerCase()}`, harness: match[1], id: match[2].toLowerCase() };
 }
@@ -179,21 +186,40 @@ async function resolveExactSession(value, options = {}) {
   throw new Error(`exact session not found: ${ref.ref}`);
 }
 
+// Same order as the ticketkit config default: an explicit path, then the T3 home
+// that a T3-launched process names, then ~/.t3. Older T3 servers wrote state.sqlite.
+function defaultT3Database() {
+  if (process.env.T3_STATE_DB) return process.env.T3_STATE_DB;
+  const home = process.env.T3CODE_HOME
+    || (process.env.T3CODE_CLI_PATH ? path.dirname(path.dirname(process.env.T3CODE_CLI_PATH)) : homePath(".t3"));
+  const current = path.join(home, "userdata", "statev2.sqlite");
+  const legacy = path.join(home, "userdata", "state.sqlite");
+  return fs.existsSync(current) || !fs.existsSync(legacy) ? current : legacy;
+}
+
 async function withT3Database(options, read) {
-  const database = path.resolve(String(options["t3-db"] || process.env.T3_STATE_DB || homePath(".t3", "userdata", "state.sqlite")));
-  if (!fs.existsSync(database)) throw new Error(`T3 state database not found: ${database}`);
+  const database = path.resolve(String(options["t3-db"] || defaultT3Database()));
+  if (!fs.existsSync(database)) throw new Error(`T3 state database not found: ${database}; pass --t3-db or set T3_STATE_DB`);
   const { DatabaseSync } = await import("node:sqlite");
   const connection = new DatabaseSync(database, { readOnly: true });
   try {
-    return read(connection, database);
+    const v2 = Boolean(connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_projection_threads'").get());
+    return read(connection, database, v2);
   } finally {
     connection.close();
   }
 }
 
 async function resolveT3Thread(ref, options) {
-  return withT3Database(options, (database, file) => {
-    const rows = database.prepare(`
+  return withT3Database(options, (database, file, v2) => {
+    const rows = database.prepare(v2 ? `
+      SELECT t.thread_id, t.project_id, p.workspace_root,
+        (SELECT pr.driver FROM orchestration_v2_projection_provider_threads AS pr
+         WHERE pr.thread_id = t.thread_id ORDER BY pr.updated_at DESC LIMIT 1) AS provider_name
+      FROM orchestration_v2_projection_threads AS t
+      JOIN projection_projects AS p ON p.project_id = t.project_id
+      WHERE t.thread_id = ? AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+    ` : `
       SELECT t.thread_id, t.project_id, p.workspace_root, s.provider_name
       FROM projection_threads AS t
       JOIN projection_projects AS p ON p.project_id = t.project_id
@@ -894,13 +920,21 @@ function extractCodexThreadTurns(thread, stats) {
 }
 
 async function extractT3Turns(ref, options, stats) {
-  return withT3Database(options, (database) => {
-    const messages = database.prepare(`
+  return withT3Database(options, (database, file, v2) => {
+    const messages = database.prepare(v2 ? `
+      SELECT role, json_extract(payload_json, '$.text') AS text, created_at, message_id AS identity
+      FROM orchestration_v2_projection_messages
+      WHERE thread_id = ? AND role IN ('user', 'assistant') AND streaming = 0
+    ` : `
       SELECT role, text, created_at, message_id AS identity
       FROM projection_thread_messages
       WHERE thread_id = ? AND role IN ('user', 'assistant') AND is_streaming = 0
     `).all(ref.id);
-    const answers = database.prepare(`
+    const answers = database.prepare(v2 ? `
+      SELECT payload_json, resolved_at AS created_at, runtime_request_id AS identity
+      FROM orchestration_v2_projection_runtime_requests
+      WHERE thread_id = ? AND kind = 'user_input' AND status = 'resolved'
+    ` : `
       SELECT payload_json, created_at, activity_id AS identity
       FROM projection_thread_activities
       WHERE thread_id = ? AND kind = 'user-input.resolved'

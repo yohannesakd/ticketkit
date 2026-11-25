@@ -755,9 +755,6 @@ async function confirmAdoption({ daemon, ticket, json, requestId }) {
 async function confirmPrune(preview) {
   const candidates = preview.candidates || [];
   if (!candidates.length) return;
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    throw new RuntimeError('confirmation-required', `Pruning removes stale runtime records only; re-run ${COMMAND_NAME} prune --yes after reviewing the candidates`);
-  }
   process.stdout.write('Stale runtime records (their worktree roots are missing):\n');
   for (const item of candidates) process.stdout.write(`  ${item.id}${item.root ? ` (${item.root})` : ''}\n`);
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
@@ -1134,7 +1131,8 @@ async function main(argv = process.argv.slice(2)) {
       const request = { ...parsed.daemon, command, ticket, confirmed: false, requestId };
       const preview = await daemonRequest(request);
       if (!yes) {
-        if (parsed.json) {
+        // Without a terminal to confirm in, the preview lists the candidates and removes nothing.
+        if (parsed.json || !process.stdin.isTTY || !process.stdout.isTTY) {
           value = preview;
           break;
         }

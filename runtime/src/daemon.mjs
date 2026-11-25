@@ -1980,7 +1980,14 @@ export class RuntimeManager {
           state.orphaned = null;
         }
       }
+      // Services wait while a shared dependency is down; reconcile launches them when it opens.
+      const dependencies = await this.checkDependencies().catch(() => ({ ok: false }));
+      for (const role of this.roleOrder) {
+        const state = roleState(record, role);
+        state.dependencyBlocked = state.desired === 'running' && !dependencies.ok;
+      }
       await this.persist();
+      if (!dependencies.ok) return { record, generation, processSnapshot, waiting: true, unmanaged, observation };
       let alreadyReady = allRolesAlreadyManaged;
       if (alreadyReady) {
         for (const role of runnableRoles) {
@@ -2042,9 +2049,9 @@ export class RuntimeManager {
       }
       return { record, generation, processSnapshot: null, alreadyReady: false, unmanaged, observation, runnableRoles };
       });
-      const { record: preparedRecord, generation, processSnapshot, alreadyReady, unmanaged, observation, runnableRoles } = record;
+      const { record: preparedRecord, generation, processSnapshot, alreadyReady, waiting, unmanaged, observation, runnableRoles } = record;
       const activeRecord = preparedRecord;
-      if (alreadyReady) return this.serializeRecord(activeRecord, { processSnapshot, unmanaged, observation });
+      if (alreadyReady || waiting) return this.serializeRecord(activeRecord, { processSnapshot, unmanaged, observation });
       // Each later service starts only after the one before it is ready.
       for (const [index, role] of runnableRoles.entries()) {
         if (index > 0) {
@@ -2234,6 +2241,9 @@ export class RuntimeManager {
         record.lifecycleGeneration = randomId('restart');
         const generation = record.lifecycleGeneration;
         if (!this.roleOrder.some((value) => record.ports?.[value])) throw new RuntimeError('not-started', 'Use start to provision the ticket before restarting it');
+        // Refuse before anything stops: a restarted service could not become ready while a shared dependency is down.
+        const dependencies = await this.checkDependencies().catch(() => ({ ok: false }));
+        if (!dependencies.ok) throw new RuntimeError('dependency-unavailable', `Cannot restart ${record.id} while a shared dependency is unavailable`, { dependencies });
         const selected = this.selectRoles(role).filter((value) => this.roleRoot(record, value));
         for (const currentRole of selected) {
           const state = roleState(record, currentRole);
