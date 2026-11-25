@@ -315,6 +315,4 @@ The runtime skill (`skills/ticket-runtime/`) gives agents the same rules in shor
 
 ## Validation
 
-`npm test` runs disposable process and HTTP fixtures. It covers startup order, partial and full adoption, concurrent reuse, port allocation and conflicts, missing worktrees, isolated temporary folders, startup failure diagnosis, retry exhaustion, readiness checks, cleanup, state quarantine, command JSON, pipe-safe log output, and cancellation during startup. Run it serially: `node --test --test-concurrency=1 test/*.test.mjs`.
-
-For the end-to-end PTY acceptance run, use `TICKETKIT_RUN_PTY_ACCEPTANCE=1 node test/pty-acceptance.mjs`. It creates disposable demo tickets, runs real detached HTTP child processes through the CLI and daemon, and removes its worktrees and temporary roots when complete. Set `TICKETKIT_PTY_ONLY=daemon`, or another scenario name in the script, to run one case.
+`npm test` runs the checks that guard data loss: closing a ticket, and the skill links. It uses disposable workspaces.
