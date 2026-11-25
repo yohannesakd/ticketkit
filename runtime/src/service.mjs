@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWrite, ensureDir, runtimeRoot, readJson, randomId, sleep, RuntimeError } from './common.mjs';
@@ -25,10 +26,26 @@ export function plistPath(launchdLabel) {
   return path.join(process.env.HOME || process.env.USERPROFILE || '', 'Library', 'LaunchAgents', `${launchdLabel}.plist`);
 }
 
+// Homebrew runs node from a versioned folder that an upgrade removes, and
+// process.execPath names that folder. Keep the stable link on PATH when it
+// leads to this same node.
+export function stableNodePath(pathValue, execPath = process.execPath) {
+  const real = realpathSync(execPath);
+  for (const dir of String(pathValue).split(path.delimiter).filter((entry) => path.isAbsolute(entry))) {
+    const candidate = path.join(dir, 'node');
+    try {
+      if (realpathSync(candidate) === real) return candidate;
+    } catch {
+      // No node in this folder.
+    }
+  }
+  return execPath;
+}
+
 export function plistContents({ cliPath, stateDir, configFile, launchdLabel, pathValue = process.env.PATH || '' }) {
   const stdout = path.join(stateDir, 'logs', 'daemon.stdout.log');
   const stderr = path.join(stateDir, 'logs', 'daemon.stderr.log');
-  const args = [process.execPath, cliPath, 'daemon', '--state-dir', stateDir, '--config', configFile];
+  const args = [stableNodePath(pathValue), cliPath, 'daemon', '--state-dir', stateDir, '--config', configFile];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

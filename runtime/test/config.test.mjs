@@ -138,3 +138,13 @@ test('rejects manifests that carry project settings or break repository rules', 
   assert.throws(() => resolveManifest({ ...base, repos: [{ name: 'api', source: '/x' }] }, config), { message: /accepts only name and branch/ });
   assert.throws(() => resolveManifest({ ...base, repos: ['db'] }, config), { message: /unknown repository: db/ });
 });
+
+test('the launchd service runs node through its stable link on PATH', async (t) => {
+  const { plistContents } = await import('../src/service.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ticketkit-node-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'bin'));
+  fs.symlinkSync(process.execPath, path.join(dir, 'bin', 'node'));
+  const plist = plistContents({ cliPath: '/kit/ticketkit', stateDir: '/state', configFile: '/ws/ticketkit.json', launchdLabel: 'dev.ticketkit.ws', pathValue: `/nonexistent:${dir}/bin` });
+  assert.match(plist, new RegExp(`<array><string>${dir}/bin/node</string>`));
+});
