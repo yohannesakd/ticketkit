@@ -24,6 +24,7 @@ done
 [[ -n "$config" ]] || die "--config PATH is required; see docs/configuration.md"
 [[ -f "$config" ]] || die "no config at $config"
 
+# doctor checks the same commands; see WORKFLOW_COMMANDS in runtime/src/daemon.mjs.
 for command in node npm git jq gh python3 rsync perl lsof uuidgen shasum tar; do
   command -v "$command" >/dev/null || die "$command is required"
 done

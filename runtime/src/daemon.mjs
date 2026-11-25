@@ -69,6 +69,8 @@ import { T3Threads } from './t3-threads.mjs';
 const execFileAsync = execFileBounded;
 
 const READ_ONLY_COMMANDS = new Set(['status', 'show', 'doctor', 'logs', 'archived', 'ping']);
+// The commands that the provisioning, handoff, archive and session scripts run. install.sh checks the same list.
+const WORKFLOW_COMMANDS = ['git', 'gh', 'jq', 'python3', 'rsync', 'perl', 'lsof', 'uuidgen', 'shasum', 'tar'];
 const SLOW_OPERATION_MS = 750;
 const READ_OBSERVATION_TTL_MS = 5_000;
 
@@ -3014,6 +3016,7 @@ export class RuntimeManager {
         ? this.workspace.dependencies.filter((dependency) => dependency.container)
         : [];
       const commands = [...new Set([
+        ...WORKFLOW_COMMANDS,
         ...this.workspace.repos.filter((repo) => record.repoRoots?.[repo.name]).flatMap((repo) => repo.prepare?.commands || []),
         ...(containers.length ? [this.workspace.containerCommand] : []),
       ])];
