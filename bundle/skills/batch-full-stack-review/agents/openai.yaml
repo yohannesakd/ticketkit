@@ -1,0 +1,4 @@
+interface:
+  display_name: "Batch Full-Stack Review"
+  short_description: "Coordinator-led paired FE/BE batch review"
+  default_prompt: "Use $batch-full-stack-review to explore hunks, affected files, and dependencies and save a compact report with confirmed findings, baseline attribution, stage impact, and optional flags; use formal records for a formal or exhaustive audit."

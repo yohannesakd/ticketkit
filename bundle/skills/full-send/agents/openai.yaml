@@ -1,0 +1,4 @@
+interface:
+  display_name: "Full Send"
+  short_description: "Finish the authorized scope with direct verification"
+  default_prompt: "Use $full-send to complete this task within existing scope and permissions."

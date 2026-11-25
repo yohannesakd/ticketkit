@@ -1,0 +1,4 @@
+interface:
+  display_name: "Session Takeover"
+  short_description: "Continue exact prior agent sessions safely"
+  default_prompt: "Take over this work from the exact prior session lineage, reconcile it with the live workspace, and continue the phase already reached."

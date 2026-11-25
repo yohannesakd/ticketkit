@@ -1,0 +1,4 @@
+interface:
+  display_name: "Batch Full-Stack Plan Review"
+  short_description: "Audit full-stack plans before implementation"
+  default_prompt: "Use $batch-full-stack-plan-review to assess the relevant suggested rubric topics and freely investigate other useful questions about this ticket’s implementation and QA plans against its intent and current source, then write linked review reports."
