@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: fallow-rs
 - Date: 2026-11-20
-- License: MIT
+- License: MIT, full text in [LICENSES/fallow-rs-fallow.txt](../LICENSES/fallow-rs-fallow.txt)
 - Original location: https://github.com/fallow-rs/fallow
 - Copied: 2026-11-20, from the README of the default branch main, from the GitHub API
 

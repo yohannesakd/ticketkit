@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: mattpocock
 - Date: 2026-11-19
-- License: MIT
+- License: MIT, full text in [LICENSES/mattpocock-skills.txt](../LICENSES/mattpocock-skills.txt)
 - Original location: https://github.com/mattpocock/skills
 - Copied: 2026-11-20, from the README of the default branch main, from the GitHub API
 

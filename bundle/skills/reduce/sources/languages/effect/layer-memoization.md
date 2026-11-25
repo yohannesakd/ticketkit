@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: The Effect team, effect.website
 - Date: 2026-05-30
-- License: MIT, as the site states
+- License: MIT, as the site states, full text in [LICENSES/effect-website.txt](../LICENSES/effect-website.txt)
 - Original location: https://effect.website/docs/v4/requirements-management/layer-memoization/
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 

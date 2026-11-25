@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: The ESLint team
-- License: MIT
+- License: MIT, full text in [LICENSES/eslint-eslint.txt](../LICENSES/eslint-eslint.txt)
 - Original location: https://eslint.org/docs/latest/rules/no-useless-catch
 - Copied: 2026-11-20, from the source file docs/src/rules/no-useless-catch.md of eslint/eslint at commit e0148e30da66, from the GitHub API
 

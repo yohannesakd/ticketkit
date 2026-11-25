@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: The mypy project
 - Date: 2026-01-01
-- License: MIT
+- License: MIT, full text in [LICENSES/python-mypy.txt](../LICENSES/python-mypy.txt)
 - Original location: https://mypy.readthedocs.io/en/stable/command_line.html
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 

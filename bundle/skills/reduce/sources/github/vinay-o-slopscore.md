@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Vinay-O
 - Date: 2026-07-15
-- License: MIT
+- License: MIT, full text in [LICENSES/Vinay-O-slopscore.txt](../LICENSES/Vinay-O-slopscore.txt)
 - Original location: https://github.com/Vinay-O/slopscore
 - Copied: 2026-11-20, from the README of the default branch main, from the GitHub API
 

@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: The Effect team
-- License: MIT
+- License: MIT, full text in [LICENSES/Effect-TS-effect-smol.txt](../LICENSES/Effect-TS-effect-smol.txt)
 - Original location: https://github.com/Effect-TS/effect-smol/blob/main/migration/services.md
 - Copied: 2026-11-20, from the source file migration/services.md of Effect-TS/effect-smol at commit 3a1128c7684e, from the GitHub API
 

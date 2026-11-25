@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: peteromallet
 - Date: 2026-10-27
-- License: NOASSERTION
+- License: Open Source Native License 0.2, which limits redistribution
 - Original location: https://github.com/peteromallet/desloppify
 
 ## Text

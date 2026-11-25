@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: Microsoft
-- License: MIT
+- License: MIT, full text in [LICENSES/microsoft-pyright.txt](../LICENSES/microsoft-pyright.txt)
 - Original location: https://github.com/microsoft/pyright/blob/main/docs/configuration.md
 - Copied: 2026-11-20, from the source file docs/configuration.md of microsoft/pyright at commit adbc99c67880, from the GitHub API
 

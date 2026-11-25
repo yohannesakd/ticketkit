@@ -4,7 +4,7 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: The Python typing community
 - Date: 2021-01-01
-- License: PSF License 2.0
+- License: PSF License 2.0, full text in [LICENSES/python-typing.txt](../LICENSES/python-typing.txt)
 - Original location: https://typing.python.org/en/latest/reference/best_practices.html
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 

@@ -63,3 +63,7 @@ Only the checks that guard data loss remain: closing a ticket, archive and resto
 cd runtime && npm ci && node --test test/*.test.mjs
 python3 scripts/tests/ticket-workspace.test.py
 ```
+
+## License
+
+ticketkit is under the [MIT License](LICENSE). The bundled skills keep their own licenses. [bundle/NOTICE.md](bundle/NOTICE.md) gives each source and license.

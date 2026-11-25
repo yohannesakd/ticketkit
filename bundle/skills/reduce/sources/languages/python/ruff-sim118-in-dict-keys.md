@@ -3,7 +3,7 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: Astral Software
-- License: MIT
+- License: MIT, full text in [LICENSES/astral-sh-ruff.txt](../LICENSES/astral-sh-ruff.txt)
 - Original location: https://docs.astral.sh/ruff/rules/in-dict-keys/
 - Copied: 2026-11-20, from the page HTML, converted to Markdown with trafilatura
 

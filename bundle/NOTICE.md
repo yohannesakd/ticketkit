@@ -2,27 +2,27 @@
 
 ticketkit installs these skills into each workspace. Most are modified copies of open source skills. Each derived skill folder holds its upstream `LICENSE`. The changes remove personal paths, private tools and private records.
 
-`reduce/sources/` quotes outside sources as evidence. Each file names its author, date, license and original location. Files with no license that permits redistribution hold only that record, not the text.
+`reduce/sources/` quotes outside sources as evidence. Each file names its author, date, license and original location. Files with no license that permits redistribution hold only that record, not the text. [`LICENSES/`](skills/reduce/sources/LICENSES/) holds the full license texts that the MIT, BSD, PSF and Apache sources require.
 
 | Skill | Source | License |
 |---|---|---|
 | `agent-transcript` | Derived from [openclaw/agent-skills](https://github.com/openclaw/agent-skills) at `fb6f93d`, modified | MIT, openclaw |
-| `apply-feedback-rubric` | Written for this workflow | No license declared |
+| `apply-feedback-rubric` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `architect` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `arena` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `babysit-pr` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
-| `batch-full-stack-plan-review` | Written for this workflow | No license declared |
-| `batch-full-stack-review` | Written for this workflow | No license declared |
+| `batch-full-stack-plan-review` | Written for this workflow | ticketkit [MIT](../LICENSE) |
+| `batch-full-stack-review` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `benchmark-checklist` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `codebase-design` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `create-formal-verification-skill` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `create-verification-skill` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
-| `design-verification` | Written for this workflow | No license declared |
+| `design-verification` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `domain-modeling` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `figure-it-out` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `file-pr` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
 | `full-send` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
-| `full-stack-code-review` | Written for this workflow | No license declared |
+| `full-stack-code-review` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `full-stop` | Derived from a skill by Theo Browne, modified. Upstream location unknown | MIT, Theo Browne |
 | `grill-with-docs` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `how` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
@@ -62,8 +62,8 @@ ticketkit installs these skills into each workspace. Most are modified copies of
 | `principle-test-behavior-not-implementation` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `principle-type-system-discipline` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `recall` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
-| `reduce` | Written for this workflow | No license declared |
-| `reduce-setup` | Written for this workflow | No license declared |
+| `reduce` | Written for this workflow | ticketkit [MIT](../LICENSE) |
+| `reduce-setup` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `research` | Copied from [mattpocock/skills](https://github.com/mattpocock/skills); matches `6f7f783` | MIT, Matt Pocock |
 | `security-audit` | Derived from a Cloudflare skill, modified. Upstream location unknown | MIT, Cloudflare, Inc. |
 | `session-takeover` | Derived from [openclaw/agent-skills](https://github.com/openclaw/agent-skills) at `fb6f93d`, modified | MIT, openclaw |
@@ -72,7 +72,7 @@ ticketkit installs these skills into each workspace. Most are modified copies of
 | `show-me-your-work` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `statechart` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `swarm` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
-| `synthesize-feedback` | Written for this workflow | No license declared |
+| `synthesize-feedback` | Written for this workflow | ticketkit [MIT](../LICENSE) |
 | `tdd` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `teach` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |
 | `technical-writing` | Derived from [pstack](https://github.com/cursor/plugins/tree/main/pstack), modified | MIT, Lauren Tan |

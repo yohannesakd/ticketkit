@@ -3,6 +3,7 @@
 Each file holds the text of one source that a check, a guide, or a case cites, copied 1:1.
 Each file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 Each file names its author, its date, its original location, and how it was copied.
+When the license requires its text with each copy, the file links to the full text in [LICENSES](LICENSES/).
 
 ## forums
 
