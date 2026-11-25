@@ -21,7 +21,7 @@ import { installService } from '../src/service.mjs';
 import { findDeployTicket, loadDeployer } from '../src/deploy.mjs';
 import { previewClose } from '../src/close-workspace.mjs';
 import { closeReady, reviewWorkspaces, ticketsForFolder } from '../src/cleanup.mjs';
-import { guidanceDrift, placeGuidance, renderGuidance, substitute, writeGuidance } from '../src/guidance.mjs';
+import { guidanceDrift, linkDrift, placeGuidance, renderGuidance, substitute, writeGuidance, writeLinks } from '../src/guidance.mjs';
 
 const cliPath = fileURLToPath(import.meta.url);
 const COMMAND_NAME = 'ticketkit';
@@ -935,13 +935,17 @@ async function runConfigCommand(argv) {
       const check = takeBoolean(args, '--check');
       const out = takeFlag(args, '--out');
       assertNoRemaining('render', args);
-      const files = placeGuidance(renderGuidance(loadConfig({ configPath }).config), out && path.resolve(out));
+      const { config } = loadConfig({ configPath });
+      const files = placeGuidance(renderGuidance(config), out && path.resolve(out));
+      // --out previews the rendered text. The skill links belong to the workspace only.
       if (check) {
-        const drift = guidanceDrift(files);
+        const drift = [...guidanceDrift(files), ...(out ? [] : linkDrift(config))];
         for (const { status, target } of drift) process.stdout.write(`${status} ${target}\n`);
-        if (drift.length) throw new RuntimeError('guidance-drift', `${drift.length} guidance file${drift.length === 1 ? '' : 's'} differ from the templates; run ${COMMAND_NAME} render`);
+        if (drift.length) throw new RuntimeError('guidance-drift', `${drift.length} guidance or skill link target${drift.length === 1 ? '' : 's'} differ from the kit; run ${COMMAND_NAME} render`);
       } else {
         for (const { status, target } of writeGuidance(files)) process.stdout.write(`${status === 'missing' ? 'created' : 'updated'} ${target}\n`);
+        const linked = out ? [] : writeLinks(config);
+        for (const { status, target } of linked) process.stdout.write(`${{ missing: 'linked', changed: 'relinked', stale: 'unlinked' }[status]} ${target}\n`);
       }
     } else if (group === 'config' && action === 'show') {
       assertNoRemaining('config show', args);

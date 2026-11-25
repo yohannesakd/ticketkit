@@ -297,7 +297,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   if (claude.command.includes('/')) claude.command = expandPath(claude.command, base);
   claude.config_json = expandPath(claude.config_json, base);
   t3.state_db = expandPath(t3.state_db ?? defaultT3StateDb(env), base);
-  config.sessions.transcript_tool = expandPath(config.sessions.transcript_tool, base);
+  config.sessions.transcript_tool = expandPath(config.sessions.transcript_tool ?? path.join(kitRoot, 'bundle', 'skills', 'agent-transcript', 'scripts', 'agent-transcript'), base);
   const { guidance } = config;
   guidance.blocks_dir = expandPath(guidance.blocks_dir, base);
   guidance.manager_skill_dir = expandPath(guidance.manager_skill_dir, base);

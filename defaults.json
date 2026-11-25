@@ -92,8 +92,7 @@
     }
   },
   "sessions": {
-    "takeover_skill": "session-takeover",
-    "transcript_tool": "~/.agents/skills/agent-transcript/scripts/agent-transcript"
+    "takeover_skill": "session-takeover"
   },
   "guidance": {
     "fields": {

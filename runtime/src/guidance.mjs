@@ -6,7 +6,7 @@ import { RuntimeError } from './common.mjs';
 const kitRoot = fileURLToPath(new URL('../../', import.meta.url));
 const PLACEHOLDER = /( ?)\{\{([a-z_]+)\}\}/g;
 // Fields that the renderer computes from other settings. guidance.fields cannot set them.
-const COMPUTED = ['kit_root', 'workspace_root', 'workspace_name', 'base_ref', 'remote', 'archive_dir', 'claude_command', 'guidance_rows'];
+const COMPUTED = ['kit_root', 'skills_dir', 'workspace_root', 'workspace_name', 'base_ref', 'remote', 'archive_dir', 'claude_command', 'guidance_rows'];
 
 // Each source tree and where its rendered copy goes. AGENTS.md also renders as CLAUDE.md.
 function outputs(config) {
@@ -16,6 +16,13 @@ function outputs(config) {
     { name: 'runtime-skill', source: path.join(kitRoot, 'skills', 'ticket-runtime'), target: guidance.runtime_skill_dir },
     ...(guidance.manager_skill_dir ? [{ name: 'manager-skill', source: path.join(kitRoot, 'skills', 'ticket-manager'), target: guidance.manager_skill_dir }] : []),
   ];
+}
+
+// Where Claude and Codex find workspace skills. Each ticket root links its own
+// .agents/skills and .claude/skills here, because neither harness looks above
+// the ticket root's Git repository.
+export function skillsDir(config) {
+  return path.join(config.workspace.root, '.agents', 'skills');
 }
 
 function readBlocks(folder) {
@@ -65,6 +72,7 @@ export function renderGuidance(config) {
     scripts: path.join(kitRoot, 'scripts'),
     kit_root: kitRoot.replace(/\/$/, ''),
     ...guidance.fields,
+    skills_dir: skillsDir(config),
     workspace_root: workspace.root,
     workspace_name: path.basename(workspace.root),
     base_ref: workspace.base_ref,
@@ -129,4 +137,61 @@ export function writeGuidance(files) {
     written.push({ status, target });
   }
   return written;
+}
+
+// The bundled skills are linked, not copied, so a kit update reaches every
+// workspace. Each link is { target, source }; target is a symbolic link to source.
+export function skillLinks(config) {
+  const bundle = path.join(kitRoot, 'bundle', 'skills');
+  const dir = skillsDir(config);
+  return [
+    ...fs.readdirSync(bundle, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+      .map((entry) => ({ target: path.join(dir, entry.name), source: path.join(bundle, entry.name) })),
+    { target: path.join(config.workspace.root, '.claude', 'skills'), source: dir },
+  ];
+}
+
+// A link into the bundle whose skill the bundle no longer has.
+function staleLinks(config) {
+  const bundle = path.join(kitRoot, 'bundle', 'skills');
+  let entries;
+  try {
+    entries = fs.readdirSync(skillsDir(config), { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+  return entries.filter((entry) => entry.isSymbolicLink()).map((entry) => path.join(skillsDir(config), entry.name))
+    .filter((target) => path.dirname(fs.readlinkSync(target)) === bundle && !fs.existsSync(fs.readlinkSync(target)));
+}
+
+export function linkDrift(config) {
+  const drift = skillLinks(config).flatMap(({ target, source }) => {
+    let current;
+    try {
+      current = fs.readlinkSync(target);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [{ status: 'missing', target, source }];
+      if (error.code === 'EINVAL') return [{ status: 'blocked', target, source }];
+      throw error;
+    }
+    return current === source ? [] : [{ status: 'changed', target, source }];
+  });
+  return [...drift, ...staleLinks(config).map((target) => ({ status: 'stale', target }))];
+}
+
+// Never replaces a real file or folder: a project skill with a bundled name stops the write.
+export function writeLinks(config) {
+  const drift = linkDrift(config);
+  const blocked = drift.filter((item) => item.status === 'blocked');
+  if (blocked.length) {
+    throw new RuntimeError('guidance-invalid', `not a link, so ticketkit will not replace it: ${blocked.map((item) => item.target).join(', ')}`, { targets: blocked.map((item) => item.target) });
+  }
+  for (const { status, target, source } of drift) {
+    if (status !== 'missing') fs.unlinkSync(target);
+    if (status === 'stale') continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.symlinkSync(source, target);
+  }
+  return drift;
 }

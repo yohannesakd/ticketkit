@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs ticketkit for one workspace: the runtime dependencies, the CLI links in
-# ~/.local/bin, the launchd daemon, and the rendered worker guidance and skills.
+# ~/.local/bin, the launchd daemon, the rendered worker guidance, and the links to
+# the bundled skills.
 #
 # Usage: install.sh --config PATH [--no-load]
 set -euo pipefail
@@ -23,9 +24,11 @@ done
 [[ -n "$config" ]] || die "--config PATH is required; see docs/configuration.md"
 [[ -f "$config" ]] || die "no config at $config"
 
-for command in node npm git jq; do
+for command in node npm git jq gh python3 rsync perl lsof uuidgen shasum tar; do
   command -v "$command" >/dev/null || die "$command is required"
 done
+# Only the bundled pull request watcher and bookkeeping tools need Bun.
+command -v bun >/dev/null || echo "install.sh: bun is not installed; the bundled PR watcher will not run" >&2
 node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' || die "Node.js 20 or later is required"
 
 # A development checkout already has its dependencies, including the desktop ones.

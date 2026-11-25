@@ -141,6 +141,11 @@ esac''')
     def test_bootstrap_prepare_archive_restore(self):
         resolved = self.resolved_manifest()
         self.bootstrap()
+        # Harnesses stop at the ticket repository, so it links the workspace skills and does not commit them.
+        for link in (".agents/skills", ".claude/skills"):
+            self.assertEqual(os.readlink(self.ticket / link), str(self.coordinator / ".agents/skills"))
+        self.assertTrue((self.ticket / ".claude/skills/poteto-mode/SKILL.md").is_file())
+        self.assertEqual(self.git(self.ticket, "ls-files", ".agents", ".claude"), "")
         ticket_record = self.ticket / "ticket.md"
         self.assertIn("- Planning: `user`", ticket_record.read_text())
         self.assertIn("- Delivery: `continuous`", ticket_record.read_text())

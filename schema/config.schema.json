@@ -418,7 +418,7 @@
       "additionalProperties": false,
       "properties": {
         "takeover_skill": { "description": "The skill that a successor worker uses to read its predecessors. The takeover prompt names it. Default: session-takeover.", "type": "string", "minLength": 1 },
-        "transcript_tool": { "description": "The agent-transcript command that finds and resolves exact sessions for recover and adopt.", "type": "string", "minLength": 1 }
+        "transcript_tool": { "description": "The agent-transcript command that finds and resolves exact sessions for recover and adopt. Default: the bundled agent-transcript skill's command.", "type": "string", "minLength": 1 }
       }
     },
     "guidance": {

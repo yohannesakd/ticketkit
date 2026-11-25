@@ -18,7 +18,7 @@ For requested adversarial review, use pstack's `interrogate` and its runtime del
 
 ## Brief and findings
 
-Supply the exact request, corrections, active guidance, ticket records, worktree paths, scope and verification evidence. Tell the reviewer to apply `~/.agents/skills/poteto-mode/references/principles.md`. For code review require two independent lists:
+Supply the exact request, corrections, active guidance, ticket records, worktree paths, scope and verification evidence. Tell the reviewer to apply `{{skills_dir}}/poteto-mode/references/principles.md`. For code review require two independent lists:
 
 - **Spec findings** identify missing, unrequested or incorrect behavior against locked scope and QA.
 - **Standards findings** cover code quality. At plan and final review, include unclear decisions, plans or records and technical explanations missing the core or example.

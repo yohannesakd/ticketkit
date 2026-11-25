@@ -192,7 +192,7 @@ The names `ok` and `check` are reserved.
 | `harness.t3.provider_instance` | none | When set, a Claude worker in T3 must use this provider instance. |
 | `terminal.muxy.enabled` | `false` | Open the worker in a Muxy tab when the handoff runs inside Muxy. Install `tools/muxy-handoff` to let the tab start the worker. |
 | `sessions.takeover_skill` | `session-takeover` | The skill that the takeover prompt tells a successor to use. |
-| `sessions.transcript_tool` | `~/.agents/skills/agent-transcript/scripts/agent-transcript` | The command that `ticket-session recover` and `adopt` use to find and resolve exact sessions. |
+| `sessions.transcript_tool` | The bundled `agent-transcript` command | The command that `ticket-session recover` and `adopt` use to find and resolve exact sessions. |
 
 A T3 worker thread must belong to the T3 project of `workspace.root`.
 
@@ -205,10 +205,11 @@ A T3 worker thread must belong to the T3 project of `workspace.root`.
 | `flow/worker/` | `workspace.root`. `AGENTS.md` is also written as `CLAUDE.md`. |
 | `skills/ticket-runtime/` | `guidance.runtime_skill_dir`. The default is `.agents/skills/<guidance.fields.runtime_skill>` in `workspace.root`. |
 | `skills/ticket-manager/` | `guidance.manager_skill_dir`. ticketkit renders the manager skill only when this key is set. |
+| `bundle/skills/` | Not rendered. ticketkit links each skill folder into `.agents/skills/` in `workspace.root`, and links `.claude/skills` there. It does not replace a file or folder that is not a link. |
 
 ```sh
 ticketkit render [--config PATH]           # write the files that differ
-ticketkit render --check [--config PATH]   # list missing or changed files; exit 1 if any
+ticketkit render --check [--config PATH]   # list missing or changed files and links; exit 1 if any
 ticketkit render --out DIR [--config PATH] # write to DIR/worker, DIR/runtime-skill, and DIR/manager-skill
 ```
 
@@ -216,7 +217,7 @@ A template field has the form `{{name}}`. ticketkit fills it from these sources:
 
 - `guidance.fields`: project facts, such as `project_name`, `cli`, `tracker`, and the skill names. `defaults.json` lists them. `scripts` is the path of the scripts folder in the guidance text. Its default is the `scripts/` folder of ticketkit.
 - Blocks: a field with a file in `flow/blocks/` is a block. A file with the same name in `guidance.blocks_dir` replaces the default block. A project block without a default block is an error.
-- Computed fields: `kit_root`, `workspace_root`, `workspace_name`, `base_ref`, `remote`, `archive_dir`, and `claude_command` come from other settings. `guidance_rows` is the table that `guidance.rows` lists. `guidance.fields` cannot set these names.
+- Computed fields: `kit_root`, `skills_dir` (`.agents/skills` in `workspace.root`), `workspace_root`, `workspace_name`, `base_ref`, `remote`, `archive_dir`, and `claude_command` come from other settings. `guidance_rows` is the table that `guidance.rows` lists. `guidance.fields` cannot set these names.
 
 When a field is empty, ticketkit also removes the space before it. When an empty field is alone on its line, ticketkit removes the line and one blank line after it. An unknown field is an error that names the template.
 

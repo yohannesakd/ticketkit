@@ -11,23 +11,23 @@ Every ticket moves through these phases in order. The `Status:` bullet in the `C
 | 3. Plan | Plan implementation and QA, reduce, review, walk through and lock | `multi-phase-plan.md` | [Implementation plan](guidance/phase-3-plan.md) |
 | 4. Deliver | Implement, review, verify, audit, push and reconcile | By goal, as the guide lists | [Delivery](guidance/phase-4-deliver.md) |
 
-Playbooks are in `~/.agents/skills/poteto-mode/playbooks/`.
+Playbooks are in `{{skills_dir}}/poteto-mode/playbooks/`.
 
 ## Load before you act
 
 At session start, after a context handoff or account switch, and after each compaction summary, make your first tool calls Read calls for each of these files, in full. Do this even when a summary says to resume directly.
 
-- `~/.agents/skills/poteto-mode/SKILL.md` and its `references/runtime.md`
-- `~/.agents/skills/apply-feedback-rubric/references/rubric.md` and `~/.agents/skills/technical-writing/SKILL.md`
+- `{{skills_dir}}/poteto-mode/SKILL.md` and its `references/runtime.md`
+- `{{skills_dir}}/apply-feedback-rubric/references/rubric.md` and `{{skills_dir}}/technical-writing/SKILL.md`
 - The playbook and guide of the current phase. Take the phase from the `Status:` bullet, not from a summary
 - The table files for the next action
 - The `humanizer` skill
 
 A size check, a grep, a summary or a partial read does not count.
 
-Apply the principle index below to every plan, implementation and fix. Its links resolve from `~/.agents/skills/poteto-mode/references/`. Other harnesses read it at that path.
+Apply the principle index below to every plan, implementation and fix. Its links resolve from `{{skills_dir}}/poteto-mode/references/`. Other harnesses read it at that path.
 
-@~/.agents/skills/poteto-mode/references/principles.md
+@{{skills_dir}}/poteto-mode/references/principles.md
 
 ## Guidance by action
 
@@ -47,7 +47,7 @@ Take simple wins without asking. During implementation, make a small and obvious
 
 Work only in the named ticket folder and its declared child worktrees. Source checkouts and sibling tickets are read-only. Use the prepared workspace and its existing `docs/`. Provisioning, restoration, archive and cleanup belong to the manager. Manager permissions grant no worker authority.
 
-Each harness reads its own rules. Keep ticket-specific `AGENTS.md` and `CLAUDE.md` identical at the ticket root. Change child repository guidance only on a maintainer's request for a repository-wide change. Worker skills resolve from the coordinator's `.agents/skills/`. Its `.claude/skills` points there.
+Each harness reads its own rules. Keep ticket-specific `AGENTS.md` and `CLAUDE.md` identical at the ticket root. Change child repository guidance only on a maintainer's request for a repository-wide change. Worker skills are in `{{skills_dir}}`. The ticket root's `.agents/skills` and `.claude/skills` link there.
 
 Remain planning-only through Phase 3 and any required user approval. Inspect code, run read-only checks, edit ticket records and demonstrate permitted runtime behavior. Application code, tests, generated contracts, schemas and migrations must wait for the lock.
 
@@ -66,7 +66,7 @@ For each fix or design choice you propose, give two options:
 
 Compare the two on correctness, cost, risk and what each leaves behind. For cost, count the files, callers, contracts, data and tests that each option changes. For risk, name what each change can break and how a check would catch it. Weigh both against the advantage the option gives. A principled fix can cost or risk more than the ticket's scope justifies; then recommend the pattern fix and record the principled fix as a follow-up. Recommend one and name the deciding principle. Give each reason for or against an option with the file, line, query or measurement that shows it. Leave out a reason that you have not checked. If both options are the same change, say so in one line.
 
-Before each planning lock and slice review, check the work against the principle index and fix what it finds. Every review and audit brief tells the reviewer to apply `~/.agents/skills/poteto-mode/references/principles.md`. If review finds the same defect class twice, use `principle-attack-the-premise` before the next fix.
+Before each planning lock and slice review, check the work against the principle index and fix what it finds. Every review and audit brief tells the reviewer to apply `{{skills_dir}}/poteto-mode/references/principles.md`. If review finds the same defect class twice, use `principle-attack-the-premise` before the next fix.
 
 Before asking a technical question, check comparable pages, endpoints and callers. They define the pattern fix.
 

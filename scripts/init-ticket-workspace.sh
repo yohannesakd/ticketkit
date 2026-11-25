@@ -318,6 +318,9 @@ else
   ensure_ignore_rule '/.DS_Store'
   ensure_ignore_rule '*.log'
   ensure_ignore_rule '*.tmp'
+  ensure_ignore_rule '# Links to the workspace skills'
+  ensure_ignore_rule '/.agents/skills'
+  ensure_ignore_rule '/.claude/skills'
   ensure_ignore_rule '# Child application repositories are tracked separately'
 
   # Manifest worktrees are always separate repositories. Also protect direct
@@ -331,6 +334,16 @@ else
     ensure_ignore_rule "/$candidate_name/"
   done
 fi
+
+# Claude and Codex look for skills only up to the ticket root's Git repository,
+# so the ticket root links its own skill folders to the workspace skills.
+for skill_link in .agents/skills .claude/skills; do
+  if [[ -e "$ticket_root/$skill_link" && ! -L "$ticket_root/$skill_link" ]]; then
+    die "not a link, so ticketkit will not replace it: $ticket_root/$skill_link"
+  fi
+  run mkdir -p "$ticket_root/$(dirname "$skill_link")"
+  run ln -sfn "$COORDINATOR_ROOT/.agents/skills" "$ticket_root/$skill_link"
+done
 
 if [[ ! -f "$ticket_root/ticket.md" ]]; then
   if [[ "$DRY_RUN" == "1" ]]; then
