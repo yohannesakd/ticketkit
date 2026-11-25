@@ -38,7 +38,8 @@ fi
 # Only the bundled pull request watcher and bookkeeping tools need Bun. Their first run
 # installs one package, so install it now while the network is expected.
 if command -v bun >/dev/null; then
-  "$kit/bundle/skills/poteto-mode/scripts/watch-pr/watch-pr" --help >/dev/null
+  "$kit/bundle/skills/poteto-mode/scripts/watch-pr/watch-pr" --help >/dev/null \
+    || echo "install.sh: the PR watcher package did not install; its first run will try again" >&2
 else
   echo "install.sh: bun is not installed; the bundled PR watcher will not run" >&2
 fi
