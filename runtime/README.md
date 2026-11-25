@@ -152,7 +152,7 @@ Record reads accept only regular files inside the resolved ticket folder, up to 
 
 - `step` is the planning step: 0 Current state, 1 Product, 2 Technical plan, or 3 when the plan is locked.
 - `parts` lists the level-4 headings under `## Technical plan` in `docs/discussion.md`, at most 24. Prefixes such as `Phase 1:` and `2.` are removed. No record says which parts are built.
-- `pr` is `none` without Status PR links, `merged` when the ticket is closed, because close requires a verified merge or an approved abandonment, and `open` otherwise.
+- `pr` is `open` when Status has PR links, else `none`. The runtime does not read merge state on status reads; a closed ticket shows Ship as done.
 - `history` lists the phases that the daemon has seen, with the time it first saw each one.
 
 The daemon writes the history to `<stateDir>/phase-history.json` when a status or show read sees a new phase. Phases are `current-state`, `product`, `technical-plan`, `build`, `ship`, and `done`. The first entry of a ticket has `first: true`, because its start time is unknown. Archived tickets keep their history but do not add to it. Writes are serialized and atomic. The file keeps 32 entries per ticket and 512 tickets. A missing or damaged file starts an empty history.

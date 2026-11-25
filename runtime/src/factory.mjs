@@ -62,9 +62,8 @@ const STEP = { unknown: 0, workspace: 0, 'current-state': 0, product: 1, 'techni
 export const PLAN_PHASES = ['current-state', 'product', 'technical-plan'];
 
 // Where a ticket stands on the line: planning step (0-2, or 3 once the plan is locked), build parts, and PR state.
-// Close requires a verified merge or approved abandonment, so a closed ticket's PRs count as merged.
 export function derivePipeline({ station }, prs, parts) {
-  return { step: STEP[station] ?? 3, parts, pr: prs.length === 0 ? 'none' : station === 'close' ? 'merged' : 'open' };
+  return { step: STEP[station] ?? 3, parts, pr: prs.length ? 'open' : 'none' };
 }
 
 // The phase recorded in the history: a planning step, build, ship, or done.
@@ -107,7 +106,7 @@ const COUNTS = { command_execution: 'commands', file_change: 'edits', dynamic_to
 const RUN_LIMIT = 60;
 
 // Splits T3 activity into the Plan, Build, and Ship windows. Times are ISO strings, so they compare as text.
-export function phaseActivity({ pipeline, boundaries, items = [], turns = [], runs = [], now = new Date().toISOString() }) {
+export function phaseActivity({ pipeline, closed = false, boundaries, items = [], turns = [], runs = [], now = new Date().toISOString() }) {
   const { build, ship } = boundaries;
   const split = pipeline.step < 3 || build;
   const window = (group) => {
@@ -124,7 +123,7 @@ export function phaseActivity({ pipeline, boundaries, items = [], turns = [], ru
       ? (group === 'plan' ? 'active' : 'not-started')
       : group === 'plan' ? 'done'
         : group === 'build' ? (pipeline.pr === 'none' ? 'active' : 'done')
-          : pipeline.pr === 'none' ? 'not-started' : pipeline.pr === 'merged' ? 'done' : 'active';
+          : closed ? 'done' : pipeline.pr === 'none' ? 'not-started' : 'active';
     const boundary = group === 'plan' ? build : group === 'build' ? build : ship;
     const phase = { state, from: range?.from ?? null, to: range?.to ?? null, approximate: Boolean(boundary?.approximate), source: boundary?.source ?? null, ...(range?.whole ? { whole: true } : {}), recorded: Boolean(range), workingMs: 0, counts: Object.fromEntries([...new Set(Object.values(COUNTS))].map((key) => [key, 0])), runs: [], lastAt: null };
     if (range) {
@@ -297,7 +296,7 @@ export class FactoryReader {
       database: facts.database,
       limited: facts.limited,
       boundaries,
-      phases: phaseActivity({ pipeline: factory.pipeline, boundaries, items: facts.items, turns: facts.turns, runs: facts.runs }),
+      phases: phaseActivity({ pipeline: factory.pipeline, closed: factory.station === 'close', boundaries, items: facts.items, turns: facts.turns, runs: facts.runs }),
     };
   }
 }

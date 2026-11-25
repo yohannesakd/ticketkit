@@ -434,7 +434,7 @@ function tileDetail(
                 ? [
                     {
                       label: "Pull request",
-                      value: { none: "None", open: "Open", merged: "Merged" }[
+                      value: { none: "None", open: "Open" }[
                         pipeline.pr
                       ],
                     },

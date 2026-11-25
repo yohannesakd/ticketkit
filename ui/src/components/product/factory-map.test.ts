@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { STAGES, factoryStage } from "./factory-map"
 
-const pipeline = (step: number, pr: "none" | "open" | "merged" = "none") => ({
+const pipeline = (step: number, pr: "none" | "open" = "none") => ({
   step,
   parts: [],
   pr,
@@ -28,10 +28,7 @@ it("places each recorded station on its stage", () => {
   expect(stage({ station: "delivery", pipeline: pipeline(3, "open") })).toBe(
     "PR and CI"
   )
-  expect(stage({ station: "delivery", pipeline: pipeline(3, "merged") })).toBe(
-    "Merged"
-  )
-  expect(stage({ station: "close", pipeline: pipeline(3, "merged") })).toBe(
+  expect(stage({ station: "close", pipeline: pipeline(3, "open") })).toBe(
     "Closed"
   )
 })

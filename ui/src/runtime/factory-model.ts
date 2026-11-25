@@ -128,7 +128,7 @@ export function isPipeline(value: unknown): value is Pipeline {
     [0, 1, 2, 3].includes(value.step as number) &&
     strings(value.parts) &&
     (value.parts as string[]).length <= 24 &&
-    ["none", "open", "merged"].includes(value.pr as string) &&
+    ["none", "open"].includes(value.pr as string) &&
     Array.isArray(value.history) &&
     value.history.length <= 32 &&
     value.history.every(

@@ -194,7 +194,7 @@ test('reads build parts, lock days, and the pipeline position', () => {
   assert.equal(phaseOf({ station: 'build' }, pipeline('build')), 'build');
   assert.equal(pipeline('delivery', ['pr']).pr, 'open');
   assert.equal(phaseOf({ station: 'delivery' }, pipeline('delivery', ['pr'])), 'ship');
-  assert.equal(pipeline('close', ['pr']).pr, 'merged');
+  assert.equal(pipeline('close', ['pr']).pr, 'open');
   assert.equal(phaseOf({ station: 'close' }, pipeline('close', ['pr'])), 'done');
 });
 
@@ -232,6 +232,7 @@ test('places phase boundaries from observed history before approximations and sp
   assert.deepEqual(phases.build.runs.map((run) => run.title), ['slice review']);
   assert.equal(phases.ship.state, 'active');
   assert.equal(phases.ship.counts.you, 1);
+  assert.equal(phaseActivity({ pipeline, closed: true, boundaries: observed, items, turns, runs }).ship.state, 'done');
   // Without a known boundary, all activity stays in Build and the other phases are not recorded.
   const unsplit = phaseActivity({ pipeline, boundaries: { build: null, ship: null }, items, turns, runs });
   assert.equal(unsplit.build.whole, true);

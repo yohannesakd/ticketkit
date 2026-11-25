@@ -128,7 +128,7 @@ export type PipelinePhase = (typeof PIPELINE_PHASES)[number]
 export type Pipeline = {
   step: 0 | 1 | 2 | 3
   parts: string[]
-  pr: "none" | "open" | "merged"
+  pr: "none" | "open"
   // The phases the daemon has seen. A first entry only says the ticket was already there.
   history: { phase: PipelinePhase; at: string; first?: boolean }[]
 }

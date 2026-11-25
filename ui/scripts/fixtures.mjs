@@ -361,8 +361,7 @@ function fixturePipeline(station) {
         ...(step ? [{ phase: "product", at: "2026-10-27T15:00:00.000Z" }] : []),
       ],
     }
-  const pr =
-    station === "close" ? "merged" : station === "delivery" ? "open" : "none"
+  const pr = station === "close" || station === "delivery" ? "open" : "none"
   return {
     step: 3,
     parts: fixtureParts,
@@ -373,7 +372,7 @@ function fixturePipeline(station) {
       ...(pr !== "none"
         ? [{ phase: "ship", at: "2026-10-28T09:00:00.000Z" }]
         : []),
-      ...(pr === "merged"
+      ...(station === "close"
         ? [{ phase: "done", at: "2026-10-28T11:00:00.000Z" }]
         : []),
     ],
@@ -466,7 +465,7 @@ export function fixtureActivity(ticket) {
         : fixturePhase("not-started", null, null, {}, [], { recorded: false }),
       ship: ship
         ? fixturePhase(
-            pipeline.pr === "merged" ? "done" : "active",
+            ticket.factory.station === "close" ? "done" : "active",
             ship,
             null,
             { commands: 12, you: 1 },

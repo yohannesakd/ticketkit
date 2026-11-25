@@ -27,7 +27,7 @@ export type PipelineValue = {
   // 0 to 2 is the planning step; 3 means the plan is locked.
   step: number
   parts: string[]
-  pr: "none" | "open" | "merged"
+  pr: "none" | "open"
   history: { phase: Phase; at: string; first?: boolean }[]
 }
 export type FactoryMapValue = {
@@ -60,7 +60,6 @@ export function factoryStage({
 }: Pick<FactoryMapValue, "station" | "pipeline">) {
   if (station === "unknown") return -1
   if (station === "close") return 7
-  if (pipeline?.pr === "merged") return 6
   if (station === "delivery" || pipeline?.pr === "open") return 5
   if (station === "workspace") return 0
   if (pipeline) return pipeline.step + 1

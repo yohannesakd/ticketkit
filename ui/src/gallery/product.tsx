@@ -92,17 +92,17 @@ const PIPELINES: [
     { station: "delivery", tone: "idle" },
   ],
   [
-    "Merged",
+    "Closed",
     {
       step: 3,
       parts: [],
-      pr: "merged",
+      pr: "open",
       history: [
         { phase: "ship", at: "2026-10-27T09:00:00Z", first: true },
         { phase: "done", at: "2026-10-30T10:00:00Z" },
       ],
     },
-    { station: "delivery", tone: "ready" },
+    { station: "close", tone: "ready" },
   ],
 ]
 
