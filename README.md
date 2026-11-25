@@ -14,6 +14,8 @@ Needs Node.js 20+, Git, jq, the GitHub CLI, Python 3 and rsync.
 
 See [docs/configuration.md](docs/configuration.md) for `ticketkit.json`.
 
+Optional macOS app: run `npm ci && npm run desktop:install` in `runtime/`.
+
 ## License
 
 [MIT](LICENSE). Bundled skills keep their own licenses; see [bundle/NOTICE.md](bundle/NOTICE.md).
