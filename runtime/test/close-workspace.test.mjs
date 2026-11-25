@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { closeReady, reviewWorkspaces } from '../src/cleanup.mjs';
+import { closeReady, reviewWorkspaces, ticketsForFolder } from '../src/cleanup.mjs';
 import { closeWorkspace, previewClose } from '../src/close-workspace.mjs';
 import { writeWorkspace } from './workspace-fixture.mjs';
 
@@ -183,4 +183,11 @@ test('cleanup closes only the ready workspaces and continues after a failed clos
   assert.deepEqual(closed, ['A', 'D']);
   assert.deepEqual(value.workspaces[0].closeError, { code: 'unmerged-work', message: 'unmerged work' });
   assert.deepEqual(value.workspaces[3].closed, { archivePath: '/archive/D' });
+});
+
+test('cleanup without a ticket covers the ticket folder it runs from, else every ticket', () => {
+  const tickets = [{ id: 'A', root: '/work/A' }, { id: 'AB', root: '/work/AB' }];
+  assert.deepEqual(ticketsForFolder(tickets, '/work/A/backend/src').map((ticket) => ticket.id), ['A']);
+  assert.deepEqual(ticketsForFolder(tickets, '/work/AB').map((ticket) => ticket.id), ['AB']);
+  assert.deepEqual(ticketsForFolder(tickets, '/work').map((ticket) => ticket.id), ['A', 'AB']);
 });

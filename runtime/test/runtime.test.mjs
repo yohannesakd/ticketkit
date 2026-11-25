@@ -1296,8 +1296,9 @@ test('CLI daemon serves JSON status and stop through an isolated state directory
 
 test('CLI cleanup --yes leaves a workspace it cannot verify in place', async () => {
   const { root, stateDir, worktree } = await makeFixture({ createManager: false });
+  // Run from inside the ticket folder, which selects that ticket.
   const { stdout } = await execFileAsync(process.execPath, [cli, 'cleanup', '--yes', '--state-dir', stateDir, '--config', configOf(root), '--json'], {
-    cwd: path.dirname(cli), env: process.env, timeout: 30_000, maxBuffer: 128 * 1024,
+    cwd: path.join(worktree, 'backend'), env: process.env, timeout: 30_000, maxBuffer: 128 * 1024,
   });
   const [row] = JSON.parse(stdout).workspaces;
   assert.equal(row.ticket, 'FIXTURE');

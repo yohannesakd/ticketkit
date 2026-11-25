@@ -2,6 +2,7 @@
 // worktree state alone: the close preview's archive dry run and branch status.
 // It only reads. The CLI closes the ready workspaces one at a time through close.
 
+import path from 'node:path';
 import { SAFE_STATUSES, previewClose } from './close-workspace.mjs';
 
 const PREVIEW_CONCURRENCY = 3;
@@ -22,6 +23,15 @@ export function cleanupVerdict(preview) {
     return { verdict: 'no-work', reasons: ['No branch has merged work; close it with close if the work was dropped'] };
   }
   return { verdict: 'ready', reasons: [] };
+}
+
+// Inside a ticket folder, cleanup covers only that ticket; elsewhere, every ticket.
+export function ticketsForFolder(tickets, folder) {
+  const inside = tickets.filter((ticket) => {
+    const relative = ticket.root ? path.relative(ticket.root, folder) : '..';
+    return !relative.startsWith('..') && !path.isAbsolute(relative);
+  });
+  return inside.length ? inside : tickets;
 }
 
 async function mapLimited(items, limit, task) {

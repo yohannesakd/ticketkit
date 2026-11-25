@@ -20,7 +20,7 @@ import { RuntimeLogger, redactArgs, runtimeLogPath } from '../src/logger.mjs';
 import { installService } from '../src/service.mjs';
 import { findDeployTicket, loadDeployer } from '../src/deploy.mjs';
 import { previewClose } from '../src/close-workspace.mjs';
-import { closeReady, reviewWorkspaces } from '../src/cleanup.mjs';
+import { closeReady, reviewWorkspaces, ticketsForFolder } from '../src/cleanup.mjs';
 import { guidanceDrift, placeGuidance, renderGuidance, substitute, writeGuidance } from '../src/guidance.mjs';
 
 const cliPath = fileURLToPath(import.meta.url);
@@ -1252,7 +1252,7 @@ async function main(argv = process.argv.slice(2)) {
       const ids = only ? [only] : ((await daemonRequest({ ...parsed.daemon, command: 'status', requestId })).tickets || []).map((ticket) => ticket.id);
       const tickets = [];
       for (const id of ids) tickets.push((await daemonRequest({ ...parsed.daemon, command: 'show', ticket: id, requestId })).ticket);
-      value = await reviewWorkspaces({ tickets, workspace: parsed.workspace });
+      value = await reviewWorkspaces({ tickets: only ? tickets : ticketsForFolder(tickets, await fs.realpath(process.cwd())), workspace: parsed.workspace });
       if (yes && await closeReady(value, (ticket) => closeThroughDashboard({ daemon: parsed.daemon, ticket, abandonUnmerged: false, requestId }))) {
         process.exitCode = 1;
       }
