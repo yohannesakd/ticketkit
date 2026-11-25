@@ -315,4 +315,4 @@ The runtime skill (`skills/ticket-runtime/`) gives agents the same rules in shor
 
 ## Validation
 
-`npm test` runs the checks that guard data loss: closing a ticket, and the skill links. It uses disposable workspaces.
+`npm test` runs the checks that guard irreversible harm: closing a ticket, `cleanup --yes`, the skill links, a sync conflict, and the process checks that keep ticketkit from stopping a process it does not own. It uses disposable workspaces.
