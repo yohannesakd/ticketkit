@@ -57,7 +57,7 @@ Each workspace has one `ticketkit.json` file. See [docs/configuration.md](docs/c
 
 ## Tests
 
-Only the checks that guard irreversible harm remain: closing a ticket, `cleanup --yes`, archive and restore, the skill links, a sync conflict, and the checks that keep ticketkit from stopping a process it does not own.
+Only the checks that guard irreversible harm remain: closing a ticket, `cleanup --yes`, archive and restore, the skill links, a sync conflict, deploy module and job refusals, and the checks that keep ticketkit from stopping a process it does not own.
 
 ```sh
 cd runtime && npm ci && node --test test/*.test.mjs

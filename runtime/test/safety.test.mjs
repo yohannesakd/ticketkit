@@ -6,10 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { promisify } from 'node:util';
 import { test, afterEach } from 'node:test';
 import { syncTicketRepositories } from '../src/git-sync.mjs';
+import { RuntimeError } from '../src/common.mjs';
+import { DeployJobs, loadDeployer } from '../src/deploy.mjs';
 import { sleep } from '../src/common.mjs';
 import { RuntimeManager } from '../src/daemon.mjs';
 import { allocatePort, httpProbe, processGroupId, processGroupPids, processInfo, processMatches, signalOwnedGroup, waitForGroupExit } from '../src/process-utils.mjs';
@@ -334,5 +336,44 @@ test('stops on a merge conflict and leaves the worktree for explicit resolution'
     assert.match((await git(fixture.api, ['status', '--porcelain'])).stdout, /UU state\.txt/);
   } finally {
     await fs.rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('a deploy module that cannot load or lacks the interface is reported, not run', async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-deploy-')));
+  try {
+    const workspace = writeWorkspace(root, { deploy: null });
+    const load = (file) => loadDeployer({ ...workspace, deployModule: file }, path.join(root, 'state'));
+    await assert.rejects(load(path.join(root, 'missing.mjs')), { code: 'deploy-module-failed' });
+    const partial = path.join(root, 'partial.mjs');
+    await fs.writeFile(partial, "export function createDeployer() { return { label: 'Partial', removableRoles: [], plan() {} }; }\n");
+    await assert.rejects(load(partial), (error) => {
+      assert.ok(error instanceof RuntimeError);
+      assert.equal(error.code, 'deploy-module-invalid');
+      assert.deepEqual(error.details.missing, ['normalizeRoles', 'confirmation', 'run', 'undeploy', 'describe']);
+      return true;
+    });
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('refuses a second deploy job for a ticket while one runs', async () => {
+  const stateDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ticketkit-jobs-'));
+  try {
+    const spawned = [];
+    const spawnFn = () => {
+      const child = new EventEmitter();
+      child.pid = 4242;
+      child.unref = () => {};
+      spawned.push(child);
+      return child;
+    };
+    const jobs = new DeployJobs({ stateDir, configFile: '/repo/ticketkit.json', cliPath: '/cli/ticketkit', spawnFn });
+    jobs.start('DEMO-1', 'deploy');
+    assert.throws(() => jobs.start('DEMO-1', 'undeploy'), { code: 'deploy-in-progress' });
+    assert.equal(spawned.length, 1);
+  } finally {
+    await fs.rm(stateDir, { recursive: true, force: true });
   }
 });
