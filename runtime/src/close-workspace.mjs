@@ -1,13 +1,15 @@
 // Close a ticket workspace from the dashboard. The manager-owned archive
-// script stays the only code that archives and deletes; this module previews
-// it, reports branch merge status, stops the ticket's own services, and then
-// runs the script with --confirm-delete.
+// script stays the only code that archives and deletes the workspace; this
+// module previews it, reports branch merge status, stops the ticket's own
+// services, runs the script with --confirm-delete, and then removes the
+// ticket's merged or unchanged local branches and its runtime logs.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { RuntimeError, runtimeRoot } from './common.mjs';
 import { execFileBounded } from './process-utils.mjs';
 import { createGh, createGit, githubRepository } from './github.mjs';
+import { logPath } from './registry.mjs';
 
 const PREVIEW_TIMEOUT_MS = 60_000;
 const CLOSE_TIMEOUT_MS = 10 * 60_000;
@@ -89,10 +91,11 @@ async function inspectArchive({ ticket, workspace, exec }) {
   };
 }
 
-async function branchStatus({ repo, root, branch, remote, baseRef, git, gh }) {
-  const result = { repo, branch };
+async function branchStatus({ repo, root, source, branch, remote, baseRef, git, gh }) {
+  const result = { repo, branch, source };
   try {
     const head = await git(root, ['rev-parse', 'HEAD']);
+    result.head = head;
     const repository = githubRepository(await git(root, ['remote', 'get-url', remote]));
     const pulls = JSON.parse(await gh(['pr', 'list', '--repo', repository, '--head', branch, '--state', 'all', '--json', 'number,state,url,headRefOid', '--limit', '20']));
     const merged = pulls.filter((pull) => pull.state === 'MERGED');
@@ -125,6 +128,7 @@ async function inspectBranches({ root, baseRef: defaultBaseRef, git, gh, readFil
   return Promise.all((state.repos || []).map((repo) => branchStatus({
     repo: repo.name,
     root: path.join(root, repo.target || repo.name),
+    source: repo.source,
     branch: repo.branch,
     remote,
     baseRef,
@@ -164,6 +168,34 @@ async function waitForServicesToStop({ ticket, workspace, exec, sleep }) {
 }
 
 // The server repeats every check; the dashboard preview is only advisory.
+// The archive keeps the ticket records, not application commits, so a local
+// branch is deleted only when its own preview status shows the work is on the
+// base branch, and only while it still points at the previewed commit. An
+// abandoned branch stays as the only copy of that work.
+async function deleteMergedBranches({ branches, git }) {
+  const deleted = [];
+  const kept = [];
+  for (const branch of branches) {
+    if (!SAFE_STATUSES.has(branch.status) || !branch.source || !branch.head) {
+      kept.push({ branch: branch.branch, reason: branch.status });
+      continue;
+    }
+    try {
+      const tip = await git(branch.source, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch.branch}`]).catch(() => null);
+      if (tip === null) continue;
+      if (tip !== branch.head) {
+        kept.push({ branch: branch.branch, reason: 'moved-since-preview' });
+        continue;
+      }
+      await git(branch.source, ['branch', '-D', branch.branch]);
+      deleted.push({ branch: branch.branch, source: branch.source, tip });
+    } catch (error) {
+      kept.push({ branch: branch.branch, reason: error.message });
+    }
+  }
+  return { deleted, kept };
+}
+
 export async function closeWorkspace({
   manager,
   ticketId,
@@ -174,6 +206,7 @@ export async function closeWorkspace({
   git = createGit(),
   gh = createGh({ configDir: workspace.ghConfigDir }),
   readFile = fs.readFile,
+  removeDir = (target) => fs.rm(target, { recursive: true, force: true }),
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   if (closing.has(ticketId)) throw new RuntimeError('close-in-progress', `${ticketId} is already closing`);
@@ -192,7 +225,14 @@ export async function closeWorkspace({
     const result = await runArchiveScript(exec, workspace, ['--confirm-delete', preview.root], CLOSE_TIMEOUT_MS);
     if (!result.ok) throw new RuntimeError('close-failed', result.output || 'The archive script failed', { output: result.output });
     const archivePath = result.output.match(/^Archived \S+ to (.+?) and removed the live ticket root\.$/m)?.[1] || null;
-    return { ticket: ticket.id, root: preview.root, archivePath, output: result.output };
+    const branches = await deleteMergedBranches({ branches: preview.branches, git });
+    // Runtime logs are excluded from the archive and belong to the closed ticket only.
+    let logs = null;
+    if (manager.stateDir) {
+      const dir = path.dirname(logPath(manager.stateDir, ticket, 'service'));
+      logs = await removeDir(dir).then(() => ({ removed: dir }), (error) => ({ kept: dir, error: error.message }));
+    }
+    return { ticket: ticket.id, root: preview.root, archivePath, branches, logs, output: result.output };
   } finally {
     closing.delete(ticketId);
   }

@@ -22,7 +22,7 @@ function ticket() {
 
 // Fake commands. `holders` are processes whose working directory is inside the
 // ticket folder: [pid, pgid, command].
-function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [], dryRunError = null } = {}) {
+function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [], dryRunError = null, branchTip = head } = {}) {
   const calls = [];
   const state = { holders: [...holders] };
   const exec = async (file, args) => {
@@ -41,22 +41,27 @@ function harness({ pulls = [], head = 'head-1', ahead = '2', holders = [], dryRu
     }
     return { stdout: `Archived T-1 to ${WORKSPACE.root}/archive/T-1-x and removed the live ticket root.\n` };
   };
-  const git = async (_cwd, args) => {
+  const git = async (cwd, args) => {
+    calls.push(`git ${cwd} ${args.join(' ')}`);
+    if (args[0] === 'rev-parse' && args.includes('--verify')) return branchTip;
     if (args[0] === 'rev-parse') return head;
+    if (args[0] === 'branch' && args[1] === '-D') return '';
     if (args[0] === 'remote') return 'git@github.com:example-org/web-app.git';
     if (args[0] === 'rev-list') return ahead;
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
   const gh = async () => JSON.stringify(pulls);
-  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'backend', target: 'backend', branch: 'dev/t-1-be' }] });
+  const readFile = async () => JSON.stringify({ remote: 'origin', base_ref: 'staging', repos: [{ name: 'backend', source: '/src/be', target: 'backend', branch: 'dev/t-1-be' }] });
   const manager = {
+    stateDir: '/state',
     async show() { return { ticket: ticket() }; },
     async stopTicket(id) {
       calls.push(`stop ${id}`);
       state.holders = state.holders.filter(([, pgid]) => pgid !== 500);
     },
   };
-  return { calls, exec, git, gh, readFile, manager, sleep: async () => {} };
+  const removeDir = async (target) => { calls.push(`rm ${target}`); };
+  return { calls, exec, git, gh, readFile, manager, removeDir, sleep: async () => {} };
 }
 
 const MERGED = [{ number: 12, state: 'MERGED', url: 'https://github.com/x/y/pull/12', headRefOid: 'head-1' }];
@@ -106,6 +111,30 @@ test('close stops the ticket services before the script deletes the workspace', 
   const stop = h.calls.indexOf('stop T-1');
   const remove = h.calls.findIndex((call) => call.endsWith(`--confirm-delete ${ROOT}`) && !call.includes('--dry-run'));
   assert.ok(stop >= 0 && remove > stop, h.calls.join('\n'));
+});
+
+const DELETE = 'git /src/be branch -D dev/t-1-be';
+
+test('close deletes a merged local branch and the ticket logs after the archive', async () => {
+  const h = harness({ pulls: MERGED });
+  const result = await closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...h });
+  const archive = h.calls.findIndex((call) => call.endsWith(`--confirm-delete ${ROOT}`) && !call.includes('--dry-run'));
+  const remove = h.calls.indexOf(DELETE);
+  assert.ok(archive >= 0 && remove > archive, h.calls.join('\n'));
+  assert.deepEqual(result.branches.deleted, [{ branch: 'dev/t-1-be', source: '/src/be', tip: 'head-1' }]);
+  assert.ok(h.calls.includes('rm /state/logs/T-1'));
+});
+
+test('close keeps an abandoned branch and a branch that moved after the preview', async () => {
+  const abandoned = harness();
+  const kept = await closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, abandonUnmerged: true, ...abandoned });
+  assert.equal(abandoned.calls.includes(DELETE), false);
+  assert.deepEqual(kept.branches.kept, [{ branch: 'dev/t-1-be', reason: 'unmerged' }]);
+
+  const moved = harness({ pulls: MERGED, branchTip: 'head-9' });
+  const result = await closeWorkspace({ ticketId: 'T-1', workspace: WORKSPACE, ...moved });
+  assert.equal(moved.calls.includes(DELETE), false);
+  assert.deepEqual(result.branches.kept, [{ branch: 'dev/t-1-be', reason: 'moved-since-preview' }]);
 });
 
 test('close runs the archive script with the daemon config from any working folder', async (t) => {

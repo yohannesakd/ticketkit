@@ -557,6 +557,8 @@ function printCleanup(value, { closing }) {
 function printHuman(command, value) {
   if (command === 'close') {
     process.stdout.write(`Closed ${value.ticket}${value.archivePath ? `; archive: ${value.archivePath}` : ''}.\n`);
+    for (const branch of value.branches?.deleted || []) process.stdout.write(`  deleted branch ${branch.branch}\n`);
+    for (const branch of value.branches?.kept || []) process.stdout.write(`  kept branch ${branch.branch} (${branch.reason})\n`);
     return;
   }
   if (command === 'deploy') {
