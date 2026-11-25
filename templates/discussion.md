@@ -11,7 +11,7 @@
 
 ## Current progress
 
-- Status: prepared for investigation
+- Status: Phase 1, current state.
 - Verified: none yet
 - Waiting on: none
 - Next: establish the current state

@@ -2,7 +2,7 @@
 
 ## Phases
 
-Every ticket moves through these phases in order. The `Status:` bullet in the `Current progress` section of `docs/discussion.md` starts with the current phase and step, for example `Status: Phase 3, plan review.` Update it whenever the phase or step changes.
+Every ticket moves through these phases in order. The `Status:` bullet in the `Current progress` section of `docs/discussion.md` starts with the current phase and step, for example `Status: Phase 3, plan review.` Update it whenever the phase or step changes. Add PR links to Status when you open PRs. When you wait for the user or another dependency, name it in `Waiting on:`; otherwise write `none`. The dashboard reads only these forms.
 
 | Phase | Work | Playbook | Guide |
 | --- | --- | --- | --- |

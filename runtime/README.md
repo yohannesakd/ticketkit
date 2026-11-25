@@ -117,18 +117,14 @@ The factory reads these sources:
 
 `fields` keeps the Product state, Implementation plan, Plan review, Status, Verified, Waiting on, and Next text. The parser accepts dated Status fields. It ignores nested list fields, fenced examples, comments, and unrelated sections. It keeps the first matching field. Verified entries can repeat. `links.prs` holds GitHub PR URLs from Status only. Document links use file URLs. `passed` lists the stations before the derived station. It does not prove each earlier gate.
 
-The stations follow the ticket workflow: Workspace, Current state, Product, Technical plan, Build and verify, Delivery, Close. The first matching station rule wins:
+The stations follow the ticket workflow: Workspace, Current state, Product, Technical plan, Build and verify, Delivery, Close. The station comes from the runtime record and from the start of Status, which the worker guidance requires to name the phase, such as `Status: Phase 3, plan review.` The first matching rule wins:
 
 | Rule | Record | Station |
 | --- | --- | --- |
-| `workspace-closed` | Archived runtime record, or Status begins closed, archived, workspace closed, or workspace archived | Close |
-| `status-merged` | Status begins merged, or delivered followed immediately by a Merged sentence | Delivery |
-| `status-delivered` | Status begins delivered, PR open/opened, phase 4 delivered/complete, done, or complete | Delivery |
-| `plan-locked` | Implementation plan begins locked or settled | Build and verify |
-| `product-settled` | Product state begins locked or settled | Technical plan |
-| `current-state` | Status begins prepared for investigation, investigating, or current state | Current state |
-| `product-draft` | Product state begins draft, without template alternatives | Product |
-| `workspace-record` | Manifest exists; Status, Product state, and Implementation plan are absent | Workspace |
+| `workspace-closed` | Archived runtime record | Close |
+| `pr-linked` | Status has a GitHub PR link | Delivery |
+| `status-phase` | Status begins Phase 1, 2, 3, or 4 | Current state, Product, Technical plan, or Build and verify |
+| `workspace-record` | Manifest exists and Status is absent, for example a workspace without the flow's records | Workspace |
 | `unmatched` | No preceding rule matches | Unknown |
 
 Tone rules also use the first match:
@@ -138,10 +134,8 @@ Tone rules also use the first match:
 | `waiting-on` | Nonempty Waiting on, except a value beginning none | gate |
 | `open-request` | Pending request on a live registered thread | gate |
 | `active-turn` | Nonterminal turn on a live registered thread | run |
-| `status-blocked` | Status begins blocked or failed, optionally after phase 4 | stop |
 | `failed-turn` | Most recent turn across live registered threads failed | stop |
-| `names-user` | Status says for user review, decision, or approval; or Next names a user review, decision, approval, or a step by the user | gate |
-| `records-complete` | Merged or closed station rule, or Status begins done or complete | ready |
+| `workspace-closed` | Close station | ready |
 | `no-live-signal` | No preceding signal matches | idle |
 
 Archived and deleted threads stay distinct facts. They do not supply live signals. Completed, interrupted, failed, and cancelled turns are terminal. Other turn statuses mean working. Only request status `pending` means open. Requests appear newest first. Delivery alone does not imply a merge or a user request.
@@ -158,7 +152,7 @@ Record reads accept only regular files inside the resolved ticket folder, up to 
 
 - `step` is the planning step: 0 Current state, 1 Product, 2 Technical plan, or 3 when the plan is locked.
 - `parts` lists the level-4 headings under `## Technical plan` in `docs/discussion.md`, at most 24. Prefixes such as `Phase 1:` and `2.` are removed. No record says which parts are built.
-- `pr` is `none`, `open`, or `merged`, from the Status PR links and the `status-merged` rule.
+- `pr` is `none` without Status PR links, `merged` when the ticket is closed, because close requires a verified merge or an approved abandonment, and `open` otherwise.
 - `history` lists the phases that the daemon has seen, with the time it first saw each one.
 
 The daemon writes the history to `<stateDir>/phase-history.json` when a status or show read sees a new phase. Phases are `current-state`, `product`, `technical-plan`, `build`, `ship`, and `done`. The first entry of a ticket has `first: true`, because its start time is unknown. Archived tickets keep their history but do not add to it. Writes are serialized and atomic. The file keeps 32 entries per ticket and 512 tickets. A missing or damaged file starts an empty history.

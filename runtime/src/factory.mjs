@@ -62,14 +62,15 @@ const STEP = { unknown: 0, workspace: 0, 'current-state': 0, product: 1, 'techni
 export const PLAN_PHASES = ['current-state', 'product', 'technical-plan'];
 
 // Where a ticket stands on the line: planning step (0-2, or 3 once the plan is locked), build parts, and PR state.
-export function derivePipeline({ station, rule }, prs, parts) {
-  return { step: STEP[station] ?? 3, parts, pr: prs.length === 0 ? 'none' : rule === 'status-merged' ? 'merged' : 'open' };
+// Close requires a verified merge or approved abandonment, so a closed ticket's PRs count as merged.
+export function derivePipeline({ station }, prs, parts) {
+  return { step: STEP[station] ?? 3, parts, pr: prs.length === 0 ? 'none' : station === 'close' ? 'merged' : 'open' };
 }
 
 // The phase recorded in the history: a planning step, build, ship, or done.
 export function phaseOf({ station }, pipeline) {
   if (pipeline.step < 3) return PLAN_PHASES[pipeline.step];
-  if (station === 'close' || pipeline.pr === 'merged') return 'done';
+  if (station === 'close') return 'done';
   return station === 'delivery' || pipeline.pr === 'open' ? 'ship' : 'build';
 }
 
@@ -146,21 +147,22 @@ export function phaseActivity({ pipeline, boundaries, items = [], turns = [], ru
   return phases;
 }
 
-// Text that hands the next step to the user. Status can also report past user steps, so it needs "for".
-const STATUS_NAMES_USER = /\bfor (?:the )?user (?:review|decision|approval)\b/i;
-const NEXT_NAMES_USER = /\buser (?:review|decision|approval)\b|\bby the user\b/i;
+// The worker guidance requires Status to begin with the phase: "Phase 3, plan review."
+const PHASE_STATIONS = ['current-state', 'product', 'technical-plan', 'build'];
+const PR_LINK = /https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+function statusPrs(status) {
+  return [...new Set((status || '').match(PR_LINK) || [])];
+}
 
 export function deriveFactory(fields, workers, { workspace = false, archived = false } = {}) {
   const status = fields.status || '';
+  const phase = Number(status.match(/^phase\s+([1-4])\b/i)?.[1]);
   let station = 'unknown', rule = 'unmatched';
-  if (archived || /^(?:workspace\s+)?(?:closed|archived)\b/i.test(status)) { station = 'close'; rule = 'workspace-closed'; }
-  else if (/^(?:merged\b|delivered\.\s+merged\b)/i.test(status)) { station = 'delivery'; rule = 'status-merged'; }
-  else if (/^(?:phase 4 (?:delivered|complete)\b|delivered\b|PRs? (?:open|opened)\b|done\b|complete\b)/i.test(status)) { station = 'delivery'; rule = 'status-delivered'; }
-  else if (/^(?:locked|settled)\b/i.test(fields.implementationPlan || '')) { station = 'build'; rule = 'plan-locked'; }
-  else if (/^(?:locked|settled)\b/i.test(fields.product || '')) { station = 'technical-plan'; rule = 'product-settled'; }
-  else if (/^(?:prepared for investigation|investigating|current state)\b/i.test(status)) { station = 'current-state'; rule = 'current-state'; }
-  else if (/^draft\b(?!\s*\|)/i.test(fields.product || '')) { station = 'product'; rule = 'product-draft'; }
-  else if (!status && !fields.product && !fields.implementationPlan && workspace) { station = 'workspace'; rule = 'workspace-record'; }
+  if (archived) { station = 'close'; rule = 'workspace-closed'; }
+  else if (statusPrs(status).length) { station = 'delivery'; rule = 'pr-linked'; }
+  else if (phase) { station = PHASE_STATIONS[phase - 1]; rule = 'status-phase'; }
+  else if (!status && workspace) { station = 'workspace'; rule = 'workspace-record'; }
   const active = workers.map((worker) => worker.t3).filter((thread) => thread.state === 'found' && !thread.archivedAt && !thread.deletedAt);
   const latest = active.map((thread) => thread.latestTurn).filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
   const waiting = fields.waitingOn?.trim();
@@ -168,10 +170,8 @@ export function deriveFactory(fields, workers, { workspace = false, archived = f
   if (waiting && !/^none(?:\s|[.!]|$)/i.test(waiting)) { tone = 'gate'; toneRule = 'waiting-on'; }
   else if (active.some((thread) => thread.openRequests.length)) { tone = 'gate'; toneRule = 'open-request'; }
   else if (active.some((thread) => thread.latestTurn?.working)) { tone = 'run'; toneRule = 'active-turn'; }
-  else if (/^(?:phase 4\s+)?(?:blocked|failed)\b/i.test(status)) { tone = 'stop'; toneRule = 'status-blocked'; }
   else if (latest?.status === 'failed') { tone = 'stop'; toneRule = 'failed-turn'; }
-  else if (STATUS_NAMES_USER.test(status) || NEXT_NAMES_USER.test(fields.next || '')) { tone = 'gate'; toneRule = 'names-user'; }
-  else if (rule === 'status-merged' || rule === 'workspace-closed' || /^(?:done|complete)\b/i.test(status)) { tone = 'ready'; toneRule = 'records-complete'; }
+  else if (station === 'close') { tone = 'ready'; toneRule = 'workspace-closed'; }
   return { station, passed: station === 'unknown' ? [] : STATIONS.slice(0, STATIONS.indexOf(station)), tone, rule, toneRule };
 }
 
@@ -260,7 +260,7 @@ export class FactoryReader {
       threadId: text(session.ref?.thread_id), provider: text(session.provider) || text(session.ref?.provider), role: text(session.role), name: text(session.display_name), model: text(session.model), launchedAt: text(session.launched_at),
     }));
     const source = ticket.value ? ticketSourceUrl(ticket.value, this.sourceLabel) : null;
-    const prs = [...new Set((fields.status || '').match(/https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) || [])];
+    const prs = statusPrs(fields.status);
     const docFiles = [...(docs.files || []), ...(decisions.files || [])].filter((file) => /\.(?:md|pdf)$/i.test(file)).sort().slice(0, 100);
     return {
       fields, parts: discussion.value?.parts || [], sessions,

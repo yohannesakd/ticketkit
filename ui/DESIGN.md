@@ -358,21 +358,16 @@ Build and verify and Delivery divide phase 4. The manager owns Close.
 
 Derivation uses the first matching rule, in this order:
 
-1. An archived runtime record or an explicit closed status selects Close.
-2. A merged status selects Delivery. An initial delivered sentence followed by Merged also matches.
-3. A delivered, PR open, phase 4 delivered or complete, done, or complete status selects Delivery.
-4. A locked or settled implementation plan selects Build and verify.
-5. A locked or settled product state selects Technical plan.
-6. A prepared, investigating, or current-state status selects Current state.
-7. A draft product state selects Product. Template alternatives do not count as a draft state.
-8. A workspace manifest without progress or planning fields selects Workspace.
-9. Other records select Unknown. The original fields remain visible.
+1. An archived runtime record selects Close.
+2. A GitHub PR link in Status selects Delivery.
+3. A Status that begins Phase 1, 2, 3, or 4 selects Current state, Product, Technical plan, or Build and verify.
+4. A workspace manifest without Status selects Workspace.
+5. Other records select Unknown. The original fields remain visible.
 
 Earlier stations count as passed by this rule order. They do not claim independently verified historical gates.
 A Waiting on value other than none takes precedence over an open T3 request. Either signal gives Needs you.
-An active turn gives Working. A blocked status or the latest failed turn gives Stopped.
-After those signals, a Status for user review, decision, or approval gives Needs you. A Next field that names a user step does the same.
-Merged, done, complete, and closed records give Done when no stronger signal applies. Other records give Idle.
+An active turn gives Working. The latest failed turn gives Stopped.
+A closed record gives Done when no stronger signal applies. Other records give Idle.
 Archived or deleted threads keep their facts but do not supply live signals.
 The runtime README records the exact rule identifiers, limits, and source states.
 

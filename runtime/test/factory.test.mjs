@@ -16,22 +16,13 @@ const worker = (value) => [{ t3: { state: 'found', archivedAt: null, deletedAt: 
 
 for (const [value, station, rule] of [
   [{}, 'workspace', 'workspace-record'],
-  [{ status: 'prepared for investigation' }, 'current-state', 'current-state'],
-  [{ status: 'prepared for investigation', product: 'draft' }, 'current-state', 'current-state'],
-  [{ product: 'draft | locked' }, 'unknown', 'unmatched'],
-  [{ product: 'draft' }, 'product', 'product-draft'],
-  [{ product: 'locked (user approved 2026-10-26)' }, 'technical-plan', 'product-settled'],
-  [{ product: 'settled (agent, under delegation)' }, 'technical-plan', 'product-settled'],
-  [{ implementationPlan: 'locked; implemented and verified' }, 'build', 'plan-locked'],
-  [{ status: 'PR open: https://github.com/example-org/api-service/pull/101' }, 'delivery', 'status-delivered'],
-  [{ status: 'Phase 4 delivered. PRs to `staging` opened' }, 'delivery', 'status-delivered'],
-  [{ status: 'delivered for user review' }, 'delivery', 'status-delivered'],
-  [{ status: 'Phase 4 complete. PR open: https://github.com/example-org/web-app/pull/102' }, 'delivery', 'status-delivered'],
-  [{ status: 'merged into `staging` on 2026-10-26' }, 'delivery', 'status-merged'],
-  [{ status: 'delivered. Merged to staging by the team on 2026-10-24' }, 'delivery', 'status-merged'],
-  [{ status: 'done' }, 'delivery', 'status-delivered'],
-  [{ status: 'workspace closed' }, 'close', 'workspace-closed'],
-  [{ status: 'not merged; waiting for checks' }, 'unknown', 'unmatched'],
+  [{ status: 'Phase 1, current state.' }, 'current-state', 'status-phase'],
+  [{ status: 'Phase 2, product proposal.', product: 'draft' }, 'product', 'status-phase'],
+  [{ status: 'phase 3 plan review' }, 'technical-plan', 'status-phase'],
+  [{ status: 'Phase 4, QA.', implementationPlan: 'locked' }, 'build', 'status-phase'],
+  [{ status: 'Phase 4, delivered. PR open: https://github.com/example-org/api-service/pull/101' }, 'delivery', 'pr-linked'],
+  [{ status: 'Phase 5, invented' }, 'unknown', 'unmatched'],
+  [{ status: 'delivered for user review', product: 'locked' }, 'unknown', 'unmatched'],
 ]) {
   test(`derives ${rule} from ${JSON.stringify(value)}`, () => {
     const result = deriveFactory(fields(value), [], { workspace: true });
@@ -40,24 +31,23 @@ for (const [value, station, rule] of [
   });
 }
 
+test('places a new workspace from the shipped discussion template on Current state', async () => {
+  const template = await fs.readFile(new URL('../../templates/discussion.md', import.meta.url), 'utf8');
+  const result = deriveFactory(discussionFields(template), [], { workspace: true });
+  assert.deepEqual([result.station, result.rule, result.tone], ['current-state', 'status-phase', 'idle']);
+});
+
 test('derives tones with explicit signal precedence', () => {
-  assert.equal(deriveFactory(fields({ waitingOn: 'User approval', status: 'merged' }), worker({ latestTurn: { working: true } })).tone, 'gate');
+  assert.equal(deriveFactory(fields({ waitingOn: 'User approval' }), worker({ latestTurn: { working: true } })).tone, 'gate');
   assert.equal(deriveFactory(fields({ waitingOn: 'none' }), worker({ openRequests: [{ kind: 'command' }] })).tone, 'gate');
   assert.equal(deriveFactory(fields({}), worker({ latestTurn: { working: true } })).tone, 'run');
-  assert.equal(deriveFactory(fields({ status: 'blocked on a dependency' }), []).tone, 'stop');
-  assert.equal(deriveFactory(fields({ status: 'Phase 4 blocked on a dependency' }), []).tone, 'stop');
   assert.equal(deriveFactory(fields({}), [...worker({ latestTurn: { status: 'failed', working: false, startedAt: '2026-10-27' } }), ...worker({ latestTurn: { status: 'completed', working: false, startedAt: '2026-10-28' } })]).tone, 'idle');
   assert.equal(deriveFactory(fields({}), worker({ latestTurn: { working: false, status: 'failed' } })).tone, 'stop');
-  assert.equal(deriveFactory(fields({ status: 'merged into staging' }), []).tone, 'ready');
-  assert.equal(deriveFactory(fields({ status: 'delivered for review' }), []).tone, 'idle');
-  assert.equal(deriveFactory(fields({ status: 'delivered for user review' }), []).toneRule, 'names-user');
-  assert.equal(deriveFactory(fields({ status: 'PR open', next: 'team review and merge by the user' }), []).tone, 'gate');
-  assert.equal(deriveFactory(fields({ status: 'merged into staging', next: 'the manager closes the workspace' }), []).tone, 'ready');
-  assert.equal(deriveFactory(fields({ status: 'delivered. Merged to staging by the user' }), []).tone, 'ready');
-  assert.equal(deriveFactory(fields({ status: 'delivered for user review' }), worker({ latestTurn: { working: true } })).tone, 'run');
+  assert.equal(deriveFactory(fields({ status: 'Phase 4, blocked on a dependency' }), []).tone, 'idle');
   assert.equal(deriveFactory(fields({}), worker({ archivedAt: 'today', openRequests: [{}], latestTurn: { working: true } })).tone, 'idle');
   assert.equal(deriveFactory(fields({}), worker({ deletedAt: 'today', openRequests: [{}] })).tone, 'idle');
-  assert.equal(deriveFactory(fields({}), [], { archived: true }).station, 'close');
+  const closed = deriveFactory(fields({ status: 'Phase 4, delivered' }), [], { archived: true });
+  assert.deepEqual([closed.station, closed.tone], ['close', 'ready']);
 });
 
 test('reads only top-level fields in the correct sections and keeps original values', () => {
@@ -123,7 +113,7 @@ test('T3 distinguishes missing databases, invalid schema, locks, and absent thre
   valid.close();
 });
 
-async function ticket(root, id, content = '## Current progress\n- Status: delivered for user review') {
+async function ticket(root, id, content = '## Current progress\n- Status: Phase 4, delivered. PR open: https://github.com/example-org/web-app/pull/7') {
   const folder = path.join(root, 'workspace', id);
   await fs.mkdir(path.join(folder, 'docs/evidence/nested'), { recursive: true });
   await fs.writeFile(path.join(folder, '.ticket-workspace.json'), JSON.stringify({ schema: 2, ticket_id: id, title: id, repos: [], worker: { sessions: [{ ref: { thread_id: 'registered' }, display_name: 'Worker', model: 'test-model' }] } }));
@@ -161,8 +151,11 @@ test('factory bounds reads, updates its cache, confines links, and keeps damaged
   assert.equal(value.station, 'unknown');
   assert.ok(value.links.docs.every((link) => !link.label.includes('outside')));
   await fs.rm(path.join(record.root, 'docs/discussion.md'));
+  await fs.writeFile(path.join(record.root, '.ticket-workspace.json'), JSON.stringify({ schema: 2, ticket_id: 'TEST', title: 'TEST', repos: [] }));
   [value] = await reader.readAll([record]);
   assert.equal(value.sources.discussion.state, 'missing');
+  // A workspace without the flow's records still has a place on the line.
+  assert.equal(value.station, 'workspace');
 });
 
 test('status and show retain factory data when a sibling has damaged records', async (t) => {
@@ -195,13 +188,14 @@ test('reads build parts, lock days, and the pipeline position', () => {
   assert.deepEqual(planParts(plan), ['Schema and API', 'Picker UI']);
   assert.equal(lockDay('locked (user approved 2026-10-27)'), '2026-10-27');
   assert.equal(lockDay('draft 2026-10-27'), null);
-  const pipeline = (station, prs = [], rule = 'x') => derivePipeline({ station, rule }, prs, []);
+  const pipeline = (station, prs = []) => derivePipeline({ station }, prs, []);
   assert.equal(pipeline('product').step, 1);
   assert.equal(phaseOf({ station: 'product' }, pipeline('product')), 'product');
   assert.equal(phaseOf({ station: 'build' }, pipeline('build')), 'build');
   assert.equal(pipeline('delivery', ['pr']).pr, 'open');
   assert.equal(phaseOf({ station: 'delivery' }, pipeline('delivery', ['pr'])), 'ship');
-  assert.equal(phaseOf({ station: 'delivery' }, pipeline('delivery', ['pr'], 'status-merged')), 'done');
+  assert.equal(pipeline('close', ['pr']).pr, 'merged');
+  assert.equal(phaseOf({ station: 'close' }, pipeline('close', ['pr'])), 'done');
 });
 
 test('places phase boundaries from observed history before approximations and splits activity by them', () => {
@@ -266,7 +260,7 @@ test('phase history records changes once, survives restarts, and ignores damaged
 });
 
 test('T3 activity counts engineer messages, keeps runs, and the API splits them by phase', async (t) => {
-  const root = await temporary(t), record = await ticket(root, 'ACT', '## Context\n- Implementation plan: locked (approved 2026-10-27)\n## Current progress\n- Status: building');
+  const root = await temporary(t), record = await ticket(root, 'ACT', '## Context\n- Implementation plan: locked (approved 2026-10-27)\n## Current progress\n- Status: Phase 4, building.');
   const dbFile = path.join(root, 'state.sqlite'), db = database(dbFile);
   db.exec(`INSERT INTO orchestration_v2_projection_turn_items VALUES
   ('registered', 'command_execution', 'completed', '2026-10-27T10:00:01.000Z', '{}'),
