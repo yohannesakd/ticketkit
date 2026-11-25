@@ -29,6 +29,7 @@ prompt_file=""
 purpose=""
 TAKEOVER=0
 predecessors_inactive_at=""
+target=""
 
 usage() {
   cat <<'USAGE_EOF'
@@ -90,11 +91,10 @@ while [[ $# -gt 0 ]]; do
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     --*) die "unknown option: $1" ;;
-    *) break ;;
+    *) [[ -z "$target" ]] || die "unexpected argument: $1"; target="$1"; shift ;;
   esac
 done
 
-target="${1:-}"
 [[ -n "$target" ]] || { usage >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || die "jq is required"
 command -v shasum >/dev/null 2>&1 || die "shasum is required"

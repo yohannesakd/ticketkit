@@ -108,8 +108,13 @@ if "$TICKET_HANDOFF" --harness claude --dry-run "$preferred_t3_root" \
   echo "Claude provider selection silently changed the preferred T3 surface" >&2
   exit 1
 fi
-"$TICKET_HANDOFF" --harness claude --via native --dry-run "$preferred_t3_root" \
+# Options may follow the ticket, as the manager skill writes them.
+"$TICKET_HANDOFF" "$preferred_t3_root" --harness claude --via native --dry-run \
   > "$TEST_ROOT/preferred-t3-explicit-native.txt"
+if "$TICKET_HANDOFF" "$preferred_t3_root" extra --dry-run > /dev/null 2>&1; then
+  echo "handoff accepted a second ticket argument" >&2
+  exit 1
+fi
 
 ready_root="$(new_fixture ready)"
 MOCK_CLAUDE_MODE=ready "$TICKET_HANDOFF" \
