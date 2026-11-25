@@ -1981,7 +1981,7 @@ export class RuntimeManager {
         }
       }
       // Services wait while a shared dependency is down; reconcile launches them when it opens.
-      const dependencies = await this.checkDependencies().catch(() => ({ ok: false }));
+      const dependencies = await this.checkDependencies(true).catch(() => ({ ok: false }));
       for (const role of this.roleOrder) {
         const state = roleState(record, role);
         state.dependencyBlocked = state.desired === 'running' && !dependencies.ok;
@@ -2242,7 +2242,7 @@ export class RuntimeManager {
         const generation = record.lifecycleGeneration;
         if (!this.roleOrder.some((value) => record.ports?.[value])) throw new RuntimeError('not-started', 'Use start to provision the ticket before restarting it');
         // Refuse before anything stops: a restarted service could not become ready while a shared dependency is down.
-        const dependencies = await this.checkDependencies().catch(() => ({ ok: false }));
+        const dependencies = await this.checkDependencies(true).catch(() => ({ ok: false }));
         if (!dependencies.ok) throw new RuntimeError('dependency-unavailable', `Cannot restart ${record.id} while a shared dependency is unavailable`, { dependencies });
         const selected = this.selectRoles(role).filter((value) => this.roleRoot(record, value));
         for (const currentRole of selected) {

@@ -122,7 +122,7 @@ test('close deletes a merged local branch and the ticket logs after the archive'
   const remove = h.calls.indexOf(DELETE);
   assert.ok(archive >= 0 && remove > archive, h.calls.join('\n'));
   assert.deepEqual(result.branches.deleted, [{ branch: 'dev/t-1-be', source: '/src/be', tip: 'head-1' }]);
-  assert.match(result.output, /^Deleted 1 merged local branch; kept 0\. Remote branches were not deleted\.$/m);
+  assert.match(result.output, /^Deleted 1 merged or unchanged local branch; kept 0\. Remote branches were not deleted\.$/m);
   assert.doesNotMatch(result.output, /Application branches/);
   assert.ok(h.calls.includes('rm /state/logs/T-1'));
 });

@@ -234,7 +234,7 @@ export async function closeWorkspace({
     const archivePath = result.output.match(/^Archived \S+ to (.+?) and removed the live ticket root\.$/m)?.[1] || null;
     const branches = await deleteMergedBranches({ branches: preview.branches, git });
     // The script does not touch branches; close does, so its report replaces the script's branch line.
-    const branchLine = `Deleted ${branches.deleted.length} merged local branch${branches.deleted.length === 1 ? '' : 'es'}; kept ${branches.kept.length}. Remote branches were not deleted.`;
+    const branchLine = `Deleted ${branches.deleted.length} merged or unchanged local branch${branches.deleted.length === 1 ? '' : 'es'}; kept ${branches.kept.length}. Remote branches were not deleted.`;
     const output = `${result.output.replace(/^Application branches and remote refs were not deleted\..*$/m, '').trim()}\n${branchLine}`;
     // Runtime logs are excluded from the archive and belong to the closed ticket only.
     let logs = null;

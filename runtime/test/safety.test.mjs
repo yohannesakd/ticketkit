@@ -245,7 +245,6 @@ test('start waits without launching while a shared dependency is down, and recon
   const { manager } = await makeFixture();
   let dependencyUp = false;
   manager.dependencyCheck = async () => ({ ok: dependencyUp });
-  manager.dependencies = null;
   const started = await manager.startTicket('FIXTURE', { timeoutMs: 5_000 });
   assert.equal(started.roles.api.state, 'dependency-unavailable');
   assert.equal(started.roles.api.process, null);
@@ -257,7 +256,6 @@ test('start waits without launching while a shared dependency is down, and recon
   assert.ok(apiPid);
   // Restart refuses before it stops anything.
   dependencyUp = false;
-  manager.dependencies = null;
   await assert.rejects(manager.restartTicket('FIXTURE', 'api'), (error) => error.code === 'dependency-unavailable');
   assert.equal(manager.state.tickets.FIXTURE.roles.api.process?.pid, apiPid);
   await manager.stopTicket('FIXTURE');
