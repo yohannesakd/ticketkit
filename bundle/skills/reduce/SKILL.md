@@ -106,7 +106,7 @@ It prints other problems, such as a cited file that does not exist, as notes. It
 The driver names a model class for each packet: the configured class for the map, design, and check steps, and `powerful` for the design step in attended mode.
 A run has many check subagents, so the checks use the `cheap` class by default. The map and design steps use the `standard` class.
 You are the parent: you do the scope, report, and close steps yourself, on your own model.
-The models come from `~/.config/reduce/config.json`. The [reduce-setup](../reduce-setup/SKILL.md) skill asks the user and writes it. Installs and updates do not change it.
+The models come from `~/.config/reduce/config.json`. The [reduce-setup](../reduce-setup/SKILL.md) skill asks the user and writes it. The ticketkit install writes a file with the Claude Code aliases only when no file exists. Updates do not change it.
 When the file does not exist, every subagent uses your own model. A run does not stop for a missing file.
 [`config.example.json`](config.example.json) shows the shape.
 

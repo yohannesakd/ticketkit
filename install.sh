@@ -43,5 +43,20 @@ else
   echo "install.sh: bun is not installed; the bundled PR watcher will not run" >&2
 fi
 
+# reduce starts many check subagents. With no model file, they all use the parent's model.
+# Give the Claude Code subagents the version-free aliases, and keep a file that exists.
+reduce_config="${XDG_CONFIG_HOME:-$HOME/.config}/reduce/config.json"
+if [[ ! -e "$reduce_config" ]]; then
+  mkdir -p "$(dirname "$reduce_config")"
+  cat > "$reduce_config" <<'JSON'
+{
+  "models": {
+    "claude-code": {"cheap": "haiku", "standard": "sonnet", "powerful": "opus"}
+  }
+}
+JSON
+  echo "install.sh: wrote $reduce_config; the reduce-setup skill changes it"
+fi
+
 node "$cli" install ${load[@]+"${load[@]}"} --config "$config"
 node "$cli" render --config "$config"
