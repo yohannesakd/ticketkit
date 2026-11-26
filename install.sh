@@ -35,9 +35,15 @@ if ! (cd "$kit/runtime" && node -e 'require.resolve("cli-table3"); require.resol
   (cd "$kit/runtime" && npm ci --omit=dev --no-audit --no-fund)
 fi
 
+# The steps below prepare bundled skills, so each one skips a skill that the config excludes.
+excluded="$(node "$cli" config show --config "$config" | jq -r '.guidance.skills.exclude[]')" || die "could not resolve $config"
+linked() { ! grep -qxF "$1" <<< "$excluded"; }
+
 # Only the bundled pull request watcher and bookkeeping tools need Bun. Their first run
 # installs one package, so install it now while the network is expected.
-if command -v bun >/dev/null; then
+if ! linked poteto-mode; then
+  echo "install.sh: poteto-mode is excluded; skipped its PR watcher" >&2
+elif command -v bun >/dev/null; then
   "$kit/bundle/skills/poteto-mode/scripts/watch-pr/watch-pr" --help >/dev/null \
     || echo "install.sh: the PR watcher package did not install; its first run will try again" >&2
 else
@@ -47,7 +53,7 @@ fi
 # reduce starts many check subagents. With no model file, they all use the parent's model.
 # Give the Claude Code subagents the version-free aliases, and keep a file that exists.
 reduce_config="${XDG_CONFIG_HOME:-$HOME/.config}/reduce/config.json"
-if [[ ! -e "$reduce_config" ]]; then
+if linked reduce && [[ ! -e "$reduce_config" ]]; then
   mkdir -p "$(dirname "$reduce_config")"
   cat > "$reduce_config" <<'JSON'
 {

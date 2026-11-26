@@ -6,7 +6,7 @@ Run `{{scripts}}/ticket-session detect-surface <ticket-root>` before preparing t
 
 ## T3
 
-1. Run `{{scripts}}/ticket-session prepare <ticket-root> --to <provider> --via t3`. Use the requested Codex or Claude provider. Use a T3 model ID in the profile or via `--model`. Native aliases such as `opus` can differ. For the default launch pass `--to claude --model claude-opus-5-5 --effort high`. Pass requested alternatives explicitly.
+1. Run `{{scripts}}/ticket-session prepare <ticket-root> --to <provider> --via t3`. Use the requested Codex or Claude provider. Use a T3 model ID in the profile or via `--model`. Native aliases such as `opus` can differ. For the default launch pass `--to {{worker_harness}} --model {{worker_model}} --effort {{worker_effort}}`. Pass requested alternatives explicitly.
 2. Select the saved project rooted exactly at `{{workspace_root}}`. The parent manager project cannot substitute. Use that project's current checkout and the selected model, effort and {{worker_account_name}}. Do not create a worktree.
 3. When available, use `t3_thread_launch` with the worker `projectId`, provider and model in `modelSelection`, `workspaceStrategy: {"type": "root"}` and the exact prompt as `message`. Get the model ID from `orchestrator_capabilities`. Verify the tool is exposed. `create_threads` stays in the caller's project and cannot launch across these projects.
 4. If the tool is absent or cannot target the project, use T3's UI. Check integrated browser status, open T3's local web address, then pair through the supported browser flow if needed. Keep pairing credentials inside that short-lived flow. Add the project if missing. If the web view is unavailable or cannot pair, use computer control on the T3 desktop app.

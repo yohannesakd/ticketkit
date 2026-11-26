@@ -43,6 +43,12 @@ const { chromium } = require(
     const { startUiServer } = await import(
       pathToFileURL(path.join(runtime, "src/ui-server.mjs"))
     )
+    const { loadConfig } = await import(
+      pathToFileURL(path.join(runtime, "src/config.mjs"))
+    )
+    const { factoryMapSource } = await import(
+      pathToFileURL(path.join(runtime, "src/guidance.mjs"))
+    )
     const tickets = [
       fixtureTicket("stopped"),
       fixtureTicket("ready", 1),
@@ -88,7 +94,19 @@ const { chromium } = require(
     ui = await startUiServer({
       manager,
       stateDir: path.join(root, "state"),
-      workspace: { root, archiveDir: "archive", configFile: path.join(root, "ticketkit.json") },
+      workspace: {
+        root,
+        archiveDir: "archive",
+        configFile: path.join(root, "ticketkit.json"),
+        factoryMap: factoryMapSource(
+          loadConfig({
+            configPath: path.join(
+              runtime,
+              "../test/fixtures/configs/single-repo/ticketkit.json"
+            ),
+          }).config
+        ),
+      },
       preferredPort: 0,
       openPath: async () => {
         throw new Error("No opener is permitted.")

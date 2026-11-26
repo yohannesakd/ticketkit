@@ -34,7 +34,7 @@
       "stage": "current-state",
       "tiles": [
         { "id": "current", "lane": "Worker", "title": "1 · Current state", "note": "trace + baseline", "detail": "current-state" },
-        { "id": "start", "lane": "Tools", "title": "ticketkit start", "note": "screenshot · video", "detail": "services" }
+        { "id": "start", "lane": "Tools", "title": "{{cli_name}} start", "note": "screenshot · video", "detail": "services" }
       ],
       "links": [["Worker", "Tools"]]
     },
@@ -42,7 +42,7 @@
       "stage": "product",
       "tiles": [
         { "id": "approve", "lane": "You", "title": "Approve product", "note": "if planning = user", "gate": true, "detail": "product-approval" },
-        { "id": "product", "lane": "Worker", "title": "2 · Product state", "note": "grill-with-docs", "detail": "product" }
+        { "id": "product", "lane": "Worker", "title": "2 · Product state", "note": "{{scope_skill}}", "detail": "product" }
       ],
       "links": [["You", "Worker"]]
     },
@@ -65,7 +65,7 @@
       "stage": "build",
       "tiles": [
         { "id": "build", "lane": "Worker", "title": "4 · Build slice", "note": "pstack playbook", "count": "parts", "detail": "build" },
-        { "id": "slice-review", "lane": "Reviewers", "title": "Slice review", "note": "full-stack review", "detail": "review" }
+        { "id": "slice-review", "lane": "Reviewers", "title": "Slice review", "note": "{{slice_review_skill}}", "detail": "review" }
       ],
       "links": [["Worker", "Reviewers"]]
     },
@@ -120,7 +120,7 @@
       "from": "build",
       "to": "final",
       "title": "Shift change",
-      "note": "session-takeover resumes the same phase",
+      "note": "{{takeover_skill}} resumes the same phase",
       "detail": "sessions"
     }
   ]

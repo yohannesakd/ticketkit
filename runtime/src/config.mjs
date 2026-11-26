@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RuntimeError } from './common.mjs';
+import { factoryMapSource } from './guidance.mjs';
 
 export const CONFIG_FILE = 'ticketkit.json';
 const kitRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -266,6 +267,7 @@ export function loadWorkspace(options = {}) {
     containerCommand: config.install.container_command,
     t3StateDb: config.harness.t3.state_db,
     sourceLabel: config.records.ticket_source.label,
+    factoryMap: factoryMapSource(config),
   };
 }
 
@@ -299,7 +301,7 @@ export function loadConfig({ configPath = null, env = process.env, cwd = process
   t3.state_db = expandPath(t3.state_db ?? defaultT3StateDb(env), base);
   config.sessions.transcript_tool = expandPath(config.sessions.transcript_tool ?? path.join(kitRoot, 'bundle', 'skills', 'agent-transcript', 'scripts', 'agent-transcript'), base);
   const { guidance } = config;
-  guidance.blocks_dir = expandPath(guidance.blocks_dir, base);
+  guidance.flow_dir = expandPath(guidance.flow_dir, base);
   guidance.manager_skill_dir = expandPath(guidance.manager_skill_dir, base);
   guidance.runtime_skill_dir = expandPath(guidance.runtime_skill_dir ?? path.join(workspace.root, '.agents', 'skills', guidance.fields.runtime_skill), base);
   config.dependencies = config.dependencies.map((dependency) => ({

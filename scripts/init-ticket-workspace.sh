@@ -107,10 +107,13 @@ delivery="$(jq -r '.workflow.delivery // "continuous"' "$MANIFEST")"
 updates="$(jq -r '.workflow.updates // "progress"' "$MANIFEST")"
 base_ref="$(jq -r '.base_ref' "$MANIFEST")"
 remote="$(jq -r '.remote // "origin"' "$MANIFEST")"
-worker_harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$MANIFEST")"
-worker_surface="$(jq -r '.worker.launch_profile.surface // "native"' "$MANIFEST")"
+worker_harness="$(jq -r --arg default "$(config_value '.worker.harness')" '.worker.launch_profile.harness // .worker.harness // $default' "$MANIFEST")"
+worker_surface="$(jq -r --arg default "$(config_value '.worker.surface')" '.worker.launch_profile.surface // $default' "$MANIFEST")"
 worker_model="$(jq -r '.worker.launch_profile.model // .worker.model // empty' "$MANIFEST")"
 worker_effort="$(jq -r '.worker.launch_profile.effort // .worker.effort // empty' "$MANIFEST")"
+# A profile field that the manifest leaves out comes from the config's worker defaults.
+[[ -n "$worker_model" ]] || worker_model="$(config_value --arg harness "$worker_harness" '.worker.profiles[$harness].model // empty')"
+[[ -n "$worker_effort" ]] || worker_effort="$(config_value --arg harness "$worker_harness" '.worker.profiles[$harness].effort // empty')"
 worker_permission_mode="$(jq -r '.worker.launch_profile.permission_mode // .worker.permission_mode // empty' "$MANIFEST")"
 worker_sessions_json="$(jq -c '.worker.sessions // []' "$MANIFEST")"
 
@@ -118,18 +121,8 @@ if [[ "$worker_surface" == "t3" && -z "$worker_model" ]]; then
   die "worker.launch_profile.model must be a T3 model ID when surface is t3"
 fi
 case "$worker_harness" in
-  claude)
-    [[ -n "$worker_model" ]] || worker_model="opus"
-    [[ -n "$worker_effort" ]] || worker_effort="max"
-    ;;
-  codex)
-    [[ -n "$worker_model" ]] || worker_model="gpt-6-luna"
-    [[ -n "$worker_effort" ]] || worker_effort="max"
-    ;;
-  antigravity)
-    [[ "$worker_surface" == "t3" ]] || die "antigravity workers require worker.launch_profile.surface t3"
-    [[ -n "$worker_effort" ]] || worker_effort="high"
-    ;;
+  claude|codex) [[ -n "$worker_model" ]] || die "worker.profiles.$worker_harness.model in the config, or worker.launch_profile.model, must name a model" ;;
+  antigravity) [[ "$worker_surface" == "t3" ]] || die "antigravity workers require worker.launch_profile.surface t3" ;;
   *) die "worker.launch_profile.harness must be claude, codex, or antigravity: $worker_harness" ;;
 esac
 case "$worker_surface" in
@@ -441,14 +434,15 @@ if [[ "$DRY_RUN" != "1" ]]; then
   with_state_lock "$ticket_root" write_launch_profile_locked
 fi
 
+scope_skill="$(config_value '.guidance.fields.scope_skill')"
 if [[ "$worker_harness" == "claude" ]]; then
-  grill_invocation='/grill-with-docs'
+  grill_invocation="/$scope_skill"
 elif [[ "$worker_harness" == "antigravity" ]]; then
-  grill_invocation='the grill-with-docs skill (read its file directly if no skill tool is exposed)'
+  grill_invocation="the $scope_skill skill (read its file directly if no skill tool is exposed)"
 else
-  grill_invocation='$grill-with-docs'
+  grill_invocation="\$$scope_skill"
 fi
-grill_skill="$COORDINATOR_ROOT/.agents/skills/grill-with-docs/SKILL.md"
+grill_skill="$COORDINATOR_ROOT/.agents/skills/$scope_skill/SKILL.md"
 
 worker_prompt="$ticket_root/docs/worker-prompt.md"
 # The guidance render uses the same value: guidance.fields.scripts, else this folder.

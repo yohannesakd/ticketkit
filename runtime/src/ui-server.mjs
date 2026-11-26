@@ -5,7 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath, URL } from 'node:url';
 import { closeWorkspace, previewClose } from './close-workspace.mjs';
-import { FACTORY_MAP_PATH, loadFactoryMap } from './factory-map.mjs';
+import { loadFactoryMap } from './factory-map.mjs';
 import { nowIso, randomId, RuntimeError } from './common.mjs';
 import { DeployJobs, DeploymentStore, findDeployTicket, loadDeployer } from './deploy.mjs';
 
@@ -594,7 +594,7 @@ export async function startUiServer({
   manager,
   stateDir,
   workspace,
-  factoryMapFile = FACTORY_MAP_PATH,
+  factoryMap = workspace.factoryMap,
   logger = null,
   getManagerReady = () => manager,
   getManagerStatus = () => 'ready',
@@ -639,7 +639,7 @@ export async function startUiServer({
         return;
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/factory-map') {
-        json(response, 200, { schemaVersion: '1', map: await loadFactoryMap(factoryMapFile) });
+        json(response, 200, { schemaVersion: '1', map: await loadFactoryMap(factoryMap) });
         return;
       }
       if (request.method === 'GET' && requestUrl.pathname === '/api/status') {

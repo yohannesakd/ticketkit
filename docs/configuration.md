@@ -70,8 +70,8 @@ The schema describes every key. Editors that read `$schema` show these descripti
 | `runtime` | The retry, startup, and stop timing of the runtime. See [Runtime timing](#runtime-timing). |
 | `deploy` | The deploy module. See [deploy-modules.md](deploy-modules.md). |
 | `records` | The manifest field that holds the ticket link, and its label. The dashboard reads the link from the line with that label in `ticket.md`. |
-| `guidance` | The project facts, blocks, and table rows of the worker guidance, and where the skills go. See [Worker guidance](#worker-guidance). |
-| `harness`, `terminal`, `sessions` | How the scripts start, find, and verify worker sessions. See [Worker sessions](#worker-sessions). |
+| `guidance` | The project facts, blocks, and table rows of the worker guidance, your own flow folder, the bundled skills to leave out, and where the skills go. See [Worker guidance](#worker-guidance) and [Your own flow](#your-own-flow). |
+| `worker`, `harness`, `terminal`, `sessions` | The default worker harness, surface, model, and effort, and how the scripts start, find, and verify worker sessions. See [Worker sessions](#worker-sessions). |
 
 For full examples, see `test/fixtures/configs/single-repo/ticketkit.json` and `test/fixtures/configs/web-and-api/ticketkit.json`.
 
@@ -184,6 +184,9 @@ The names `ok` and `check` are reserved.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `worker.harness` | `claude` | The harness of a new worker: `claude`, `codex`, or `antigravity`. |
+| `worker.surface` | `native` | Where a new worker runs: `native` or `t3`. An `antigravity` worker needs `t3`. |
+| `worker.profiles.<harness>` | `claude`: `claude-opus-5-5`, effort `high`. `codex`: `gpt-6-luna`, effort `high`. `antigravity`: no model, effort `high`. | The model and effort for each harness. A T3 worker needs a T3 model ID. |
 | `harness.claude.command` | `claude` | The command that starts and lists native Claude workers. Use a wrapper to select an account. A value that contains a slash is a path from the folder of `ticketkit.json`. |
 | `harness.claude.config_json` | `~/.claude.json` | The config file of that command. The handoff records workspace trust for the ticket folder in it, and keeps one backup next to it. |
 | `harness.claude.unset_env` | The Anthropic gateway and Claude Code session variables | The variables that the worker launcher removes. A manager session can export variables that route the worker to another account. A list replaces the default list. |
@@ -193,6 +196,8 @@ The names `ok` and `check` are reserved.
 | `terminal.muxy.enabled` | `false` | Open the worker in a Muxy tab when the handoff runs inside Muxy. Install `tools/muxy-handoff` to let the tab start the worker. |
 | `sessions.takeover_skill` | `session-takeover` | The skill that the takeover prompt tells a successor to use. |
 | `sessions.transcript_tool` | The bundled `agent-transcript` command | The command that `ticket-session recover` and `adopt` use to find and resolve exact sessions. |
+
+A ticket manifest can set `worker.launch_profile`. Each field that it leaves out comes from `worker`. `ticket-handoff.sh --model` and `--effort`, and `ticket-session prepare --model` and `--effort`, replace the profile for one launch.
 
 A T3 worker thread must belong to the T3 project of `workspace.root`.
 
@@ -215,11 +220,13 @@ ticketkit render --out DIR [--config PATH] # write to DIR/worker, DIR/runtime-sk
 
 A template field has the form `{{name}}`. ticketkit fills it from these sources:
 
-- `guidance.fields`: project facts, such as `project_name`, `cli`, `tracker`, and the skill names. `defaults.json` lists them. `scripts` is the path of the scripts folder in the guidance text. Its default is the `scripts/` folder of ticketkit.
-- Blocks: a field with a file in `flow/blocks/` is a block. A file with the same name in `guidance.blocks_dir` replaces the default block. A project block without a default block is an error.
-- Computed fields: `kit_root`, `skills_dir` (`.agents/skills` in `workspace.root`), `workspace_root`, `workspace_name`, `base_ref`, `remote`, `archive_dir`, and `claude_command` come from other settings. `guidance_rows` is the table that `guidance.rows` lists. `guidance.fields` cannot set these names.
+- `guidance.fields`: project facts, such as `project_name`, `cli`, `tracker`, and the skill names. `defaults.json` lists them. `scope_skill` is the skill that a worker uses to settle product scope in Phases 1 to 3. `scripts` is the path of the scripts folder in the guidance text. Its default is the `scripts/` folder of ticketkit.
+- Blocks: a field with a file in `flow/blocks/` is a block. A file with the same name in the `blocks/` folder of `guidance.flow_dir` replaces it. That folder can also add blocks.
+- Computed fields: `kit_root`, `skills_dir` (`.agents/skills` in `workspace.root`), `workspace_root`, `workspace_name`, `base_ref`, `remote`, `archive_dir`, `claude_command`, `cli_name` (the last part of `cli`), `takeover_skill`, and `worker_harness`, `worker_surface`, `worker_model`, and `worker_effort` (the profile of `worker.harness`) come from other settings. `guidance_rows` is the table that `guidance.rows` lists. `guidance.fields` cannot set these names.
 
 When a field is empty, ticketkit also removes the space before it. When an empty field is alone on its line, ticketkit removes the line and one blank line after it. An unknown field is an error that names the template.
+
+The dashboard map, `flow/factory-map.json`, uses the same plain fields in its text. It cannot use blocks. The daemon reads the fields when it starts, so restart it after you change them.
 
 `guidance.rows` lists the rows of the guidance-by-action table in `AGENTS.md`. Each row has `need`, `label`, `file`, and `load_when`. A list replaces the default list, so copy the default rows that you keep.
 
@@ -230,6 +237,31 @@ When a field is empty, ticketkit also removes the space before it. When an empty
 | `paths` | The files and folders to check. |
 | `indexes` | Each index file and the folder whose files it must link to directly. |
 | `private` | Files and folders that the guidance must not link to. |
+
+## Your own flow
+
+The kit's working method is in `flow/` and `bundle/skills/`. To change it, set `guidance.flow_dir` to a folder with the same layout. A relative path starts at the folder of `ticketkit.json`.
+
+| Path in the flow folder | Effect |
+| --- | --- |
+| `worker/<path>` | Replaces the kit file `flow/worker/<path>`, or adds a file. |
+| `blocks/<name>.md` | Replaces the kit block `<name>`, or adds a block. |
+| `factory-map.json` | Replaces the dashboard map. |
+| `skills/<name>/` | Is linked as the skill `<name>`. It replaces a bundled skill of the same name. |
+
+The kit supplies each file that the flow folder does not have. Start with a copy of only the files that you change.
+
+`guidance.skills.exclude` lists bundled skills that ticketkit does not link. `ticketkit render` removes their links, and it leaves other links and folders alone. It stops with an error when a name is not a bundled skill, or when the rendered guidance reads a file of a skill that is not linked. Guidance that only names a skill is not checked, so replace that guidance in the flow folder too. `install.sh` does not prepare an excluded `poteto-mode` or `reduce`.
+
+ticketkit removes a link into `bundle/skills/` or into the `skills/` folder of the current flow when no skill keeps it. When you change `guidance.flow_dir`, remove the links into the old flow folder yourself.
+
+A flow cannot change these parts of the kit:
+
+- The dashboard stages: `workspace`, `current-state`, `product`, `technical-plan`, `build`, `ship`, `merged`, and `closed`. A map row must use one of them. A tile `detail` must be a kind that the dashboard knows.
+- The format of `docs/discussion.md` that the dashboard reads.
+- The worker prompt, `templates/worker-prompt.md`. To change it, set `workspace.templates_dir`. It names the four phases, `humanizer`, and `domain-modeling`.
+- The manager and runtime skills in `skills/`.
+- `guidance.rows` and `guidance.link_check.paths` name kit worker files. Change them when your flow adds, removes, or renames files.
 
 ## Run two workspaces on one computer
 

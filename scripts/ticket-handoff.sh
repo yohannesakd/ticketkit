@@ -49,7 +49,7 @@ Options:
   --via native             Explicitly use native Claude when the ticket prefers T3
                            or the manager is running in T3
   --model <name>            Worker model (default: workspace launch profile)
-  --effort <level>          Worker effort (default: workspace state, else max)
+  --effort <level>          Worker effort (default: workspace state, else the config's worker profile)
   --permission-mode <mode>  Claude permission mode (default: workspace state, else
                             the worker's own settings)
   --name <name>             Session display name (default: ticket id)
@@ -126,8 +126,8 @@ current_surface="$("$TICKET_SESSION_SCRIPT" detect-surface "$ticket_root" | jq -
 [[ -z "$surface_override" || "$surface_override" == "native" ]] || die "this launcher only starts native Claude; use ticket-session prepare --via t3 and the T3 thread tool for T3"
 [[ "$preferred_surface" != "t3" && "$current_surface" != "t3" || "$surface_override" == "native" ]] || die "ticket prefers or runs in T3; use ticket-session prepare --via t3 and the T3 thread tool, or pass --via native to choose native Claude explicitly"
 [[ -n "$harness" ]] || harness="$(jq -r '.worker.launch_profile.harness // .worker.harness // "codex"' "$workspace_state")"
-[[ -n "$model" ]] || model="$(jq -r --arg harness "$harness" '(.worker.launch_profile // .worker // {}) as $profile | if ($profile.harness // "codex") == $harness and ($profile.model // "") != "" then $profile.model else (if $harness == "claude" then "opus" else "gpt-6-luna" end) end' "$workspace_state")"
-[[ -n "$effort" ]] || effort="$(jq -r '.worker.launch_profile.effort // .worker.effort // "max"' "$workspace_state")"
+[[ -n "$model" ]] || model="$(jq -r --arg harness "$harness" --arg default "$(config_value --arg harness "$harness" '.worker.profiles[$harness].model // empty')" '(.worker.launch_profile // .worker // {}) as $profile | if ($profile.harness // "codex") == $harness and ($profile.model // "") != "" then $profile.model else $default end' "$workspace_state")"
+[[ -n "$effort" ]] || effort="$(jq -r --arg default "$(config_value --arg harness "$harness" '.worker.profiles[$harness].effort')" '.worker.launch_profile.effort // .worker.effort // $default' "$workspace_state")"
 [[ -n "$permission_mode" ]] || permission_mode="$(jq -r '.worker.launch_profile.permission_mode // .worker.permission_mode // empty' "$workspace_state")"
 [[ -n "$session_name" ]] || session_name="$ticket_id"
 [[ -n "$prompt_file" ]] || prompt_file="$ticket_root/docs/worker-prompt.md"

@@ -273,8 +273,8 @@ command_prepare() {
       die "T3 model ID is required when the launch profile is native; pass --model or set a T3 launch profile"
     fi
   fi
-  model="$(jq -r --arg harness "$harness" '.worker.launch_profile | if .harness == $harness then .model else (if $harness == "claude" then "opus" else "gpt-6-luna" end) end' "$state")"
-  effort="$(jq -r '.worker.launch_profile.effort // "max"' "$state")"
+  model="$(jq -r --arg harness "$harness" --arg default "$(config_value --arg harness "$harness" '.worker.profiles[$harness].model // empty')" '.worker.launch_profile | if .harness == $harness and (.model // "") != "" then .model else $default end' "$state")"
+  effort="$(jq -r --arg default "$(config_value --arg harness "$harness" '.worker.profiles[$harness].effort')" '.worker.launch_profile.effort // $default' "$state")"
   permission_mode="$(jq -r '.worker.launch_profile.permission_mode // empty' "$state")"
   [[ -n "$requested_model" ]] && model="$requested_model"
   [[ -n "$requested_effort" ]] && effort="$requested_effort"

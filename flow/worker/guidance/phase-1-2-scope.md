@@ -2,7 +2,7 @@ Load when: Starting Phase 1 or settling product intent in Phase 2.
 
 # Scope and intent
 
-Use the pstack `investigation.md` playbook. For a product ticket, invoke and read `grill-with-docs` before Phase 1. Apply it throughout Phases 1 to 3.
+Use the pstack `investigation.md` playbook. For a product ticket, invoke and read `{{scope_skill}}` before Phase 1. Apply it throughout Phases 1 to 3.
 
 In Phase 1, establish the current product and technical state. {{baseline_evidence}}
 

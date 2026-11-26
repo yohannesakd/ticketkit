@@ -3,7 +3,7 @@
 {{ticket_intake}} Read the ticket only far enough to select repositories. Leave feature investigation, reproduction, code tracing, product conclusions, discussion and QA to the worker.
 
 1. Prepare a manifest from `templates/ticket-bootstrap.json`. Preserve the exact ticket text and any explicit technical-only or full-flow instruction. For delegated planning include the original request, constraints and corrections. Leave unclassified tickets for the worker to classify.
-2. Unless requested otherwise, select `worker.launch_profile.harness: claude`, model `claude-opus-5-5` and effort `high`. Set `surface` to the requested `native` or `t3`. Legacy manifests without those fields default to native Codex. The profile selects the next launch. The workspace owns durable work.
+2. Unless requested otherwise, select `worker.launch_profile.harness: {{worker_harness}}`, model `{{worker_model}}` and effort `{{worker_effort}}`. Set `surface` to the requested `native` or `t3`. Fields that a manifest leaves out come from the config's `worker` defaults. The profile selects the next launch. The workspace owns durable work.
 3. Set optional `workflow.planning`, `workflow.delivery` and `workflow.updates` from the user's choice. Use “Involvement settings” in the coordinator's `AGENTS.md` for defaults and shortcuts. Skip routine intake questions when these settle the choice. Bootstrap seeds `ticket.md`. Update current settings there and leave existing tickets alone unless requested.
 4. {{workspace_layout}}
 5. From the coordinator, run `{{scripts}}/init-ticket-workspace.sh /path/to/ticket-bootstrap.json`.

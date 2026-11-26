@@ -5,17 +5,61 @@ import { RuntimeError } from './common.mjs';
 
 const kitRoot = fileURLToPath(new URL('../../', import.meta.url));
 const PLACEHOLDER = /( ?)\{\{([a-z_]+)\}\}/g;
+const kitFlow = path.join(kitRoot, 'flow');
+const bundle = path.join(kitRoot, 'bundle', 'skills');
 // Fields that the renderer computes from other settings. guidance.fields cannot set them.
-const COMPUTED = ['kit_root', 'skills_dir', 'workspace_root', 'workspace_name', 'base_ref', 'remote', 'archive_dir', 'claude_command', 'guidance_rows'];
+const COMPUTED = ['kit_root', 'skills_dir', 'workspace_root', 'workspace_name', 'base_ref', 'remote', 'archive_dir', 'claude_command', 'cli_name', 'takeover_skill', 'worker_harness', 'worker_surface', 'worker_model', 'worker_effort', 'guidance_rows'];
 
-// Each source tree and where its rendered copy goes. AGENTS.md also renders as CLAUDE.md.
+// A flow folder has the layout of the kit's flow/ folder. Each of its files
+// replaces the kit file at the same path; the kit supplies the rest.
+function flowPath(config, relative) {
+  const own = config.guidance.flow_dir && path.join(config.guidance.flow_dir, relative);
+  return own && fs.existsSync(own) ? own : path.join(kitFlow, relative);
+}
+
+// Each output is a list of [relative path, source file] and where its rendered copy goes. AGENTS.md also renders as CLAUDE.md.
 function outputs(config) {
   const { guidance, workspace } = config;
+  const tree = (...folders) => {
+    const files = new Map();
+    for (const folder of folders.filter((item) => item && fs.existsSync(item))) {
+      for (const relative of sourceFiles(folder)) files.set(relative, path.join(folder, relative));
+    }
+    return [...files].sort(([a], [b]) => a.localeCompare(b));
+  };
   return [
-    { name: 'worker', source: path.join(kitRoot, 'flow', 'worker'), target: workspace.root },
-    { name: 'runtime-skill', source: path.join(kitRoot, 'skills', 'ticket-runtime'), target: guidance.runtime_skill_dir },
-    ...(guidance.manager_skill_dir ? [{ name: 'manager-skill', source: path.join(kitRoot, 'skills', 'ticket-manager'), target: guidance.manager_skill_dir }] : []),
+    { name: 'worker', files: tree(path.join(kitFlow, 'worker'), guidance.flow_dir && path.join(guidance.flow_dir, 'worker')), target: workspace.root },
+    { name: 'runtime-skill', files: tree(path.join(kitRoot, 'skills', 'ticket-runtime')), target: guidance.runtime_skill_dir },
+    ...(guidance.manager_skill_dir ? [{ name: 'manager-skill', files: tree(path.join(kitRoot, 'skills', 'ticket-manager')), target: guidance.manager_skill_dir }] : []),
   ];
+}
+
+// The values of the plain {{name}} fields: the configured fields and the computed ones.
+export function guidanceFields(config) {
+  const { guidance, workspace, worker } = config;
+  return {
+    scripts: path.join(kitRoot, 'scripts'),
+    kit_root: kitRoot.replace(/\/$/, ''),
+    ...guidance.fields,
+    skills_dir: skillsDir(config),
+    workspace_root: workspace.root,
+    workspace_name: path.basename(workspace.root),
+    base_ref: workspace.base_ref,
+    remote: workspace.remote,
+    archive_dir: workspace.archive_dir,
+    claude_command: config.harness.claude.command,
+    cli_name: path.basename(guidance.fields.cli),
+    takeover_skill: config.sessions.takeover_skill,
+    worker_harness: worker.harness,
+    worker_surface: worker.surface,
+    worker_model: worker.profiles[worker.harness].model ?? 'none',
+    worker_effort: worker.profiles[worker.harness].effort,
+  };
+}
+
+// The dashboard map file of the flow and the fields its text can use.
+export function factoryMapSource(config) {
+  return { file: flowPath(config, 'factory-map.json'), fields: guidanceFields(config) };
 }
 
 // Where Claude and Codex find workspace skills. Each ticket root links its own
@@ -59,34 +103,19 @@ export function substitute(text, lookup, where) {
 }
 
 export function renderGuidance(config) {
-  const { guidance, workspace } = config;
-  const defaults = readBlocks(path.join(kitRoot, 'flow', 'blocks'));
-  const project = readBlocks(guidance.blocks_dir);
-  for (const name of project.keys()) {
-    if (!defaults.has(name)) throw new RuntimeError('guidance-invalid', `${guidance.blocks_dir}: ${name}.md is not a block that the templates use`, { block: name });
-  }
+  const { guidance } = config;
+  const blocks = new Map([...readBlocks(path.join(kitFlow, 'blocks')), ...readBlocks(guidance.flow_dir && path.join(guidance.flow_dir, 'blocks'))]);
   for (const name of Object.keys(guidance.fields)) {
-    if (COMPUTED.includes(name) || defaults.has(name)) throw new RuntimeError('guidance-invalid', `guidance.fields.${name} is set by ticketkit; it cannot be a field`, { field: name });
+    if (COMPUTED.includes(name) || blocks.has(name)) throw new RuntimeError('guidance-invalid', `guidance.fields.${name} is set by ticketkit or a block; it cannot be a field`, { field: name });
   }
-  const fields = {
-    scripts: path.join(kitRoot, 'scripts'),
-    kit_root: kitRoot.replace(/\/$/, ''),
-    ...guidance.fields,
-    skills_dir: skillsDir(config),
-    workspace_root: workspace.root,
-    workspace_name: path.basename(workspace.root),
-    base_ref: workspace.base_ref,
-    remote: workspace.remote,
-    archive_dir: workspace.archive_dir,
-    claude_command: config.harness.claude.command,
-  };
+  const fields = guidanceFields(config);
   const resolving = new Set();
   const lookup = (name, where) => {
     if (name === 'guidance_rows') {
       return guidance.rows.map((row) => `| ${row.need} | [${row.label}](${row.file}) | ${row.load_when} |`).join('\n');
     }
     if (name in fields) return fields[name];
-    const block = project.get(name) ?? defaults.get(name);
+    const block = blocks.get(name);
     if (block === undefined) throw new RuntimeError('guidance-invalid', `${where}: unknown field {{${name}}}`, { file: where, field: name });
     if (resolving.has(name)) throw new RuntimeError('guidance-invalid', `${where}: block ${name} includes itself`, { file: where, field: name });
     resolving.add(name);
@@ -99,13 +128,36 @@ export function renderGuidance(config) {
 
   const files = [];
   for (const output of outputs(config)) {
-    for (const relative of sourceFiles(output.source)) {
-      const content = substitute(fs.readFileSync(path.join(output.source, relative), 'utf8'), lookup, path.relative(kitRoot, path.join(output.source, relative)));
+    for (const [relative, source] of output.files) {
+      const content = substitute(fs.readFileSync(source, 'utf8'), lookup, source.startsWith(kitRoot) ? path.relative(kitRoot, source) : source);
       const targets = output.name === 'worker' && relative === 'AGENTS.md' ? ['AGENTS.md', 'CLAUDE.md'] : [relative];
       for (const target of targets) files.push({ output: output.name, relative: target, target: path.join(output.target, target), content });
     }
   }
+  checkSkillPaths(config, files);
   return files;
+}
+
+// A folder, or a link that render did not make, is the user's skill.
+function userSkill(config, target) {
+  try {
+    return !fs.lstatSync(target).isSymbolicLink() || !skillSources(config).includes(path.dirname(fs.readlinkSync(target)));
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+// Guidance that reads a file of an excluded skill fails, unless the flow or the
+// user supplies that skill. Only a path is checked; a skill named in prose is not.
+function checkSkillPaths(config, files) {
+  const dir = skillsDir(config);
+  const linked = new Set(desiredLinks(config).map((link) => path.basename(link.target)));
+  const missing = config.guidance.skills.exclude.filter((name) => !linked.has(name) && !userSkill(config, path.join(dir, name)));
+  for (const file of files) {
+    const name = missing.find((skill) => file.content.includes(`${dir}/${skill}/`));
+    if (name) throw new RuntimeError('guidance-invalid', `${file.relative} uses the ${name} skill, which guidance.skills.exclude leaves out; replace that guidance in the flow folder`, { file: file.relative, skill: name });
+  }
 }
 
 // With out, writes each output tree under out/<output name> instead of its configured place.
@@ -139,21 +191,37 @@ export function writeGuidance(files) {
   return written;
 }
 
-// The bundled skills are linked, not copied, so a kit update reaches every
-// workspace. Each link is { target, source }; target is a symbolic link to source.
-export function skillLinks(config) {
-  const bundle = path.join(kitRoot, 'bundle', 'skills');
-  const dir = skillsDir(config);
-  return [
-    ...fs.readdirSync(bundle, { withFileTypes: true }).filter((entry) => entry.isDirectory())
-      .map((entry) => ({ target: path.join(dir, entry.name), source: path.join(bundle, entry.name) })),
-    { target: path.join(config.workspace.root, '.claude', 'skills'), source: dir },
-  ];
+const skillFolders = (folder) => fs.existsSync(folder)
+  ? fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+  : [];
+
+// The folders whose skills render links: the bundle, then the flow's skills/.
+function skillSources(config) {
+  return [bundle, ...(config.guidance.flow_dir ? [path.join(config.guidance.flow_dir, 'skills')] : [])];
 }
 
-// A link into the bundle whose skill the bundle no longer has.
+// The bundled skills, less the excluded ones, and the flow's skills, which
+// replace a bundled skill of the same name. They are linked, not copied, so an
+// update reaches every workspace. Target is a symbolic link to source.
+function desiredLinks(config) {
+  const bundled = skillFolders(bundle);
+  const { exclude } = config.guidance.skills;
+  const unknown = exclude.filter((name) => !bundled.includes(name));
+  if (unknown.length) throw new RuntimeError('guidance-invalid', `guidance.skills.exclude: ${unknown.join(', ')} is not a bundled skill`, { skills: unknown });
+  const sources = new Map(bundled.filter((name) => !exclude.includes(name)).map((name) => [name, path.join(bundle, name)]));
+  const [, flowSkills] = skillSources(config);
+  if (flowSkills) for (const name of skillFolders(flowSkills)) sources.set(name, path.join(flowSkills, name));
+  const dir = skillsDir(config);
+  return [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([name, source]) => ({ target: path.join(dir, name), source }));
+}
+
+export function skillLinks(config) {
+  return [...desiredLinks(config), { target: path.join(config.workspace.root, '.claude', 'skills'), source: skillsDir(config) }];
+}
+
+// A link that render made, judged by its target folder, that no desired skill
+// keeps: an excluded or removed skill. A link to anywhere else is the user's.
 function staleLinks(config) {
-  const bundle = path.join(kitRoot, 'bundle', 'skills');
   let entries;
   try {
     entries = fs.readdirSync(skillsDir(config), { withFileTypes: true });
@@ -161,8 +229,9 @@ function staleLinks(config) {
     if (error.code === 'ENOENT') return [];
     throw error;
   }
-  return entries.filter((entry) => entry.isSymbolicLink()).map((entry) => path.join(skillsDir(config), entry.name))
-    .filter((target) => path.dirname(fs.readlinkSync(target)) === bundle && !fs.existsSync(fs.readlinkSync(target)));
+  const desired = new Set(desiredLinks(config).map((link) => link.target));
+  return entries.map((entry) => path.join(skillsDir(config), entry.name))
+    .filter((target) => !desired.has(target) && !userSkill(config, target));
 }
 
 export function linkDrift(config) {

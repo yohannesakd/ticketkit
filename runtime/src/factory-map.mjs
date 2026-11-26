@@ -19,9 +19,20 @@ const optionalText = (value, where) => {
   return isText(value) ? value : fail(where, 'must be text');
 };
 
-// Reads the map the dashboard draws and resolves its names to lane and row positions.
-// Each request reads the file again, so an edit shows on the next page load.
-export async function loadFactoryMap(file = FACTORY_MAP_PATH) {
+// Fills each {{name}} in the map's text from the guidance fields.
+function fillFields(value, fields, where = '') {
+  if (typeof value === 'string') {
+    return value.replace(/\{\{([a-z_]+)\}\}/g, (_, name) => typeof fields[name] === 'string' ? fields[name] : fail(where, `uses unknown field {{${name}}}`));
+  }
+  if (Array.isArray(value)) return value.map((item, index) => fillFields(item, fields, `${where}[${index}]`));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fillFields(item, fields, where ? `${where}.${key}` : key)]));
+  return value;
+}
+
+// Reads the map the dashboard draws, fills its fields, and resolves its names
+// to lane and row positions. Each request reads the file again, so an edit
+// shows on the next page load.
+export async function loadFactoryMap({ file = FACTORY_MAP_PATH, fields = {} } = {}) {
   let content;
   try {
     const handle = await fs.open(file, 'r');
@@ -37,7 +48,7 @@ export async function loadFactoryMap(file = FACTORY_MAP_PATH) {
   }
   let value;
   try { value = JSON.parse(content); } catch (error) { fail('', `is not valid JSON: ${error.message}`); }
-  return parseFactoryMap(value);
+  return parseFactoryMap(fillFields(value, fields));
 }
 
 export function parseFactoryMap(value) {

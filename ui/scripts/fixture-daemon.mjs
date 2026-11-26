@@ -11,6 +11,20 @@ import {
   states,
 } from "./fixtures.mjs"
 import { loadFactoryMap } from "../../runtime/src/factory-map.mjs"
+import { loadConfig } from "../../runtime/src/config.mjs"
+import { factoryMapSource } from "../../runtime/src/guidance.mjs"
+
+// The map as the single-repo example workspace renders it.
+const mapSource = factoryMapSource(
+  loadConfig({
+    configPath: fileURLToPath(
+      new URL(
+        "../../test/fixtures/configs/single-repo/ticketkit.json",
+        import.meta.url
+      )
+    ),
+  }).config
+)
 
 export const CSP =
   "default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'"
@@ -137,7 +151,7 @@ export async function startFixture({
             manager: { state: "ready", ready: true },
           })
         if (route === "/api/factory-map")
-          return json(response, 200, { map: await loadFactoryMap() })
+          return json(response, 200, { map: await loadFactoryMap(mapSource) })
         if (["/api/status", "/api/archived"].includes(route))
           return json(response, 200, {
             generatedAt: fixtureTime,

@@ -397,6 +397,25 @@
         }
       }
     },
+    "worker": {
+      "description": "The worker launch profile that bootstrap uses for each value that the manifest does not set.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "harness": { "description": "The worker harness. Default: claude.", "enum": ["claude", "codex", "antigravity"] },
+        "surface": { "description": "Where the worker runs: native or t3. Default: native.", "enum": ["native", "t3"] },
+        "profiles": {
+          "description": "The model and effort for each harness. Default: claude-opus-5-5 and gpt-6-luna, both at high effort. antigravity has no default model; it runs only in T3, which needs a model ID.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "claude": { "type": "object", "additionalProperties": false, "properties": { "model": { "description": "The model ID. A worker that can run natively or in T3 needs an ID that both accept.", "type": ["string", "null"], "minLength": 1 }, "effort": { "description": "The reasoning effort.", "type": "string", "minLength": 1 } } },
+            "codex": { "type": "object", "additionalProperties": false, "properties": { "model": { "description": "The model ID. A worker that can run natively or in T3 needs an ID that both accept.", "type": ["string", "null"], "minLength": 1 }, "effort": { "description": "The reasoning effort.", "type": "string", "minLength": 1 } } },
+            "antigravity": { "type": "object", "additionalProperties": false, "properties": { "model": { "description": "The model ID. A worker that can run natively or in T3 needs an ID that both accept.", "type": ["string", "null"], "minLength": 1 }, "effort": { "description": "The reasoning effort.", "type": "string", "minLength": 1 } } }
+          }
+        }
+      }
+    },
     "terminal": {
       "description": "Terminal integrations of the handoff.",
       "type": "object",
@@ -446,7 +465,15 @@
             }
           }
         },
-        "blocks_dir": { "description": "Folder of project blocks: NAME.md replaces the default block flow/blocks/NAME.md. Default: none.", "type": ["string", "null"], "minLength": 1 },
+        "flow_dir": { "description": "A folder laid out like the kit's flow/ folder: worker/, blocks/, factory-map.json and skills/. A file there replaces the kit file at the same path; the kit supplies every file it does not have. A skill in skills/ is linked too and replaces the bundled skill of the same name. Default: none, which renders the kit flow.", "type": ["string", "null"], "minLength": 1 },
+        "skills": {
+          "description": "Which bundled skills render links.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exclude": { "description": "Bundled skills that render does not link. Each name must be a bundled skill. Default: none.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+          }
+        },
         "manager_skill_dir": { "description": "Where to render the manager skill. Default: not rendered.", "type": ["string", "null"], "minLength": 1 },
         "runtime_skill_dir": { "description": "Where to render the runtime skill. Default: .agents/skills/<runtime_skill field> in the workspace root.", "type": ["string", "null"], "minLength": 1 },
         "link_check": {
