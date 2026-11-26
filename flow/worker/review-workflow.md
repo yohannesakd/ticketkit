@@ -23,7 +23,7 @@ Supply the exact request, corrections, active guidance, ticket records, worktree
 - **Spec findings** identify missing, unrequested or incorrect behavior against locked scope and QA.
 - **Standards findings** cover code quality. At plan and final review, include unclear decisions, plans or records and technical explanations missing the core or example.
 
-An empty list cannot clear the other. Include prior findings, responses, fixes and unresolved objections in later rounds. In T3 start a new `delegate_task` each round and await its result. Reconcile findings against evidence and name the actual reviewer. Fix accepted blockers and obtain targeted re-review before advancing.
+At plan review, also tell the reviewer to report each known defect that the plan or QA works around instead of fixing it, reporting it as a sibling, or excluding it with a reason. An empty list cannot clear the other. Include prior findings, responses, fixes and unresolved objections in later rounds. In T3 start a new `delegate_task` each round and await its result. Reconcile findings against evidence and name the actual reviewer. Fix accepted blockers and obtain targeted re-review before advancing.
 
 ## Revision coverage
 

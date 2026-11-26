@@ -6,9 +6,9 @@ Use the pstack `investigation.md` playbook. For a product ticket, invoke and rea
 
 In Phase 1, establish the current product and technical state. {{baseline_evidence}}
 
-In Phase 2, settle intended behavior. Under user planning, obtain approval for the product proposal. Under agent planning, apply the [intent and challenge requirements](../delegated-work.md).
+In Phase 2, settle intended behavior. Under user planning, ask the user about intent before you propose behavior, as `{{scope_skill}}` describes. A proposal followed by a request for approval does not replace these questions. Then obtain approval for the product proposal. Under agent planning, apply the [intent and challenge requirements](../delegated-work.md).
 
-Use `domain-modeling` in both phases. Agree on one meaning with the user for each new, ambiguous or overloaded product term. Record it immediately in `docs/domain-glossary.md`. Challenge conflicts with the glossary or code. Use settled terms in later replies, plans and records. Keep the glossary and decision records outside the application repositories. Do not create application `GLOSSARY.md` or `docs/adr/` files.
+Use `domain-modeling` in both phases. Agree on one meaning with the user for each new, ambiguous or overloaded product term. Ask the user to confirm each meaning. Record it in `docs/domain-glossary.md` immediately after the user confirms it. Under agent planning, record the meaning that the evidence supports, and mark it as an inference. Challenge conflicts with the glossary or code. Use settled terms in later replies, plans and records. Keep the glossary and decision records outside the application repositories. Do not create application `GLOSSARY.md` or `docs/adr/` files.
 
 {{visual_discussion}}
 

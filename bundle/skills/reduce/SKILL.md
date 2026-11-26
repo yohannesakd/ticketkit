@@ -85,7 +85,7 @@ At the start of each of these steps, run `release --records "$records"`. It rele
 1. Start one subagent for each packet, in parallel. Give it only this task: "Read <packet path>. Follow it, and write your reply in <record path>."
    For the map step, the JSON also gives `subagents`. `feature` is the default: one subagent for each packet. With `one`, give all the map packets to one subagent: "Read these packets: <packet paths>. They differ only in the feature. Follow each one, and write each record in the file that its packet names." One subagent can map about 3,000 lines, so split a larger target among several subagents. An arrangement that the user names takes priority.
    Use the model class that the driver names; see [models](#models). Do not give a subagent the driver or this file.
-2. Without subagents, do the packets yourself, one at a time, as each packet says.
+2. Do the packets yourself only when this session cannot start subagents. Then do them one at a time, as each packet says. A slow subagent, or a wait that times out, is not a reason: wait for it, or start it again. Record the reason in the report's coverage (5.8).
 3. In attended mode, wait for every map record, and read the `## Questions` of each one. Make one list for the user:
    - Merge the rows that ask the same thing in several features.
    - When an entry of another map record answers a row, write that entry's ID as the answer, such as `F4:B7`, and do not ask the row.
@@ -95,7 +95,7 @@ At the start of each of these steps, run `release --records "$records"`. It rele
 4. After the design subagent writes `design.md`, check it against the code yourself. For each finding, read the code that it cites. Correct or remove a finding that the code contradicts. Add the findings that it missed. In `## Parent review`, record what you confirmed, changed, and added.
 5. In attended mode, after the design subagent writes `design.md`, ask the user about each row of its `## Decisions`. Record each answer there. Set an accepted finding's decision to `autonomous`, and a rejected finding's rung to `keep`.
 6. When a record is written, run `submit --records "$records" --item <step>:<feature>`, such as `--item 2-map:F1`. For the design step, run `submit --records "$records"`.
-6. When the driver reports problems, send them to the same subagent to fix. Then submit again.
+7. When the driver reports problems, send them to the same subagent to fix. Then submit again.
 
 The driver rejects a record only when a later step cannot use it: the target changed, a section is missing, a feature has no files, a changed file is in no feature, a row ID has no prefix, a check or a lead has no line, a finding or lead ID is outside its record's numbers, a plan run has no baseline revision, a plan finding has no disposition, or a finding's rung, effect, or decision is not one of the listed values.
 In a record, a row is a line that starts with `- ` and has a `|`. Any other line is a note.
