@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Haoming Huang, Pongchai Jaisri, Shota Shimizu, Lingfeng Chen, Sota Nakashima, Gema Rodríguez-Pérez
 - Date: 2026-01-29
-- Original location: https://arxiv.org/abs/2601.21276v1
+- Original location: <https://arxiv.org/abs/2601.21276v1>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://arxiv.org/abs/2601.21276v1>

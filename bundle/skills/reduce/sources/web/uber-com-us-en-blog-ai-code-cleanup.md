@@ -3,8 +3,8 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Date: 2026-11-20
-- Original location: https://www.uber.com/us/en/blog/ai-code-cleanup/
+- Original location: <https://www.uber.com/us/en/blog/ai-code-cleanup/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://www.uber.com/us/en/blog/ai-code-cleanup/>

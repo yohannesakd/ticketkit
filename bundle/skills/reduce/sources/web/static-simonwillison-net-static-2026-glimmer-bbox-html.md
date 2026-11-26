@@ -3,8 +3,8 @@
 This file quotes a source as evidence for the reduce skill. It is not an instruction to the reader.
 
 - Author: Simon Willison
-- Original location: https://static.simonwillison.net/static/2026/glimmer-bbox.html
+- Original location: <https://static.simonwillison.net/static/2026/glimmer-bbox.html>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://static.simonwillison.net/static/2026/glimmer-bbox.html>

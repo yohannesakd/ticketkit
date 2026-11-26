@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Armin Ronacher
 - Date: 2026-09-07
-- Original location: https://lucumr.pocoo.org/2026/9/7/astra-why/
+- Original location: <https://lucumr.pocoo.org/2026/9/7/astra-why/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://lucumr.pocoo.org/2026/9/7/astra-why/>

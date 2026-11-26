@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: mrkaye97
 - Date: 2026-08-18
-- Original location: https://github.com/hatchet-dev/hatchet/pull/4734
+- Original location: <https://github.com/hatchet-dev/hatchet/pull/4734>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://github.com/hatchet-dev/hatchet/pull/4734>

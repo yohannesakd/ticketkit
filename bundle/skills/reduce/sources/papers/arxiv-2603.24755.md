@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Gabriel Orlanski, Devjeet Roy, Alexander Yun, Changho Shin, Alex Gu, Albert Ge, Dyah Adila, Nicholas Roberts, Frederic Sala, Aws Albarghouthi
 - Date: 2026-03-25
-- Original location: https://arxiv.org/abs/2603.24755
+- Original location: <https://arxiv.org/abs/2603.24755>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://arxiv.org/abs/2603.24755>

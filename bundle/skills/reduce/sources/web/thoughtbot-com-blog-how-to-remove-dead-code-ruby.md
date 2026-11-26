@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Stefanni Brasil
 - Date: 2023-06-06
-- Original location: https://thoughtbot.com/blog/how-to-remove-dead-code-ruby
+- Original location: <https://thoughtbot.com/blog/how-to-remove-dead-code-ruby>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://thoughtbot.com/blog/how-to-remove-dead-code-ruby>

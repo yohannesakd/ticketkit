@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Simon Willison
 - Date: 2026-08-16
-- Original location: https://simonwillison.net/2026/Aug/16/qwen-38-27b/
+- Original location: <https://simonwillison.net/2026/Aug/16/qwen-38-27b/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://simonwillison.net/2026/Aug/16/qwen-38-27b/>

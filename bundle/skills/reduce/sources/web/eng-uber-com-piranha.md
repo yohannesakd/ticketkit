@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Murali Krishna Ramanathan
 - Date: 2020-03-17
-- Original location: https://eng.uber.com/piranha/
+- Original location: <https://eng.uber.com/piranha/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://eng.uber.com/piranha/>

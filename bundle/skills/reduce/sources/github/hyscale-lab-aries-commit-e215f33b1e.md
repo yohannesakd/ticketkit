@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: JooYoung Park
 - Date: 2026-10-14
-- Original location: https://github.com/hyscale-lab/ARIES/commit/e215f33b1e
+- Original location: <https://github.com/hyscale-lab/ARIES/commit/e215f33b1e>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://github.com/hyscale-lab/ARIES/commit/e215f33b1e>

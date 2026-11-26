@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Kealan Parr
 - Date: 2021-01-14
-- Original location: https://www.freecodecamp.org/news/what-google-taught-me-about-code-reviews/
+- Original location: <https://www.freecodecamp.org/news/what-google-taught-me-about-code-reviews/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://www.freecodecamp.org/news/what-google-taught-me-about-code-reviews/>

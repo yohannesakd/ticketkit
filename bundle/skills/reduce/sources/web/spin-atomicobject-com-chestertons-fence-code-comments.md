@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Mattie Behrens
 - Date: 2021-06-19
-- Original location: https://spin.atomicobject.com/chestertons-fence-code-comments/
+- Original location: <https://spin.atomicobject.com/chestertons-fence-code-comments/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://spin.atomicobject.com/chestertons-fence-code-comments/>

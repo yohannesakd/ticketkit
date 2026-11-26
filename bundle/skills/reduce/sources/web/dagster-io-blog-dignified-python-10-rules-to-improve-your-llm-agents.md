@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Colton Padden
 - Date: 2026-01-09
-- Original location: https://dagster.io/blog/dignified-python-10-rules-to-improve-your-llm-agents
+- Original location: <https://dagster.io/blog/dignified-python-10-rules-to-improve-your-llm-agents>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://dagster.io/blog/dignified-python-10-rules-to-improve-your-llm-agents>

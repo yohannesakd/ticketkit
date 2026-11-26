@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: phfarath
 - Date: 2026-10-21
-- Original location: https://github.com/phfarath/Strata/pull/76
+- Original location: <https://github.com/phfarath/Strata/pull/76>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://github.com/phfarath/Strata/pull/76>

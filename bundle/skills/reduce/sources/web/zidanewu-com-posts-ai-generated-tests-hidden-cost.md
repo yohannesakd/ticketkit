@@ -4,8 +4,8 @@ This file quotes a source as evidence for the reduce skill. It is not an instruc
 
 - Author: Zidane
 - Date: 2026-03-20
-- Original location: https://zidanewu.com/posts/ai-generated-tests-hidden-cost/
+- Original location: <https://zidanewu.com/posts/ai-generated-tests-hidden-cost/>
 
 ## Text
 
-Not redistributed. No license that permits redistribution is known. Read the source at its original location.
+Not copied here, because no known license permits redistribution. Read it at the original location: <https://zidanewu.com/posts/ai-generated-tests-hidden-cost/>
