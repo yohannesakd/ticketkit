@@ -1,1 +1,1 @@
-Use `{{runtime_skill}}` for service lifecycle work. Confirm the permitted target before an operation that changes data or contacts recipients. Source-only reviews and documentation audits need no services.
+Use `{{runtime_skill}}` for service lifecycle work. Confirm the permitted target before an operation that changes data or contacts recipients. Source-only reviews and documentation audits need no services. Before you report delivery, stop each service, fixture and daemon that you started for the ticket, including those that use a private state directory.
