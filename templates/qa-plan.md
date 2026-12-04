@@ -43,4 +43,4 @@ Capture baseline and fixed evidence under comparable route, role, data, and view
 
 ## Evidence notes
 
-<!-- Add retained evidence only when useful. Label each record [evidence:core], [evidence:low], or [evidence:superseded]. -->
+<!-- Add retained evidence links when useful. -->

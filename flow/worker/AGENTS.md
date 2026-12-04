@@ -13,21 +13,32 @@ Every ticket moves through these phases in order. The `Status:` bullet in the `C
 
 Playbooks are in `{{skills_dir}}/poteto-mode/playbooks/`.
 
+## Baseline rules
+
+These rules stay active across every session and compaction:
+
+- Never trust a compaction summary for the phase, the lock or the branch state. Read the `Status:` bullet and the branches.
+- Stay planning-only until Phase 3 locks with the required approval.
+- Application commits, pushes, PRs, merges and cleanup each require explicit ticket authority. Audit before every push.
+- Keep diffs minimal for the project's real load. Apply the [scope fence and blocker bar](review-workflow.md#scope-fence-and-blocker-bar). Reject out-of-scope complaints, rare retryable errors and minor recoverable UI or order races.
+- Prose baseline: start with the answer and stay terse. Use no em or en dashes, no staged openers and no filler. Include a visual only for an actual visual explanation, as [Communication](#communication) describes.
+
 ## Load before you act
 
-At session start, after a context handoff or account switch, and after each compaction summary, make your first tool calls Read calls for each of these files, in full. Do this even when a summary says to resume directly.
+At session start, after a context handoff or account switch, and after each compaction summary, do these steps before you act. Do this even when a summary says to resume directly.
 
-- `{{skills_dir}}/poteto-mode/SKILL.md` and its `references/runtime.md`
-- `{{skills_dir}}/apply-feedback-rubric/references/rubric.md` and `{{skills_dir}}/technical-writing/SKILL.md`
-- The playbook and guide of the current phase. Take the phase from the `Status:` bullet, not from a summary
-- The table files for the next action
-- The `humanizer` skill
+1. Read the `Status:` bullet in `docs/discussion.md` to confirm the real phase and step.
+2. Read the top summary of `docs/discussion.md`: settled decisions, blockers and the next step.
+3. Read the guide of the current phase (`guidance/phase-*.md`) in full.
+4. Before an action that a row of the table below covers, read its file, unless you read it since the last compaction.
 
-A size check, a grep, a summary or a partial read does not count.
+Do not reload heavy skills at startup or after compaction. Load each one only when a step needs it:
 
-Apply the principle index below to every plan, implementation and fix. Its links resolve from `{{skills_dir}}/poteto-mode/references/`. Other harnesses read it at that path.
-
-@{{skills_dir}}/poteto-mode/references/principles.md
+- `humanizer`: load it in full to polish a long user-facing plan, walkthrough or ticket record. Routine replies follow the prose baseline.
+- `{{skills_dir}}/poteto-mode/references/runtime.md` and the playbook of the current phase: load them to delegate, to run boundary checks or to start a phase.
+- `{{skills_dir}}/apply-feedback-rubric/references/rubric.md` and `{{skills_dir}}/technical-writing/SKILL.md`: load them only to apply review feedback or to write formal documents.
+- Review rubrics under `{{skills_dir}}/full-stack-code-review/references/` and `{{skills_dir}}/batch-full-stack-plan-review/references/`: do not load them in the worker unless you run a review yourself. Give their paths to the independent reviewers.
+- The principle index, `{{skills_dir}}/poteto-mode/references/principles.md`: open it when a design, debugging or benchmark decision needs it. Its links resolve from `{{skills_dir}}/poteto-mode/references/`.
 
 ## Guidance by action
 
@@ -38,6 +49,18 @@ Apply the principle index below to every plan, implementation and fix. Its links
 The table gives files, not their rules. Before an action that a row covers, read its file in full unless you have read it since the last compaction.
 
 {{project_context}}
+
+## Edge cases and races
+
+Weigh every edge case against the diff that fixes it and what a regular user actually experiences at the project's real load.
+
+- Fix without argument: data corruption, data loss, silently persisted wrong state, security, authorization or privacy leaks, crashes and broken primary flows.
+- Drop it and ship: a rare race that returns a clear error and works on retry. When a user can say "something failed, let me try again" and the retry works, the case is handled.
+- Drop it and ship: a rare race with a minor, user-fixable UI or order glitch. For example, two concurrent rows land in `1, 2` order instead of `2, 1`, or a stale display corrects itself on refresh. Fix it only when it happens often enough in production to matter.
+- Drop it and ship: defensive guards, complex locks, extra queries or abstractions whose diff hurts readability more than the rare edge case hurts users.
+- Ignore unrelated code outside the ticket's diff. Pre-existing bugs in untouched paths are not this ticket.
+
+Low load never excuses data corruption, data loss, or security and privacy leaks. Low concurrency does excuse a rare race that fails cleanly on retry or leaves a harmless, user-fixable UI glitch.
 
 ## Scope and authority
 
@@ -53,7 +76,7 @@ Remain planning-only through Phase 3 and any required user approval. Inspect cod
 
 {{runtime_rules}}
 
-Record explicit authority and its scope separately. Application commits, pushes and pull requests each require ticket authority. Before every push, audit the exact pushed commits with `security-audit.md`, including one-line fixes. Scale the audit to the change. Skip it only when the user waives it for that push. Push only after the audit table has a row that names the pushed hash, with the result or the waiver. Merging or any further remote change requires separate authority. Cleanup requires explicit approval.
+Record explicit authority and its scope separately. Application commits, pushes and pull requests each require ticket authority. Before every push, audit the exact pushed commits with `security-audit.md`, including one-line fixes. Scale the audit to the change. Skip it only when the user waives it for that push. Push only after `docs/security-audit.md` records the pushed hash, with the result or the waiver. Merging or any further remote change requires separate authority. Cleanup requires explicit approval.
 
 ## Phases and involvement
 
@@ -66,7 +89,7 @@ For each fix or design choice you propose, give two options:
 
 Compare the two on correctness, cost, risk and what each leaves behind. For cost, count the files, callers, contracts, data and tests that each option changes. For risk, name what each change can break and how a check would catch it. Weigh both against the advantage the option gives. A principled fix can cost or risk more than the ticket's scope justifies; then recommend the pattern fix and record the principled fix as a follow-up. Recommend one and name the deciding principle. Give each reason for or against an option with the file, line, query or measurement that shows it. Leave out a reason that you have not checked. If both options are the same change, say so in one line.
 
-Before each planning lock and slice review, check the work against the principle index and fix what it finds. Every review and audit brief tells the reviewer to apply `{{skills_dir}}/poteto-mode/references/principles.md`. If review finds the same defect class twice, use `principle-attack-the-premise` before the next fix.
+Before each planning lock, final review and any slice review, check the work against the principle index and fix what it finds. Every review, panel and audit brief tells the reviewer to apply `{{skills_dir}}/poteto-mode/references/principles.md` and the [scope fence and blocker bar](review-workflow.md#scope-fence-and-blocker-bar). If review finds the same defect class twice, use `principle-attack-the-premise` before the next fix.
 
 Before asking a technical question, check comparable pages, endpoints and callers. They define the pattern fix.
 
@@ -86,18 +109,16 @@ When involvement changes, update `ticket.md`, state the next step and continue. 
 
 ## Communication
 
-Apply `humanizer` to every user response, skill update, plan, walkthrough and user-readable ticket record before you send it. PR descriptions and commit messages retain their templates. Start with the answer. Give only what the user needs to decide or act, and leave out what they already know. Ask a question once. Ask it again only when it blocks the next step, and say what it blocks. When a rule makes you ask, name the rule. Explain unfamiliar mechanisms, material choices and unclear points in enough detail for someone who has never seen the code.
+Follow the prose baseline for user replies, plans and walkthroughs. Load `humanizer` in full to polish long user-facing documents. PR descriptions and commit messages retain their templates. Start with the answer. Give only what the user needs to decide or act, and leave out what they already know. Ask a question once. Ask it again only when it blocks the next step, and say what it blocks. If the user does not answer a question that blocks nothing, record it in `docs/discussion.md` and do not ask it again. When a rule makes you ask, name the rule. Explain unfamiliar mechanisms, material choices and unclear points in enough detail for someone who has never seen the code.
 
 Define a term on first use with the wording in `docs/domain-glossary.md`. For technical matters, start with how the system works today. Show the problem with real names and values. Explain the options and trade-offs, then the decision, its reason, the rejected option and what changes.
 
-Include a diagram or chart in every reply that reports status or results, presents a plan, asks for a choice, explains an order, race or lock, or compares numbers. {{visual_tools}} Show numbers as a rendered chart. A Markdown table alone is not a visual. Explain the visual you actually drew. When a point is unclear, explain it from the core with a new example.
-
-Check and revise prose before presenting it. Keep that check private. Correct any published violation in the next message. Run `{{scripts}}/check-ticket-prose <ticket>/docs` at the planning lock and before delivery. Fix every finding. Plan and final reviewers also check clarity, the core explanation and its example.
+Include a diagram or chart for an actual visual explanation: a plan, a walkthrough, an audit, a flow, an order, race or lock, or a numeric comparison. Skip visuals for routine short status updates and simple questions. {{visual_tools}} Show numbers as a rendered chart. A Markdown table alone is not a visual. Explain the visual you actually drew. When a point is unclear, explain it from the core with a new example.
 
 ## Ticket records
 
-Use `docs/discussion.md` for decisions and progress, `docs/domain-glossary.md` for terms and `docs/qa-plan.md` for verification. Keep each fact in its owning file. Replace superseded text while retaining evidence for decisions. Link evidence. Label retained evidence only with `[evidence:core]`, `[evidence:low]` or `[evidence:superseded]`.
+Use `docs/discussion.md` as a plain decision and progress log with a short current-state summary at the top. Keep the locked technical plan in `docs/implementation-plan.md`, terms in `docs/domain-glossary.md` and verification in `docs/qa-plan.md`. Keep each fact in its owning file and link supporting evidence.
 
-Refresh the discussion summary at decisions, milestones, blockers and delivery. Use about eight bullets covering verified state and next action. When waiting, name the dependency and action. When parked, record the reason and revisit trigger. At takeover and delivery, reconcile status with branches, PRs and releases. Keep planning and QA labels current. Running services alone do not establish progress.
+Refresh the top summary of `docs/discussion.md` at decisions, milestones, blockers and delivery. Cover the verified state and the next action. When waiting or parked, name the dependency or the revisit trigger. At takeover and delivery, reconcile status with branches, PRs and releases. Keep planning and QA labels current. Running services alone do not establish progress.
 
 Commit useful ticket records locally at phase boundaries. Keep child worktrees, secrets, dependencies, runtime state and large reproducible artifacts outside the ticket repository.

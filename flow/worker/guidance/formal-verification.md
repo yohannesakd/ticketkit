@@ -2,7 +2,7 @@ Load when: Planning or verifying a larger logic change on a critical path.
 
 # Formal verification
 
-On a critical path, a wrong result harms data integrity, authorization, security, money or outbound contact. Typical causes include concurrent writers, retries, late results, partial failure and event ordering. Moving a user between organizations is one example. Model only paths the change reaches.
+On a critical path, a wrong result corrupts or loses durable data, breaks authorization or security, mischarges money or sends wrong outbound contact. Typical causes include concurrent writers, retries, late results, partial failure and event ordering. Moving a user between organizations is one example. Model only paths the change reaches. Do not model a rare race that fails cleanly with a retryable error or causes a trivial, user-fixable UI or display-order glitch.
 
 ## Before drafting the implementation plan
 

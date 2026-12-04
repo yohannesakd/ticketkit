@@ -2,16 +2,15 @@ Load when: Implementing the locked plan, verifying a slice or preparing delivery
 
 # Implementation and delivery
 
-Select the pstack playbook by goal: `feature.md`, `bug-fix.md`, `refactoring.md`, `perf-issue.md` for demonstrated slowness, or `hillclimb.md` for measured experiments on one metric. Implement in one coherent pass unless independent, verifiable slices simplify review of larger or riskier work. Finish each slice's review and accepted fixes before the next.
+Select the pstack playbook by goal: `feature.md`, `bug-fix.md`, `refactoring.md`, `perf-issue.md` for demonstrated slowness, or `hillclimb.md` for measured experiments on one metric. Implement in one coherent pass by default. Split the work into reviewed slices only when the ticket has a risky dependent boundary, such as a schema migration or a shared contract that later code builds on. Finish each slice's review and accepted fixes before the next.
 
 After implementation, follow this order:
 
-1. Run the `reduce` code playbook on the complete implementation in {{repo_scope}} against the `{{base_ref}}` merge base. Include uncommitted work. Inspect code the change rewrites or reads, including pre-existing repetition and redundant state in those paths. Apply accepted reductions. Save the run under `<ticket>/.ai/review-archive/`. Only then report reduction complete.
+1. For big or substantial changes, run the full multi-agent `reduce` code playbook on the complete implementation in {{repo_scope}} against the `{{base_ref}}` merge base. Include uncommitted work. Apply accepted reductions and save the run under `<ticket>/.ai/review-archive/`. For a smaller bug fix or a light change across a few files, check the diff yourself for dead or redundant code instead.
 2. Run the [maintenance checks](formal-verification.md) for each recorded formal property. Skip this step only when the QA plan records that none is required.
 3. {{qa_step}}
-4. Obtain [final independent review](../review-workflow.md) of the complete implementation. Fix accepted findings. Obtain targeted re-review and rerun affected QA and formal checks.
-5. Reconcile actual behavior with the locked scope and QA plan. Run `{{scripts}}/check-ticket-prose <ticket>/docs` and fix every finding.
-6. Complete the [security audit](../security-audit.md). Resolve every NEW finding before any push.
+4. Run one [final independent review](../review-workflow.md#required-checkpoints) with the [security audit](../security-audit.md) in the same brief and report. For substantial work, the [final panel](../review-workflow.md#panel-review-for-substantial-work) is this review. Apply the [scope fence and blocker bar](../review-workflow.md#scope-fence-and-blocker-bar), and reject out-of-scope and rare-race findings in one line. Fix accepted real findings and every NEW security finding. Then obtain a targeted re-review and re-audit of those fixes, and rerun affected QA and formal checks.
+5. Reconcile actual behavior with the locked scope and QA plan. Save `<ticket>/docs/security-audit.md` from the audit section of the report.
 
 After reconciliation and audit, follow the ticket's explicit authority for application commits, pushes and pull requests. For authorized publication, use `opening-a-pr.md` and {{pr_templates}}. Delivery with PR authority requires open PRs. Report the links and stop after pushing. {{post_push_scan}} Never watch a PR unless asked. Use `babysit.md` or `shipping.md` only on request and within separate authority for remote actions.
 

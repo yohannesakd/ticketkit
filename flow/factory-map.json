@@ -49,30 +49,31 @@
     {
       "stage": "technical-plan",
       "tiles": [
-        { "id": "plan", "lane": "Worker", "title": "3 · Impl + QA plan", "note": "multi-phase-plan", "detail": "plan" }
+        { "id": "plan", "lane": "Worker", "title": "3 · Impl + QA plan", "note": "implementation-plan.md", "detail": "plan" }
       ]
     },
     {
       "stage": "technical-plan",
       "tiles": [
         { "id": "walkthrough", "lane": "You", "title": "Walkthrough", "note": "plan lock", "gate": true, "detail": "plan-approval" },
-        { "id": "reduce-plan", "lane": "Worker", "title": "Reduce plan", "note": "then plan review" },
-        { "id": "plan-review", "lane": "Reviewers", "title": "Plan review", "note": "different model", "detail": "plan-review" }
+        { "id": "reduce-plan", "lane": "Worker", "title": "Reduce plan", "note": "full only if substantial" },
+        { "id": "plan-review", "lane": "Reviewers", "title": "Plan review", "note": "different model or panel", "detail": "plan-review" },
+        { "id": "plan-snapshot", "lane": "Tools", "title": "Review snapshot", "note": "prepare-review-snapshot" }
       ],
-      "links": [["You", "Worker"], ["Worker", "Reviewers"]]
+      "links": [["You", "Worker"], ["Worker", "Reviewers"], ["Reviewers", "Tools"]]
     },
     {
       "stage": "build",
       "tiles": [
-        { "id": "build", "lane": "Worker", "title": "4 · Build slice", "note": "pstack playbook", "count": "parts", "detail": "build" },
-        { "id": "slice-review", "lane": "Reviewers", "title": "Slice review", "note": "{{slice_review_skill}}", "detail": "review" }
+        { "id": "build", "lane": "Worker", "title": "4 · Build", "note": "single pass", "count": "parts", "detail": "build" },
+        { "id": "slice-review", "lane": "Reviewers", "title": "Slice review", "note": "risky boundary only", "detail": "review" }
       ],
       "links": [["Worker", "Reviewers"]]
     },
     {
       "stage": "build",
       "tiles": [
-        { "id": "reduce-code", "lane": "Worker", "title": "Reduce code", "note": "then planned QA" },
+        { "id": "reduce-code", "lane": "Worker", "title": "Reduce code", "note": "full only if substantial" },
         { "id": "verify", "lane": "Tools", "title": "Verify", "note": "planned QA evidence", "detail": "verify" }
       ],
       "links": [["Worker", "Tools"]]
@@ -81,14 +82,15 @@
       "stage": "build",
       "tiles": [
         { "id": "final", "lane": "Worker", "title": "Final review", "note": "reconcile scope", "detail": "status" },
-        { "id": "final-review", "lane": "Reviewers", "title": "Final review", "note": "spec + standards", "detail": "review" }
+        { "id": "final-review", "lane": "Reviewers", "title": "Final review", "note": "+ audit · or panel", "detail": "review" },
+        { "id": "final-snapshot", "lane": "Tools", "title": "Review snapshot", "note": "--security" }
       ],
-      "links": [["Worker", "Reviewers"]]
+      "links": [["Worker", "Reviewers"], ["Reviewers", "Tools"]]
     },
     {
       "stage": "build",
       "tiles": [
-        { "id": "security", "lane": "Reviewers", "title": "Security audit", "note": "before every push", "detail": "doc", "match": "security-audit" }
+        { "id": "security", "lane": "Reviewers", "title": "Security audit", "note": "post-review commits", "detail": "doc", "match": "security-audit" }
       ],
       "links": [["Worker", "Reviewers"]]
     },

@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Create an isolated review snapshot of a ticket for independent reviewers.
+
+Usage: prepare-review-snapshot TICKET RUN_ID [--security] [--open-blockers FILE]
+       [--base REF] [--config PATH] [--out DIR] [--force]
+
+TICKET is a ticket folder, or a ticket ID under workspace.root of the resolved
+config. The snapshot holds the locked spec, plan and QA plan, one diff and one
+clean tree per repository (committed and uncommitted work, without .git or
+ignored files), and the rendered review guidance. It leaves out
+docs/discussion.md, docs/worker-prompt.md, docs/security-audit.md and
+.ai/review-archive/, so that reviewers start without the worker's verdict.
+The default base is the ticket's recorded base_ref on its recorded remote.
+"""
+
+import argparse
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+SPEC_FILES = (
+    ("ticket.md", "Ticket"),
+    ("docs/domain-glossary.md", "Domain glossary"),
+    ("docs/implementation-plan.md", "Implementation plan"),
+    ("docs/qa-plan.md", "QA plan"),
+)
+SKIP_DIRS = {".git", ".ai", ".local", ".t3", ".githooks", "docs", "tmp"}
+
+
+def run_git(repo: Path, *args: str, check: bool = True, text: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=text,
+        check=check,
+    )
+
+
+def base_candidates(metadata: dict, preferred: str | None) -> list[str]:
+    if preferred:
+        return [preferred]
+    base = metadata.get("base_ref")
+    if not isinstance(base, str) or not base:
+        return []
+    remote = metadata.get("remote") or "origin"
+    branch = base[len(remote) + 1:] if base.startswith(f"{remote}/") else base
+    return [f"{remote}/{branch}", branch]
+
+
+def resolve_base(repo: Path, candidates: list[str]) -> tuple[str, str]:
+    for ref in candidates:
+        probe = run_git(repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+        if probe.returncode == 0:
+            mb = run_git(repo, "merge-base", ref, "HEAD", check=False)
+            if mb.returncode == 0:
+                return ref, mb.stdout.strip()
+            return ref, probe.stdout.strip()
+    head = run_git(repo, "rev-parse", "HEAD").stdout.strip()
+    return "HEAD", head
+
+
+def ticket_repos(ticket_dir: Path, metadata: dict) -> list[Path]:
+    """The worktrees that the workspace record names, else each Git folder in the ticket folder."""
+    named = metadata.get("repos")
+    if isinstance(named, list) and named:
+        repos = []
+        for entry in named:
+            target = entry.get("target") or entry.get("name") if isinstance(entry, dict) else None
+            if isinstance(target, str) and (ticket_dir / target / ".git").exists():
+                repos.append(ticket_dir / target)
+        return repos
+    return [child for child in sorted(ticket_dir.iterdir())
+            if child.is_dir() and child.name not in SKIP_DIRS and not child.name.startswith(".")
+            and (child / ".git").exists()]
+
+
+def workspace_root(config_path: str | None) -> Path:
+    cli = Path(__file__).resolve().parents[1] / "runtime/bin/ticketkit"
+    shown = subprocess.run(["node", str(cli), "config", "show", *(["--config", config_path] if config_path else [])],
+                           check=True, capture_output=True, text=True)
+    return Path(json.loads(shown.stdout)["workspace"]["root"])
+
+
+def export_clean_tree(repo: Path, dest: Path) -> tuple[int, int]:
+    """Export HEAD via git archive, then overlay working-tree edits and untracked files."""
+    dest.mkdir(parents=True, exist_ok=True)
+    archive = run_git(repo, "archive", "--format=tar", "HEAD", text=False)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tf:
+        if sys.version_info >= (3, 12):
+            tf.extractall(path=dest, filter="data")
+        else:
+            tf.extractall(path=dest)
+
+    # Remove tracked files deleted in index or working tree.
+    deleted = set()
+    for diff_args in (("diff", "--name-only", "--diff-filter=D", "-z"),
+                      ("diff", "--cached", "--name-only", "--diff-filter=D", "-z")):
+        res = run_git(repo, *diff_args, text=False)
+        for raw in res.stdout.split(b"\x00"):
+            if raw:
+                deleted.add(raw.decode("utf-8", errors="surrogateescape"))
+
+    # Copy modified/added tracked files (staged or unstaged) and untracked non-ignored files.
+    overlay = set()
+    for diff_args in (("diff", "--name-only", "--diff-filter=ACMRT", "-z"),
+                      ("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"),
+                      ("ls-files", "--others", "--exclude-standard", "-z")):
+        res = run_git(repo, *diff_args, text=False)
+        for raw in res.stdout.split(b"\x00"):
+            if raw:
+                overlay.add(raw.decode("utf-8", errors="surrogateescape"))
+
+    # Files deleted in index then re-created untracked should stay present.
+    for rel in sorted(deleted - overlay):
+        target = dest / rel
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        elif target.is_dir():
+            shutil.rmtree(target)
+
+    copied = 0
+    for rel in sorted(overlay):
+        src = repo / rel
+        target = dest / rel
+        if not src.exists() and not src.is_symlink():
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_symlink():
+            if target.exists() or target.is_symlink():
+                target.unlink()
+            target.symlink_to(src.readlink())
+        elif src.is_file():
+            shutil.copy2(src, target)
+            copied += 1
+
+    return len(deleted - overlay), copied
+
+
+def build_diff(repo: Path, merge_base: str) -> str:
+    parts = []
+    tracked = run_git(repo, "diff", "--no-color", merge_base, check=False)
+    if tracked.stdout:
+        parts.append(tracked.stdout)
+
+    untracked = run_git(repo, "ls-files", "--others", "--exclude-standard", "-z", text=False)
+    for raw in sorted(p for p in untracked.stdout.split(b"\x00") if p):
+        rel = raw.decode("utf-8", errors="surrogateescape")
+        src = repo / rel
+        if not src.is_file():
+            continue
+        # git diff --no-index exits 1 when differences exist, which is expected.
+        u = subprocess.run(
+            ["git", "-C", str(repo), "diff", "--no-color", "--no-index", "--", "/dev/null", rel],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if u.stdout:
+            parts.append(u.stdout)
+    return "\n".join(p.rstrip("\n") for p in parts if p) + ("\n" if parts else "")
+
+
+def extract_discussion_sections(discussion_path: Path, headings: tuple[str, ...]) -> tuple[list[str], str]:
+    """Extract only named ## sections from discussion.md, ignoring chatter."""
+    wanted = {h.lower() for h in headings}
+    text = discussion_path.read_text(encoding="utf-8")
+    found_names: list[str] = []
+    selected: list[str] = []
+    current_heading = None
+    current_lines: list[str] = []
+
+    def flush() -> None:
+        if current_heading and current_heading.lower() in wanted:
+            body = "\n".join(current_lines).strip()
+            uncommented = re.sub(r"<!--.*?-->", "", body, flags=re.S).strip()
+            if uncommented:
+                found_names.append(current_heading.lower().replace(" ", "-"))
+                selected.append(f"## {current_heading}\n\n{body}")
+
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            flush()
+            current_heading = m.group(1)
+            current_lines = []
+        elif current_heading is not None:
+            current_lines.append(line)
+    flush()
+    return found_names, "\n\n".join(selected)
+
+
+def write_spec(ticket_dir: Path, out_dir: Path) -> list[str]:
+    included = []
+    sections = []
+    has_impl_plan = (ticket_dir / "docs/implementation-plan.md").is_file()
+    for rel, heading in SPEC_FILES:
+        path = ticket_dir / rel
+        if path.is_file():
+            included.append(rel)
+            content = path.read_text(encoding="utf-8").strip()
+            sections.append(f"# {heading} ({rel})\n\n{content}\n")
+    discussion = ticket_dir / "docs/discussion.md"
+    if discussion.is_file():
+        wanted = ("intended behavior",) if has_impl_plan else ("intended behavior", "technical plan")
+        found_names, extracted = extract_discussion_sections(discussion, wanted)
+        if extracted:
+            included.append(f"docs/discussion.md#{'+'.join(found_names)}")
+            sections.append(f"# Spec excerpts (docs/discussion.md)\n\n{extracted}\n")
+    body = "\n---\n\n".join(sections) if sections else "# Spec\n\n(No ticket spec/plan files found.)\n"
+    (out_dir / "spec.md").write_text(body, encoding="utf-8")
+    return included
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Prepare an isolated review snapshot of a ticket.")
+    parser.add_argument("ticket", help="Ticket folder, or ticket ID under workspace.root.")
+    parser.add_argument("run_id", help="Short run identifier (letters, digits, dot, dash, underscore).")
+    parser.add_argument("--base", default=None, help="Git base ref for diffs (default: the ticket's recorded base ref).")
+    parser.add_argument("--security", action="store_true", help="Include security-audit.md in the snapshot guidance.")
+    parser.add_argument("--open-blockers", type=Path, default=None, help="Open blockers file for a later review round.")
+    parser.add_argument("--config", default=None, help="ticketkit.json to resolve a ticket ID with.")
+    parser.add_argument("--out", type=Path, default=None, help="Output folder (default: /tmp/ticketkit-review-<ticket>-<run_id>).")
+    parser.add_argument("--force", action="store_true", help="Replace the output folder if it exists.")
+    args = parser.parse_args()
+
+    if not RUN_ID_RE.match(args.run_id):
+        print(f"error: invalid run_id {args.run_id!r}", file=sys.stderr)
+        return 2
+
+    # Ticket folders sit directly in the workspace root, which holds the rendered guidance.
+    ticket_path = Path(args.ticket)
+    if not ticket_path.is_dir():
+        ticket_path = workspace_root(args.config) / args.ticket
+    if not ticket_path.is_dir():
+        print(f"error: ticket folder not found: {args.ticket}", file=sys.stderr)
+        return 1
+    ticket_path = ticket_path.resolve()
+    ticket_name = ticket_path.name
+    coordinator = ticket_path.parent
+    try:
+        metadata = json.loads((ticket_path / ".ticket-workspace.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        metadata = {}
+    if not isinstance(metadata, dict):
+        print("error: .ticket-workspace.json is not a JSON object", file=sys.stderr)
+        return 1
+    candidates = base_candidates(metadata, args.base)
+    if args.open_blockers and not args.open_blockers.is_file():
+        print(f"error: --open-blockers file not found: {args.open_blockers}", file=sys.stderr)
+        return 1
+
+    out_dir = args.out.resolve() if args.out else Path(f"/tmp/ticketkit-review-{ticket_name}-{args.run_id}")
+    if out_dir.exists():
+        if not args.force:
+            print(f"error: snapshot already exists: {out_dir} (use --force to replace)", file=sys.stderr)
+            return 1
+        shutil.rmtree(out_dir)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "reports").mkdir()
+
+    included_specs = write_spec(ticket_path, out_dir)
+
+    guidance_out = out_dir / "guidance"
+    guidance_out.mkdir()
+    guidance_files = ["AGENTS.md", "review-workflow.md"]
+    if args.security:
+        guidance_files.append("security-audit.md")
+    copied_guidance = []
+    for name in guidance_files:
+        src = coordinator / name
+        if src.is_file():
+            shutil.copy2(src, guidance_out / name)
+            copied_guidance.append(name)
+
+    if args.open_blockers:
+        shutil.copy2(args.open_blockers, out_dir / "open-blockers.md")
+
+    repo_lines = []
+    for repo in ticket_repos(ticket_path, metadata):
+        name = repo.name
+        branch = run_git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        head = run_git(repo, "rev-parse", "--short", "HEAD").stdout.strip()
+        base_ref, merge_base = resolve_base(repo, candidates)
+        merge_base_short = run_git(repo, "rev-parse", "--short", merge_base).stdout.strip()
+
+        diff_text = build_diff(repo, merge_base)
+        diff_file = out_dir / f"{name}.diff"
+        diff_file.write_text(diff_text, encoding="utf-8")
+        deleted_count, overlay_count = export_clean_tree(repo, out_dir / name)
+
+        dirty_note = f"dirty(+{overlay_count}/-{deleted_count})" if (overlay_count or deleted_count) else "clean"
+        diff_lines = len(diff_text.splitlines())
+        repo_lines.append(
+            f"- {name}: branch={branch} head={head} base={base_ref}({merge_base_short}) "
+            f"tree={dirty_note} diff={name}.diff ({diff_lines} lines)"
+        )
+
+    archive_dir = ticket_path / ".ai" / "review-archive" / args.run_id
+    manifest = [
+        f"ticket: {ticket_name}",
+        f"run_id: {args.run_id}",
+        f"created_utc: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
+        f"snapshot_dir: {out_dir}",
+        f"spec_sources: {', '.join(included_specs) or 'none'}",
+        f"guidance: {', '.join(copied_guidance) or 'none'}",
+        "excluded: docs/discussion.md, docs/worker-prompt.md, docs/security-audit.md, .ai/review-archive/",
+        "reports_dir: reports/  (write report.md or report-<seat>.md here)",
+        "",
+        "repositories:",
+        *(repo_lines or ["- (none)"]),
+        "",
+        "extract_and_cleanup:",
+        f"  mkdir -p {archive_dir}",
+        f"  cp -R {out_dir}/reports/. {archive_dir}/",
+        f"  cp {out_dir}/MANIFEST.txt {archive_dir}/snapshot-manifest.txt",
+        f"  rm -rf {out_dir}",
+    ]
+    (out_dir / "MANIFEST.txt").write_text("\n".join(manifest) + "\n", encoding="utf-8")
+
+    print(out_dir)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

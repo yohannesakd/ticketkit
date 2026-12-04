@@ -110,6 +110,7 @@ The factory reads these sources:
 
 - `.ticket-workspace.json`: registered worker sessions.
 - `docs/discussion.md`: the top-level Context and Current progress fields.
+- `docs/implementation-plan.md`: the phase headings of the locked plan, read as build parts.
 - `ticket.md`: the ticket source link, from the line labelled with `records.ticket_source.label`.
 - `docs/` and `docs/decisions/`: Markdown and PDF file links inside the ticket folder.
 - `docs/evidence/`: the file count, without reading the evidence.
@@ -151,7 +152,7 @@ Record reads accept only regular files inside the resolved ticket folder, up to 
 `factory.pipeline` places the ticket on the line Plan, Build, and Ship:
 
 - `step` is the planning step: 0 Current state, 1 Product, 2 Technical plan, or 3 when the plan is locked.
-- `parts` lists the level-4 headings under `## Technical plan` in `docs/discussion.md`, at most 24. Prefixes such as `Phase 1:` and `2.` are removed. No record says which parts are built.
+- `parts` lists the level-3 headings under `## Phases` in `docs/implementation-plan.md`, at most 24. When that file has none, it lists the level-4 headings under `## Technical plan` in `docs/discussion.md`, as older tickets record them. Prefixes such as `Phase 1:` and `2.` are removed. No record says which parts are built.
 - `pr` is `open` when Status has PR links, else `none`. The runtime does not read merge state on status reads; a closed ticket shows Ship as done.
 - `history` lists the phases that the daemon has seen, with the time it first saw each one.
 
@@ -164,7 +165,7 @@ The daemon writes the history to `<stateDir>/phase-history.json` when a status o
 | Source | Boundary | Exact |
 | --- | --- | --- |
 | `observed` | A history entry that changed from an earlier group | Yes |
-| `plan-review` | End of the last subagent run titled plan review, challenge, or recheck, started before the end of the lock day | No |
+| `plan-review` | End of the last subagent run titled plan review, challenge, recheck, panel, or council, started before the end of the lock day | No |
 | `lock-date` | End of the day in the Implementation plan lock line | No |
 | `pr-link` | Earliest T3 pull request link time | No |
 

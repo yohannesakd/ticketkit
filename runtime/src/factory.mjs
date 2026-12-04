@@ -35,8 +35,10 @@ export function discussionFields(content) {
 
 const PART_LIMIT = 24;
 
-// Build parts are the level-4 headings of the Technical plan section, such as "#### Phase 1: ...".
-export function planParts(content) {
+// Build parts are the headings of one plan section, such as "### Phase 1: ...". The locked plan in
+// docs/implementation-plan.md keeps them as level-3 headings under "## Phases". Older tickets keep them as
+// level-4 headings under "## Technical plan" in docs/discussion.md, which are the defaults.
+export function planParts(content, { section = 'technical plan', level = 4 } = {}) {
   const parts = [];
   let top = '', fence = false;
   for (const line of content.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\r?\n/)) {
@@ -45,7 +47,7 @@ export function planParts(content) {
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
     if (!heading) continue;
     if (heading[1].length <= 2) top = heading[2].toLowerCase();
-    else if (heading[1].length === 4 && top === 'technical plan' && parts.length < PART_LIMIT) {
+    else if (heading[1].length === level && top === section && parts.length < PART_LIMIT) {
       const name = heading[2].replace(/^(?:(?:phase|part|slice|step)\s*)?\d+[.)]?\s*(?:[—–:.-]\s*)?/i, '').trim();
       parts.push((name || heading[2]).slice(0, 160));
     }
@@ -74,7 +76,7 @@ export function phaseOf({ station }, pipeline) {
 }
 
 const GROUP = { 'current-state': 'plan', product: 'plan', 'technical-plan': 'plan', build: 'build', ship: 'ship', done: 'ship' };
-const PLAN_REVIEW = /\bplan\b[^\n]*\b(?:review|challenge|recheck)\b|\b(?:review|challenge)\b[^\n]*\bplan\b/i;
+const PLAN_REVIEW = /\bplan\b[^\n]*\b(?:review|challenge|recheck|panel|council)\b|\b(?:review|challenge|panel|council)\b[^\n]*\bplan\b/i;
 const endOfDay = (day) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d + 1).toISOString(); };
 
 // When the ticket left planning and when it reached a PR. Observed history is exact; other sources are approximate.
@@ -241,13 +243,14 @@ export class FactoryReader {
     let root;
     try { root = await fs.realpath(record.root); }
     catch (error) { return { fields: discussionFields(''), parts: [], sessions: [], links: { source: null, prs: [], docs: [] }, evidence: { count: null, limited: false }, sources: { workspace: absent(error) } }; }
-    const [metadata, discussion, ticket, evidence, docs, decisions] = await Promise.all([
+    const [metadata, discussion, plan, ticket, evidence, docs, decisions] = await Promise.all([
       this.file(root, '.ticket-workspace.json', (value) => {
         const parsed = JSON.parse(value);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid workspace record');
         return parsed;
       }),
       this.file(root, 'docs/discussion.md', (value) => ({ fields: discussionFields(value), parts: planParts(value) })),
+      this.file(root, 'docs/implementation-plan.md', (value) => planParts(value, { section: 'phases', level: 3 })),
       this.file(root, 'ticket.md'),
       this.directory(root, 'docs/evidence', { recursive: true }),
       this.directory(root, 'docs'),
@@ -260,13 +263,14 @@ export class FactoryReader {
     }));
     const source = ticket.value ? ticketSourceUrl(ticket.value, this.sourceLabel) : null;
     const prs = statusPrs(fields.status);
+    const parts = plan.value?.length ? plan.value : discussion.value?.parts || [];
     const docFiles = [...(docs.files || []), ...(decisions.files || [])].filter((file) => /\.(?:md|pdf)$/i.test(file)).sort().slice(0, 100);
     return {
-      fields, parts: discussion.value?.parts || [], sessions,
+      fields, parts, sessions,
       sessionsLimited: Array.isArray(rawSessions) && rawSessions.length > MAX_THREADS,
       links: { source, prs, docs: docFiles.map((file) => ({ label: path.relative(root, file), url: pathToFileURL(file).href })) },
       evidence: { count: evidence.state === 'available' ? evidence.files.length : null, limited: evidence.limited || false },
-      sources: Object.fromEntries(Object.entries({ workspace: metadata, discussion, ticket, evidence, docs, decisions }).map(([key, value]) => [key, { state: value.state, ...(value.reason ? { reason: value.reason } : {}), ...(value.limited ? { limited: true } : {}) }])),
+      sources: Object.fromEntries(Object.entries({ workspace: metadata, discussion, plan, ticket, evidence, docs, decisions }).map(([key, value]) => [key, { state: value.state, ...(value.reason ? { reason: value.reason } : {}), ...(value.limited ? { limited: true } : {}) }])),
     };
   }
 

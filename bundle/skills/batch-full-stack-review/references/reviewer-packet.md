@@ -34,11 +34,11 @@ reviewer can resolve a parent skill's relative links.
 
 ## Required packet sections
 
-1. **Assignment** — review the assigned behavior and decisions, read-only,
-   against the named baseline and current intent. Assess relevant rubric
-   suggestions and freely explore other useful questions, sources, and
-   dependencies. Explain added scope; report confirmed findings with baseline
-   attribution and separate stage status, plus optional flags.
+1. **Assignment** - review only the assigned change and the callers/contracts it
+   directly changes or breaks, read-only, against the named baseline and current
+   intent. Apply the shared review contract's scope fence and blocker bar. Never
+   audit untouched code or block on pre-existing bugs, rare retryable errors, or
+   minor user-fixable UI/order races.
 2. **Run configuration** — model/agent, reasoning level, lane ID, output mode,
    and current development stage.
 3. **Safety** — allowed repositories, databases, runtime checks, and prohibited
@@ -72,68 +72,31 @@ For a paired application behavior, include both frontend and backend evidence,
 the contract boundary, and unchanged surfaces needed to understand the flow.
 Do not send separate repository-only packets for one coupled decision.
 
-Apply the shared review contract's exploration, scope, and reporting policy.
-The packet supplies starting evidence, not a closed list of questions or files.
-The reviewer may choose its own methods, inspect additional sources, and
-report new issues. Distinguish initial coverage, added investigation, confirmed
-findings, their stage-blocking status, and optional flags. Respect explicit access
-limits and exclusions.
+Apply the shared review contract's scope fence and blocker bar. Stay inside the changed flow and its direct callers/contracts. Read outside files only to verify how the change interacts with them. Never audit untouched code or block on pre-existing unrelated bugs. Respect explicit access limits and exclusions.
 
 ## Reviewer assignment
 
 ```text
-Review the assigned behavior and its decisions against the named baseline,
-snapshot, and approved intent. Do not edit source, tests, docs, Git state,
-databases, tickets, deployments, or providers. Inspect literal code, callers,
-deleted paths, and both sides of every contract on the reached path.
+Review only the assigned change and the callers/contracts it directly changes or breaks against the named baseline and approved intent. Do not edit source, tests, docs, Git state, databases, tickets, deployments, or providers.
 
-Start with the hunks and affected files. Choose which file portions to read,
-including unchanged code, and which related sources to explore for context.
-Use the readable full-file sources supplied with the packet; name missing
-access as an evidence gap. Hunk coverage alone does not establish a contextual
-assessment of the behavior.
+Read outside files only to trace how this change interacts with them. Never audit untouched code. Never block on pre-existing unrelated bugs. If you stumble on an unrelated bug, ignore it or leave one line outside findings.
 
-Assess relevant rubric suggestions, then freely pursue other useful questions
-using your own investigation order and methods. Follow evidence beyond packet
-files, section boundaries, and initial repositories as permitted, and explain
-the additional coverage. Do not stop because a topic is unlisted or an issue
-may be nonblocking. Report confirmed defects as findings, including nonblocking
-defects. Order findings by concrete impact and state stage-blocking status
-separately. Reserve `Flags (not findings)` for optional improvements and
-non-required gaps; keep unproven required conditions in judgment gaps.
-For each material issue, separate observed evidence,
-intent, concrete impact, baseline attribution, correction or decision, evidence
-strength, stage status, and validation. Attribute confirmed defects as introduced,
-worsened, exposed, pre-existing, or unknown using comparison evidence under the
-shared contract.
-Establish practical reachability through entry points, identity, permissions,
-writers, state prerequisites, frequency when it affects risk, and impact. Treat
-proven domain invariants as facts. Reject structurally possible but unreachable
-states.
+Apply the scope fence and blocker bar from the shared review contract:
+- Block only on: broken locked requirements, data corruption or loss, silently persisted wrong state, new or widened security/privacy holes, broken primary flows, or clear performance cliffs at real project load.
+- Never block on: pre-existing or out-of-scope code, rare races that return a clean error fixed by retry, rare races with minor user-fixable UI/ordering glitches (like two concurrent rows landing 1, 2 instead of 2, 1), or theoretical edge cases whose fix adds more complexity than the bug hurts users.
+- Weigh user pain against diff cost on every finding. Name what a real user hits and why the fix is cheaper than the problem.
 
-One hunk may support more than one section or decision. Use direct source anchors
-for compact records or its canonical ID for formal records and explain its role;
-do not duplicate or merge findings solely because the
-evidence is shared. A section reference is not decision coverage. Assess every
-independently judgeable decision and end with validation gaps, cross-section
-notes, and a coverage statement naming material omitted or unverified scope.
-For formal records, name every hunk or decision not reached.
+Establish practical reachability through entry points, identity, permissions, writers, state prerequisites, real load frequency, and user impact. Treat proven domain invariants as facts. Reject speculative or disproportionate findings.
 
-Do not invent requirements, broad guards, compatibility layers, abstractions,
-or speculative tests. A zero-finding result is valid. A correction may be local,
-shared, structural, or a FE/BE rewiring when the evidence supports it. Use exact
-path:line/revision references and formal IDs when used, and never claim a runtime
-result that was not obtained.
-Determine blocking impact from the evidence and requested stage. Optional
-preferences and non-required gaps do not change the gate.
+Do not invent requirements, broad guards, locks, version tokens, compatibility layers, abstractions, or speculative tests. A zero-finding result is valid. Use exact path:line/revision references and never claim a runtime result that was not obtained.
 ```
 
 ## Warrant rule
 
-A plain logic error needs no special warrant. A claim resting on a race, retry,
-second writer, row count, cache invalidation, deployment overlap, unusual input,
-or historical state must cite the exact mechanism that produces it. If no
-mechanism exists, reject the finding as speculative.
+A plain logic bug on a normal path needs no special warrant. A claim resting on a race, retry, second writer, row count, cache invalidation, deployment overlap, unusual input, or historical state must clear ALL THREE bars or be dropped:
+1. Cite the exact reachable mechanism. No mechanism = drop it.
+2. Prove real user harm that is NOT self-healing. Clean error fixed by retry = handled, drop it. Trivial user-fixable UI or ordering glitch = drop it. Data corruption, data loss, silent wrong persistence, or security/privacy leak = real harm.
+3. Prove the fix is simpler and cheaper than the pain at actual project concurrency. If the fix adds heavy locks, extra round-trips, or complex state for a 1-in-a-million collision, drop it.
 
 An empirical probe proves only the tested principal, permissions, data, and
 state. Always name them. If the source snapshot drifts, mark affected packet

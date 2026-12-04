@@ -8,7 +8,7 @@ Cover the exact content of every push, including fixes and conflict resolutions.
 
 ## Procedure
 
-Use an independent auditor through the [review workflow](review-workflow.md). Final review may include the audit if its brief includes this procedure and its report has a separate security section. A small fix may use targeted re-review.
+Use an independent auditor through the [review workflow](review-workflow.md). By default, fold this audit into the final review or the final panel: include this procedure in its brief and require a separate security section in its report. Run a separate audit only for commits made after that review, or when the final review left the audit out. A small fix may use targeted re-review.
 
 1. {{audit_rules}}
 2. List changed trust boundaries: endpoint authorization, data by role, request inputs, SQL, stored client values, realtime payloads, file handling, dependencies, secrets and logs.
@@ -16,7 +16,7 @@ Use an independent auditor through the [review workflow](review-workflow.md). Fi
 4. Establish who can reach each candidate issue, with which request and result. Use code and the local database when needed.
 5. Classify each finding:
    - **NEW** means the diff introduces, exposes, copies or widens access to the issue. Block the push until fixed and re-audited.
-   - **EXISTING** covers all others. Leave the code and diff alone.
+   - **EXISTING** covers all others. When the fix is small and in the ticket's area, fix it in this ticket as a simple win. Otherwise, leave the code alone.
 {{audit_lookup}}
 
 ## Report

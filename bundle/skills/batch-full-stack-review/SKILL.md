@@ -18,7 +18,7 @@ Keep every report short and scannable. State the finding or decision, the eviden
 
 Read the [shared review contract](../full-stack-code-review/references/review-contract.md), the request, and repository guidance for the reached paths. Establish the current stage, affected behaviors, and both sides of each paired contract. Inspect the first source/diff evidence before deciding which specialist sections are needed.
 
-Apply the shared contract's rubric-coverage and exploration policy. Cover the relevant suggested topics and freely pursue other useful questions using your own investigation methods. The phases below organize evidence and reports, not a mandatory exploration sequence. Initial roots, hunks, groups, and sections do not limit discovery; extend or regroup them when the investigation warrants it.
+Apply the shared contract's scope fence and blocker bar. Stay inside the diff and the callers/contracts it directly changes or breaks. Read outside files only to trace how this change interacts with them. Never audit untouched code or block on pre-existing unrelated bugs. Weigh user pain against diff cost: never block on rare races fixed by retry or minor user-fixable UI/order glitches. The phases below organize evidence and reports, not a mandatory exploration sequence.
 
 Load references at the stage that uses them:
 
@@ -264,9 +264,7 @@ references for formal reviews so returned claims can be reconciled with the evid
 
 ## Phase 4: coordinator section evaluation
 
-Evaluate each final section from its hunks, affected files, and section map. Choose
-the file passages and additional sources needed to understand and challenge the
-behavior; section membership and hunk anchors do not limit exploration. In compact
+Evaluate each final section from its hunks, affected files, and section map. Read outside code only when needed to verify callers or contracts touched by the change; never audit untouched unrelated code. In compact
 mode, put section assessments in `synthesis.md` with direct source evidence,
 material conclusions, and gaps. In formal mode, write a detailed
 `sections/<section-id>-review.md` for every section, stating the behavior and flow,

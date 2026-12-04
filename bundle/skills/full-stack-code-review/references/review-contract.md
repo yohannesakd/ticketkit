@@ -2,24 +2,21 @@
 
 Use this contract to establish the affected behavior, current stage, and permissions. Select specialist references as the investigation develops. An unchanged producer, consumer, or writer can bring a boundary into scope.
 
-## Rubric coverage and freedom to investigate
+## Scope fence and blocker bar
 
-The rubrics express the user's suggested areas of attention. Assess the relevant suggested topics and any explicitly requested checks; name material omissions or evidence gaps. Their questions and technical recommendations are prompts to evaluate in context, not an exhaustive list of possible problems or automatic requirements for a particular design.
-
-The reviewer is free to choose hypotheses, searches, reading order, and permitted verification methods, and to explore any other area it judges useful for the requested review. Follow evidence beyond listed topics, changed files, initial sections, and repository boundaries. Explicit access limits and exclusions still apply. The workflow's phases organize evidence and reports; they do not prescribe the order or method of exploration. Revisit and regroup work as understanding changes. Completing the rubric does not by itself establish that the review is complete.
+1. Review only the changed plan or diff and the callers/contracts it directly changes or breaks. Read outside files solely to check how the change interacts with them.
+2. Never audit untouched code. Never block on pre-existing bugs or unrelated files. If you stumble on an unrelated defect, ignore it or leave one line outside findings.
+3. Weigh user pain against diff cost on every finding. A constructible race or edge-case mechanism alone proves nothing.
+4. Block only on broken locked requirements, data corruption or loss, silently persisted wrong state, new or widened security/privacy holes, broken primary flows, or clear performance cliffs at real project load.
+5. Never block on rare races that return a clean error fixed by retry. "Something failed, let me try again" means it is handled.
+6. Never block on rare races with minor, user-fixable UI or ordering glitches (for example, two concurrent rows landing `1, 2` instead of `2, 1`, or a stale display fixed on refresh). Do not demand locks, version tokens or reload dances that cost more than the rare edge case hurts.
+7. Rubrics are prompts, not a hunting license. Do not roam outside the diff to prove thoroughness.
 
 ## Evidence and scope
 
-Start with the changed hunks plus the affected files. Make complete file contents
-available through readable source paths or revision-specific captures, including
-unchanged portions and baseline files for deletions. The reviewer chooses which
-parts to read and which additional files, callers, consumers, tests, or dependencies
-to explore to understand the behavior. Hunk anchors guide navigation and change
-coverage; they do not bound the review. A hunk assessment alone does not establish
-that the affected behavior was reviewed in context. Name material file-context
-gaps without requiring a line-by-line audit of every file.
+Start with the changed hunks and affected files. Read unchanged code or callers only when needed to check whether the change breaks a contract, owner, or consumer. Never expand the review into an audit of unrelated files, scripts, docs, or other repositories.
 
-Follow the user or system action through frontend state and request, API and authorization, data or effects, response, and visible outcome. Keep the paired flow together across repositories. Include unchanged callers and, for removals, baseline behavior and surviving readers/writers. Source evidence must establish practical reachability, not just a representable state.
+Follow the changed user or system action through frontend state and request, API and authorization, data or effects, response, and visible outcome. Keep the paired flow together across repositories. Include direct callers and, for removals, surviving readers/writers. Source evidence must establish practical reachability and real user impact at the project's actual load, not just a representable state.
 
 Compare the exact named baseline with the composed current worktree, including relevant staged, unstaged, and untracked content. Do not substitute a merge-base comparison or fetch to create a baseline. Record the source and revision behind material claims. Include each repository's reviewed HEAD and relevant uncommitted content in the review result.
 Retain a diff or equivalent snapshot when the reviewed worktree is dirty.
@@ -59,24 +56,11 @@ Prefer one authoritative check over redundant permutations.
 
 ## Decisions and judgment
 
-Judge design readiness, phase acceptance, migration readiness, or release readiness only when the request establishes that target. Planned incomplete work is not automatically a current defect. Report completeness separately from readiness.
+Judge design readiness, phase acceptance, migration readiness, or release readiness only when the request establishes that target. Planned incomplete work is not a current defect. Report completeness separately from readiness.
 
-The named worktrees and requested behavior are starting points for investigation. Related scripts, configuration, generated contracts, services, documentation, or other repositories may contain evidence or defects that affect the assessment. Identify additional paths inspected and explain their relevance. Keep incidental unrelated issues separate from the requested judgment.
+Stay inside the requested change and its direct callers/contracts. Pre-existing defects in untouched code are out of scope: never make them blockers, and drop them unless directly exposed or worsened by the diff.
 
-Report confirmed defects and unmet requirements as findings whether or not they
-block the requested stage. Order them by concrete impact and state blocking
-status separately, naming the condition affected or why the finding is
-nonblocking. Keep relevant pre-existing findings clearly labeled as follow-ups.
-Reserve flags for optional design suggestions, cleanup, and non-required evidence
-gaps; unresolved defect candidates are gaps, not confirmed findings. A missing
-proof that leaves an explicit gate condition unproven may block the judgment
-without becoming a confirmed defect. Classification happens after investigation;
-anticipated severity or absence from a rubric is not a reason to stop looking.
-Optional preferences and non-required gaps do not lower the gate. A document
-disagreement alone does not prove a runtime defect; a harmful operational
-instruction or broken documented contract may warrant its own finding. Plan
-reviews assess proposals and missing decisions against controlling requirements;
-future code need not exist to prove a contradiction.
+Report confirmed in-scope defects and unmet requirements as findings. Order them by concrete user impact and state blocking status separately. A finding blocks only when it passes the scope fence and blocker bar above: durable data harm, security/privacy leak, broken requirement, broken normal flow, or real perf cliff. Drop rare retryable errors, trivial recoverable UI/order races, and fixes that cost more complexity than the edge case hurts. Reserve flags for optional cleanup; optional preferences and non-required gaps never block. A missing proof blocks only when it leaves an explicit gate condition unproven. Plan reviews assess proposals against controlling requirements; future code need not exist to prove a contradiction.
 
 Keep coverage proportional: direct source citations and named gaps suffice for
 focused reviews and compact batch reviews. A compact batch report includes its

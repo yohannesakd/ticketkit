@@ -22,7 +22,7 @@ distinct from implementation correctness and release readiness.
 
 Read the [shared review contract](../full-stack-code-review/references/review-contract.md), the request, and governing plan/workspace guidance. Establish the proposal's intended behavior, current source context, and reached boundaries before selecting detailed references. This is a formal plan audit: durable unit, decision, and readiness records still apply.
 
-Apply the shared contract's rubric-coverage and exploration policy. Assess the relevant suggested topics and freely explore other questions, assumptions, alternatives, or dependencies using your own methods. The numbered workflow organizes evidence and reports, not a mandatory exploration sequence. Extend or regroup the captured proposal when new evidence reveals a missed concern.
+Apply the shared contract's scope fence and blocker bar. Review only the proposed changes and the callers/contracts they directly change or break. Never audit untouched code or block on pre-existing unrelated issues. Weigh user pain against diff cost: never block on rare races fixed by retry or minor user-fixable UI/order glitches. The numbered workflow organizes evidence and reports, not a mandatory exploration sequence.
 
 Load each reference when its phase needs it:
 
@@ -30,7 +30,7 @@ Load each reference when its phase needs it:
 - [QA and evidence](references/qa-and-evidence.md) before assessing verification readiness.
 - [Reports and reconciliation](references/reports-and-reconciliation.md) before writing formal assessments and the final readiness judgment.
 - [Simplicity and placement](references/simplicity-and-placement.md) for material necessity, ownership, reuse, or design questions.
-- [Backend systems](references/backend-systems.md) for reached APIs, callers, data owners, schemas, jobs, integrations, or backend contracts, even when their code is unchanged.
+- [Backend systems](references/backend-systems.md) for APIs, callers, data owners, schemas, jobs, integrations, or backend contracts directly changed or broken by the plan.
 - [Frontend](references/frontend-nuxt-vue.md) for reached client, state, rendering, template, or generated-client topics. Check actual framework versions and substantive repository guidance. Apply its Nuxt and Vue specifics only when the repository uses them.
 - [Independent review](references/independent-review.md) before preparing a requested or workspace-required independent pass.
 

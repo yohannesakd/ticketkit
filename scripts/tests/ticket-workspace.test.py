@@ -200,8 +200,8 @@ esac''')
         ticket = self.coordinator / "TEST-2"
         self.assertEqual(self.git(ticket / "app", "branch", "--show-current"), "test-2-app")
         self.assertIn("- Source: https://issues.example.com/TEST-2", (ticket / "ticket.md").read_text())
-        # With no scripts field, the worker prompt names the ticketkit scripts folder.
-        self.assertIn(f"`{SCRIPTS}/check-ticket-prose", (ticket / "docs/worker-prompt.md").read_text())
+        # With no scripts field, the guidance names the ticketkit scripts folder.
+        self.assertIn(f"`{SCRIPTS}/prepare-review-snapshot", (self.coordinator / "review-workflow.md").read_text())
         self.assertFalse(self.npm_log.exists())
         self.script("archive-ticket-workspace.sh", ticket)
         archive, = (self.coordinator / "archive").iterdir()
@@ -219,8 +219,8 @@ esac''')
         self.manifest = dict(ticket_id="TEST-3", title="Round trip", issue_url="https://issues.example.com/TEST-3")
         self.write_manifest()
         self.bootstrap()
-        # The worker prompt and the guidance take the scripts path from the same field.
-        self.assertIn("`/opt/kit/scripts/check-ticket-prose", (self.coordinator / "TEST-3/docs/worker-prompt.md").read_text())
+        # The guidance takes the scripts path from the scripts field.
+        self.assertIn("`/opt/kit/scripts/prepare-review-snapshot", (self.coordinator / "review-workflow.md").read_text())
         # Authority that the worker recorded for this generation's branch.
         live_ticket = self.coordinator / "TEST-3"
         record = live_ticket / "ticket.md"

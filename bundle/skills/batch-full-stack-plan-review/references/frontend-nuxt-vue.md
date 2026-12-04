@@ -1,7 +1,8 @@
 # Nuxt and Vue plan rubric
 
-Use these as suggested questions under the shared review contract. Assess the
-relevant topics and freely explore other concerns with methods of your choosing.
+Use these as suggested questions under the shared review contract's scope fence
+and blocker bar. Check only paths directly changed or broken by the plan. Do not
+audit untouched code or block on rare retryable errors or minor UI/order races.
 
 Read actual package/lockfile versions and reached repository guidance before
 using framework assumptions. Inspect existing components, composables, stores,

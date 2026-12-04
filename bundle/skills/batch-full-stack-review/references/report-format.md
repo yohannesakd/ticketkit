@@ -8,13 +8,11 @@ Write a narrative report, not a numerical scorecard. Use the terminology
 ## Scope and disposition
 
 Apply the [shared review contract](../../full-stack-code-review/references/review-contract.md)
-for exploration, scope, and classification. Report material investigation
-beyond the initial worktrees or rubric topics and explain its relevance.
-Lead with confirmed findings ordered by concrete impact. Record baseline
-attribution and stage-blocking status separately; confirmed nonblocking defects
-remain findings. Reserve `Flags (not findings)` for optional improvements and
-non-required gaps. Report unproven required gate conditions as judgment gaps.
-Reporting categories do not limit what may be investigated.
+scope fence and blocker bar. Stay inside the diff and its direct callers/contracts;
+never block on pre-existing unrelated code, rare retryable errors, or trivial
+user-fixable UI/order races. Lead with confirmed in-scope findings ordered by
+concrete user impact. Reserve `Flags (not findings)` for optional cleanup;
+report unproven required gate conditions as judgment gaps.
 
 ## Record mode
 

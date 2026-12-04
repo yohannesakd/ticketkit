@@ -43,14 +43,7 @@ to exact evidence. Confirm the reviewer can read that evidence.
 
 ## Assignment and reconciliation
 
-Ask the reviewer to assess each assigned decision, apply the relevant detailed
-rubrics, distinguish intent/current/proposed behavior, establish reachability,
-record lens coverage and evidence levels, and identify omissions or
-cross-section dependencies. The rubrics are suggested areas of attention:
-the reviewer chooses its own methods and may explore other questions, source
-paths, and dependencies under the shared review contract. The packet and
-initial sections do not limit discovery. A clean result is valid. Require exact plan/source
-anchors and readiness effects without implementing proposed fixes.
+Ask the reviewer to assess each assigned decision against the scope fence and blocker bar in the shared review contract. Stay inside the plan's changes and the callers/contracts they directly break. Never audit untouched code, never block on pre-existing unrelated issues, and never block on rare races that fail cleanly on retry or leave a minor user-fixable UI/order glitch. Weigh user pain against diff cost on every finding. A clean result is valid. Require exact plan/source anchors and readiness effects without implementing proposed fixes.
 
 When its harness permits report writes, the reviewer may write only its assigned
 report under the review directory. Otherwise the coordinator saves its returned

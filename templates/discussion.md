@@ -28,7 +28,7 @@
 
 ## Technical plan
 
-<!-- Name the affected owners, the smallest sufficient approach, and how it satisfies the intended behavior. Explain only material tradeoffs. Link the plan-review synthesis and, for delegated planning, the independent reviewer/session, result, and reconciliation before recording the implementation lock. -->
+<!-- Write the technical plan in `docs/implementation-plan.md` and link it here, so that review snapshots stay clean. Link the plan-review synthesis and reconciliation before recording the implementation lock. -->
 
 ## Decisions and open questions
 
@@ -36,6 +36,6 @@
 
 ## Evidence
 
-<!-- For user-facing work, link the Phase 1 baseline screenshot and the baseline video for flows. Label retained evidence [evidence:core], [evidence:low], or [evidence:superseded]. -->
+<!-- For user-facing work, link the Phase 1 baseline screenshot and the baseline video for flows. -->
 
 - 

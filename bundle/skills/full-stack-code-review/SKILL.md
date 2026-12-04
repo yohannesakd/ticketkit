@@ -11,7 +11,7 @@ Review one coherent behavior across frontend (FE) and backend (BE), including un
 
 Read the [shared review contract](references/review-contract.md), the request, and repository guidance for the affected paths. Establish the flow, both repository roots where applicable, intended behavior, exact baseline, current stage, and permitted checks. Infer a paired root only from workspace or caller evidence. If a missing baseline or boundary materially limits the result, name that limit and continue the independent inspection.
 
-Apply the shared contract's rubric-coverage and exploration policy. Cover the relevant suggested topics while choosing your own investigation methods and pursuing other useful questions, wherever the evidence leads. The sections below organize outcomes and records, not a mandatory exploration sequence.
+Apply the shared contract's scope fence and blocker bar. Stay inside the changed flow and its direct callers/contracts. Read outside code only to verify how this change interacts with it. Never block on pre-existing unrelated code, rare retryable errors, or minor recoverable UI/order races. Weigh user pain against diff cost on every finding. The sections below organize outcomes and records, not a mandatory exploration sequence.
 
 Use the request and a first source/diff pass to determine which references are needed:
 
@@ -71,7 +71,7 @@ Before synthesis, check relationships between the decisions: shared authorizatio
 
 ## Independent pass, when requested or required
 
-Follow the shared contract's independent-review routing when the user requests a pass or workspace guidance requires it; otherwise do not launch a reviewer. Resolve any specified model and reasoning against the configured reviewer tools or harness and the task's cost rules; do not silently substitute. Prepare one paired-flow packet for the assigned flow or decision with scope, stage, both roots, exact baseline/current hunks and readable affected files, unchanged contracts, relevant references, allowed checks, and known evidence limits. Supply raw evidence without seeding the initial verdict, and include the shared contract's freedom to choose file reading depth and explore beyond packet inputs.
+Follow the shared contract's independent-review routing when the user requests a pass or workspace guidance requires it; otherwise do not launch a reviewer. Resolve any specified model and reasoning against the configured reviewer tools or harness and the task's cost rules; do not silently substitute. Prepare one paired-flow packet for the assigned flow or decision with scope, stage, both roots, exact baseline/current hunks and affected files, direct contracts, relevant references, allowed checks, and known evidence limits. Supply raw evidence without seeding the initial verdict, and enforce the shared contract's scope fence and blocker bar.
 
 Include formal IDs and ledgers only when this review uses them. Otherwise direct path/revision/line references suffice. Treat the report as advisory and verify its claims before adopting them. Preserve an original saved report and record reconciliation separately.
 
